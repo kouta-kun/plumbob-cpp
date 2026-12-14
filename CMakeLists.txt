@@ -25,6 +25,7 @@ find_package(Threads REQUIRED)
 add_library(plumbob_base STATIC
   Base/File.cpp
   Base/Number.cpp
+    Base/Path.cpp
   Base/Text.cpp
   Base/TextTables.generated.cpp)
 target_include_directories(plumbob_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

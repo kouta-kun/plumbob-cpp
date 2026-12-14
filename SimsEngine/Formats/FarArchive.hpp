@@ -43,6 +43,9 @@ public:
     IffFile ReadIff(const Entry& entry, const std::optional<std::string>& sourceOverride = std::nullopt) const;
     const Entry* Find(const std::string& name) const;
 
+    // CharacterSearchPath's ConditionalWeakTable: entries grouped by folder.
+    mutable std::shared_ptr<void> DirectoryIndexCache;
+
 private:
     static std::uint32_t ReadHeader(ResourceReader& reader, std::int64_t fileLength);
     static std::vector<Entry> ReadManifest(ResourceReader& reader, std::int64_t fileLength);

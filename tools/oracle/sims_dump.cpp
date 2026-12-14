@@ -32,6 +32,9 @@
 #include "SimsEngine/Formats/StringTable.hpp"
 #include "SimsEngine/Formats/TreeLabels.hpp"
 #include "SimsEngine/Formats/TypeAttributes.hpp"
+#include "SimsEngine/Content/CharacterSearchPath.hpp"
+#include "SimsEngine/Content/GlobalLibrary.hpp"
+#include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsEngine/Formats/AnimationCurves.hpp"
 #include "SimsEngine/Formats/CareerCatalog.hpp"
 #include "SimsEngine/Formats/CharacterData.hpp"
@@ -621,6 +624,90 @@ void DumpLots(const std::string& root) {
     }
 }
 
+// Mirrors ContentDump.cs.
+void DumpContent(const std::string& root) {
+    using namespace SimsEngine::Content;
+    const auto registry = ObjectRegistry::Scan(root);
+    const auto library = GlobalLibrary::Open(root);
+    const auto rel = [&](std::string path) {
+        for (auto at = path.find(root); at != std::string::npos; at = path.find(root, at + 1)) path.replace(at, root.size(), "$");
+        return Hex(path);
+    };
+    const auto maybe = [](const std::optional<std::string>& value) { return value ? Hex(*value) : std::string("-"); };
+    static constexpr const char* scans[] = {"Objects", "UserObjects", "People", "Downloads", "LivinLarge", "HouseParty",
+                                            "HotDate", "Vacation", "Deluxe", "Unleashed", "Superstar", "ExpansionShared",
+                                            "NpcDate", "Spellbound", "FanExpansion"};
+    Line("mask " + S(registry->GameEditionMask()) + " entries " + S(static_cast<long long>(registry->Entries().size())) +
+         " guids " + S(static_cast<long long>(registry->ByGuid().Count())) + " global " +
+         (library->Folder() ? rel(*library->Folder()) : std::string("-")));
+    for (const auto& [scan, folder] : registry->Folders()) Line(std::string("folder ") + scans[static_cast<int>(scan)] + " " + rel(folder));
+    for (const auto& [scan, archive] : registry->Archives()) Line(std::string("archive ") + scans[static_cast<int>(scan)] + " " + rel(archive));
+    for (const auto& [source, error] : registry->Unreadable()) Line("unreadable " + rel(source));
+    for (const auto& issue : registry->TuningIssues) Line("tuning " + rel(issue));
+    for (const auto& [guid, entry] : registry->ByGuid()) Line("guid " + S(guid) + " " + S(entry->Index));
+    for (const auto& entry : registry->Entries()) {
+        std::string text = "e " + S(entry->Index) + " " + scans[static_cast<int>(entry->Scan)] + " " + rel(entry->Source) +
+                           " " + S(entry->Chunk->Id) + " " + S(entry->Guid()) + " " + maybe(entry->SemiGlobal) + " " +
+                           Bool(entry->HasNoMasterInteractionTable());
+        text += " " + maybe(entry->CatalogString(0, 1));
+        text += " " + maybe(entry->CatalogString(1, 2));
+        try {
+            text += " f " + Join(entry->ActionFunctions());
+        } catch (const ResourceFormatException&) {
+            text += " f-";
+        }
+        const auto master = registry->FindAlternativeType(*entry);
+        text += " alt " + (master ? S(master->Guid()) : "");
+        try {
+            const auto scope = library->ScopeOf(*entry);
+            const auto table = entry->FindInteractionTable(scope ? &*scope : nullptr, 1, master);
+            std::string names;
+            if (table)
+                for (const auto& i : table->Interactions())
+                    names += ";" + S(i.ActionTree) + "," + S(i.GuardTree) + "," + maybe(i.Name) + "," + S(i.AttenuationCode) +
+                             "," + F(i.AttenuationValue) + "," + Join(i.Motives, "/", [](const MotiveAdvertisement& m) {
+                                 return S(m.Minimum) + "," + S(m.Delta) + "," + S(m.Personality);
+                             });
+            text += " t " + (table ? X(Digest(AsBytes(names))) : std::string("-"));
+            if (scope) {
+                std::string trees;
+                for (const std::int16_t id : {0x100, 0x101, 0x102, 0x1000, 0x1001, 0x1002, 0x2000, 0x2001}) {
+                    const auto tree = scope->Find(id);
+                    const auto constants = scope->Constants(static_cast<std::uint16_t>(id), true);
+                    trees += ";" + (tree ? S(static_cast<long long>(tree->Instructions().size())) : "") + "," +
+                             (constants ? Join(*constants, "/") : std::string("-"));
+                }
+                trees += ";" + S(scope->FindNamedTree("main")) + "," + S(scope->FindNamedTree("Init")) + "," +
+                         (scope->ObjectKey ? S(*scope->ObjectKey) : "") + "," + S(scope->AnimationTableId);
+                const auto bytes = scope->StringTableBytes(0x1000, 301, 1, 1);
+                trees += ";" + (bytes ? HexBytes(*bytes) : std::string("-"));
+                text += " s " + X(Digest(AsBytes(trees)));
+            }
+        } catch (const ResourceFormatException&) {
+            text += " t!";
+        }
+        Line(text);
+    }
+    for (const auto& [name, error] : library->Missing) Line("missing " + Hex(name));
+    const std::pair<const char*, CharacterSearchPath::Pointer> paths[] = {
+        {"skins", CharacterSearchPath::Skins(root, registry.get())},
+        {"textures", CharacterSearchPath::Textures(root, registry.get())},
+        {"animation", CharacterSearchPath::Animation(root, registry.get())},
+        {"plain", CharacterSearchPath::Skins(root)}};
+    for (const auto& [kind, path] : paths) {
+        Line(std::string(kind) + " folders " + S(static_cast<long long>(path->Folders().size())) + " files " +
+             S(static_cast<long long>(path->Files().size())) + " shadowed " + S(static_cast<long long>(path->Shadowed().size())));
+        for (const auto& [folder, sources] : path->Folders()) Line(" d " + Hex(folder) + " " + Join(sources, ",", rel));
+        for (const auto& file : path->Files()) Line(" f " + Hex(file.Name) + " " + Hex(file.Folder) + " " + rel(file.Source));
+        for (const std::string extension : {".cmx", ".BCF", ".bmp"})
+            Line(" x " + extension + " " + Join(path->OfExtension(extension), ",", [](const CharacterFile* f) { return Hex(f->Name); }));
+        std::uint64_t total = 0;
+        for (std::size_t index = 0; index < path->Files().size(); index += 97)
+            total = total * 31 + Digest(path->Files()[index].Read());
+        Line(" r " + X(total));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -630,6 +717,8 @@ int main(int argc, char** argv) {
         DumpGame(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "lots") {
         DumpLots(argv[2]);
+    } else if (argc >= 3 && std::string(argv[1]) == "content") {
+        DumpContent(argv[2]);
     } else {
         std::fprintf(stderr, "usage: sims_dump text | game <folder>\n");
         return 2;

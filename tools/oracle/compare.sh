@@ -32,5 +32,6 @@ check text text
 if [[ -n "$game" ]]; then
   check game game "$game"
   check lots lots "$game"
+  check content content "$game"
 fi
 exit $status

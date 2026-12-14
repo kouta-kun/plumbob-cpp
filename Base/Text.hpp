@@ -34,6 +34,8 @@ char32_t NextCodePoint(std::string_view text, std::size_t& at);
 std::size_t Utf16Length(std::string_view text);
 
 char32_t ToUpperInvariant(char32_t code);
+// string.ToUpperInvariant()
+std::string ToUpperInvariant(std::string_view text);
 
 // StringComparer.OrdinalIgnoreCase
 int CompareOrdinalIgnoreCase(std::string_view a, std::string_view b);

@@ -116,6 +116,9 @@ public:
     IffFile WithoutChunk(ResourceType type, std::uint16_t id) const;
     IffFile WithChunkData(ResourceType type, std::uint16_t id, Base::ByteSpan replacement) const;
 
+    // BehaviorScope's ConditionalWeakTables: decoded trees, constants and tuning overrides.
+    mutable std::shared_ptr<void> BehaviorCache;
+
 private:
     static constexpr int LazyChunkThresholdBytes = 4096;
     static constexpr int LazyDiskFileThresholdBytes = 16384;

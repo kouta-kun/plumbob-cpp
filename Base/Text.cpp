@@ -204,7 +204,14 @@ int Compare(std::string_view a, std::string_view b, Fold fold) {
 }
 }  // namespace
 
-int CompareOrdinalIgnoreCase(std::string_view a, std::string_view b) { return Compare(a, b, ToUpperInvariant); }
+std::string ToUpperInvariant(std::string_view text) {
+    std::string upper;
+    upper.reserve(text.size());
+    for (std::size_t at = 0; at < text.size();) AppendUtf8(upper, ToUpperInvariant(NextCodePoint(text, at)));
+    return upper;
+}
+
+int CompareOrdinalIgnoreCase(std::string_view a, std::string_view b) { return Compare(a, b, static_cast<char32_t (*)(char32_t)>(ToUpperInvariant)); }
 
 bool EqualsOrdinalIgnoreCase(std::string_view a, std::string_view b) { return CompareOrdinalIgnoreCase(a, b) == 0; }
 

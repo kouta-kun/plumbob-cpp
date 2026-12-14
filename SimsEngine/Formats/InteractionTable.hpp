@@ -9,6 +9,10 @@
 #include "Base/Memory.hpp"
 #include "SimsEngine/Formats/IffFile.hpp"
 
+namespace SimsEngine::Content {
+struct GuidTuningOverrideGroup;
+}
+
 namespace SimsEngine::Formats {
 
 struct MotiveAdvertisement {
@@ -67,6 +71,7 @@ public:
     static InteractionTable Read(const IffFile& file, const IffChunk& chunk);
 
 private:
+    friend struct SimsEngine::Content::GuidTuningOverrideGroup;
     InteractionTable(std::int16_t version, bool fieldEncoded, std::vector<Interaction> interactions)
         : version_(version), fieldEncoded_(fieldEncoded), interactions_(std::move(interactions)) {}
     static Interaction ReadCurrent(FieldReader& reader, std::int16_t version, int index);
