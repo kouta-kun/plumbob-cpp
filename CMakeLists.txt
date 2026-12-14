@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.20)
+project(PlumbobEngine LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(PLUMBOB_WERROR "Treat warnings as errors" ON)
+option(PLUMBOB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+# C# integer arithmetic wraps on overflow; the port relies on the same.
+add_compile_options(-fwrapv -Wall -Wextra -Wpedantic)
+if(PLUMBOB_WERROR)
+  add_compile_options(-Werror)
+endif()
+if(PLUMBOB_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(Threads REQUIRED)
+
+add_library(plumbob_base STATIC
+  Base/File.cpp
+  Base/Text.cpp
+  Base/TextTables.generated.cpp)
+target_include_directories(plumbob_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(plumbob_base PUBLIC Threads::Threads)
+
+# One .cpp per C# file, under the same folder.
+file(GLOB_RECURSE SIMS_ENGINE_SOURCES CONFIGURE_DEPENDS SimsEngine/*.cpp)
+add_library(sims_engine STATIC ${SIMS_ENGINE_SOURCES})
+target_link_libraries(sims_engine PUBLIC plumbob_base)
+
+add_executable(sims_dump tools/oracle/sims_dump.cpp)
+target_link_libraries(sims_dump PRIVATE sims_engine)
+
+enable_testing()
+file(GLOB_RECURSE SIMS_TEST_SOURCES CONFIGURE_DEPENDS SimsEngine.Tests/*.cpp)
+add_executable(sims_tests ${SIMS_TEST_SOURCES})
+target_link_libraries(sims_tests PRIVATE sims_engine)
+target_include_directories(sims_tests SYSTEM PRIVATE third_party/doctest)
+# doctest includes <ciso646>, which libstdc++ 16 flags in C++20.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  target_compile_options(sims_tests PRIVATE "-Wno-error=#warnings")
+endif()
+add_test(NAME sims_tests COMMAND sims_tests)

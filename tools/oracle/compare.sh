@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Runs the C# oracle and the C++ dump over the same input and reports any difference.
+#   tools/oracle/compare.sh [game-folder]     (default: $SIMS_GAME_DIR)
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+cpp="$here/../.."
+game="${1:-${SIMS_GAME_DIR:-}}"
+build="${BUILD_DIR:-$cpp/build-release}"
+out="${OUT_DIR:-$(mktemp -d)}"
+mkdir -p "$out"
+
+cmake -S "$cpp" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "$build" --target sims_dump >/dev/null
+dotnet build "$here/oracle.csproj" -c Release --nologo -v quiet >/dev/null
+oracle="$here/bin/Release/net9.0/oracle.dll"
+
+status=0
+check() {
+  local name="$1"
+  shift
+  dotnet "$oracle" "$@" >"$out/$name.csharp"
+  "$build/sims_dump" "$@" >"$out/$name.cpp"
+  if cmp -s "$out/$name.csharp" "$out/$name.cpp"; then
+    echo "$name: identical ($(wc -l <"$out/$name.cpp") lines)"
+  else
+    echo "$name: DIFFERENT, see $out/$name.{csharp,cpp}"
+    diff "$out/$name.csharp" "$out/$name.cpp" | head -10 | cut -c1-200 || true
+    status=1
+  fi
+}
+check text text
+if [[ -n "$game" ]]; then check game game "$game"; fi
+exit $status

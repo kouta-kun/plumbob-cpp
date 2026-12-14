@@ -1,0 +1,67 @@
+# The C++ port
+
+A hand translation of `native/` into C++20 that keeps the C#'s shape, so later C# changes can be carried across.
+The commit it matches is in [`UPSTREAM_COMMIT`](UPSTREAM_COMMIT).
+
+```sh
+cmake -S . -B build -G Ninja && cmake --build build && ./build/sims_tests
+tools/oracle/compare.sh "/path/to/The Sims"   # C# and C++ must print the same
+tools/upstream_diff.sh                         # C# changes since UPSTREAM_COMMIT
+tools/completeness.py [--list]                 # C# files with no C++ counterpart yet
+```
+
+`-DPLUMBOB_SANITIZE=ON` builds with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+## Layout
+
+- `native/X/Y.cs` becomes `X/Y.hpp` and `X/Y.cpp`. A `partial` class has one header and a `.cpp` per C# file,
+  with the same names.
+- Namespaces, type names, method names and member order are the C#'s. A property becomes a method, or a public field
+  when it is plain data (records). `required ... init` classes become structs.
+- `Base/` holds what .NET provided. It has no C# counterpart.
+- Ported tests keep their file, suite and test names.
+- Don't redesign or clean up while porting.
+
+## Translation rules
+
+**Lifetime.** One owner (value or `unique_ptr`); other references are raw pointers or IDs; `shared_ptr` only where a
+lifetime is really shared. A C# `WeakReference` is a `weak_ptr`. A `ConditionalWeakTable` is a slot on the key object
+(`IffChunk::Parsed`). `ReadOnlyMemory<byte>` is `Base::ReadOnlyMemory`, which keeps its array alive; a span does not.
+
+**Text.** `string` is a UTF-8 `std::string`. Where the C# indexes or measures a string, count UTF-16 units
+(`Base::Utf16Length`). Never use `<cctype>`, locales or `std::stoi` on game text. Ordinal comparisons and every
+`Encoding` come from `Base/Text.hpp`, whose tables are generated from .NET (`tools/gen_tables`).
+
+**Collections.** Where a `Dictionary` or `HashSet` is enumerated, use `Base::Dictionary` or `Base::HashSet`, which keep
+.NET's order. Lookup-only maps can be `std::unordered_map`. `OrderBy`/`ThenBy` is `std::stable_sort`. `List.Sort` is
+unstable: check whether ties are possible before choosing a C++ sort. `bool[]` is `std::vector<std::uint8_t>`.
+
+**Arithmetic.** Fixed-width types; the build uses `-fwrapv`. Watch C#'s promotions: `uint < int` compares as `long`
+(write `std::int64_t{count} > reader.Remaining()`), and `ushort * ushort` is `int`. `checked` needs an explicit test
+that throws `Base::OverflowException`.
+
+**Errors.** `Base/Exceptions.hpp` mirrors the .NET hierarchy. C# throws on a bad index, a missing key or a short array;
+C++ does not. Keep a check wherever the C# can reach that case, especially on data read from files.
+
+**Binary data.** `Base::BinaryPrimitives`, never a cast of a byte pointer to a wider type.
+
+**Visibility.** `internal` becomes public; C++ has no assembly boundary.
+
+## Scope decisions
+
+- Old-hardware support, a different renderer and big-endian hosts come later; the port first matches the C#.
+- Code plugins will be native shared libraries, built in a later session. Until then the plugin interfaces are ported
+  as abstract classes, the host call sites stay, and the loader reports code packs as unsupported. The design goes in
+  `docs/PLUGINS.md` when the interfaces are stubbed.
+
+## Known baseline failures
+
+These C# tests fail on the unported code (commit in `UPSTREAM_COMMIT`, .NET 9.0.123, Linux), 4 of 3,613:
+`T1_F19_01_FireAndFirefighterEmergentLoop_SpreadsAndRunsCleanly`,
+`SimsBitmapFont_RasterizeHiDpi_Produces4xCrispPixelsWhilePreservingLogicalMetrics`,
+`OnStarPowerChangeRecordsUiMessageAndMarksDirty`,
+`T1_F01_05_RadioStationAutoPatch_PatchesStationsAndHandlesNextAndTurnOff`.
+
+## Third-party code
+
+`third_party/doctest` (2.4.12, MIT) runs the tests.
