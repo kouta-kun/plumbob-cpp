@@ -36,6 +36,12 @@ lifetime is really shared. A C# `WeakReference` is a `weak_ptr`. A `ConditionalW
 .NET's order. Lookup-only maps can be `std::unordered_map`. `OrderBy`/`ThenBy` is `std::stable_sort`. `List.Sort` is
 unstable: check whether ties are possible before choosing a C++ sort. `bool[]` is `std::vector<std::uint8_t>`.
 
+**Floating point.** Built with `-ffp-contract=off`: .NET never fuses a multiply and an add on its own, and GCC would on
+PowerPC and ARM.
+
+**Evaluation order.** C# evaluates arguments left to right. C++ does not, except inside braces. Never write
+`f(reader.S16(), reader.S16())`; use `Type{a, b}` or separate statements.
+
 **Arithmetic.** Fixed-width types; the build uses `-fwrapv`. Watch C#'s promotions: `uint < int` compares as `long`
 (write `std::int64_t{count} > reader.Remaining()`), and `ushort * ushort` is `int`. `checked` needs an explicit test
 that throws `Base::OverflowException`.

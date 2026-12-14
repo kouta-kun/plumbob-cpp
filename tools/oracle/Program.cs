@@ -3,6 +3,7 @@
 using System.Text;
 using System.Reflection;
 using SimsEngine.Formats;
+using TypeAttributes = SimsEngine.Formats.TypeAttributes;
 
 // Internal to the engine, so reached by reflection.
 var openLazy = typeof(IffFile).GetMethod("OpenLazyReadOnly", BindingFlags.NonPublic | BindingFlags.Static)!
@@ -56,7 +57,7 @@ static void DumpText(StreamWriter output)
 static void DumpGame(StreamWriter output, string root, Func<string, IffFile> openLazy)
 {
     var files = Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true })
-        .Where(path => path.EndsWith(".iff", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".far", StringComparison.OrdinalIgnoreCase))
+        .Where(path => new[] { ".iff", ".far", ".skn", ".bmf" }.Any(end => path.EndsWith(end, StringComparison.OrdinalIgnoreCase)))
         .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
         .OrderBy(path => path, StringComparer.Ordinal);
     foreach (var relative in files)
@@ -70,15 +71,36 @@ static void DumpGame(StreamWriter output, string root, Func<string, IffFile> ope
                 DumpIff(output, openLazy(path), relative);
                 return;
             }
+            if (!relative.EndsWith(".far", StringComparison.OrdinalIgnoreCase))
+            {
+                DumpMesh(output, File.ReadAllBytes(path), relative);
+                return;
+            }
             var archive = FarArchive.Open(path);
             foreach (var entry in archive.Entries)
             {
                 output.WriteLine($"entry {Hex(entry.Name)} {entry.Offset} {entry.Size} {Digest(archive.Read(entry).Span):X16}");
                 if (entry.Name.EndsWith(".iff", StringComparison.OrdinalIgnoreCase))
                     Guard(output, () => DumpIff(output, archive.ReadIff(entry, relative), relative));
+                else if (entry.Name.EndsWith(".skn", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".bmf", StringComparison.OrdinalIgnoreCase))
+                    Guard(output, () => DumpMesh(output, archive.Read(entry), entry.Name));
             }
         });
     }
+}
+
+static string F(float value) => BitConverter.SingleToInt32Bits(value).ToString();
+
+static void DumpMesh(StreamWriter output, ReadOnlyMemory<byte> bytes, string name)
+{
+    var mesh = name.EndsWith(".skn", StringComparison.OrdinalIgnoreCase) ? Mesh.ReadText(bytes, name) : Mesh.ReadBinary(bytes, name);
+    var text = new StringBuilder($"{Hex(mesh.Name)},{Hex(mesh.Texture)},{string.Join(",", mesh.Bones.Select(Hex))}");
+    foreach (var f in mesh.Faces) text.Append($";{f.A},{f.B},{f.C}");
+    foreach (var b in mesh.Bindings) text.Append($";{b.Bone},{b.FirstVertex},{b.VertexCount},{b.FirstBlend},{b.BlendCount}");
+    foreach (var c in mesh.TextureCoordinates) text.Append($";{F(c.X)},{F(c.Y)}");
+    foreach (var b in mesh.Blends) text.Append($";{b.Vertex},{b.Weight}");
+    foreach (var v in mesh.Vertices) text.Append($";{F(v.Position.X)},{F(v.Position.Y)},{F(v.Position.Z)},{F(v.Normal.X)},{F(v.Normal.Y)},{F(v.Normal.Z)}");
+    output.WriteLine($"mesh {Digest(Encoding.UTF8.GetBytes(text.ToString())):X16}");
 }
 
 static void Guard(StreamWriter output, Action action)
@@ -147,6 +169,109 @@ static void DumpIff(StreamWriter output, IffFile file, string source)
                         text.Append($";{g.Type}");
                         foreach (var e in g.Entries) text.Append($"/{e.Id},{e.Flags},{e.Offset},{Hex(e.Label)}");
                     }
+                    break;
+                case "BHAV":
+                    var bhav = Bhav.Read(file, chunk);
+                    text.Append($"{bhav.Signature},{bhav.Type},{bhav.ArgumentCount},{bhav.LocalCount},{bhav.TreeVersion},{bhav.TrailingBytes}");
+                    foreach (var i in bhav.Instructions)
+                        text.Append($";{i.Opcode},{i.TrueTarget},{i.FalseTarget},{i.Breakpoint},{Convert.ToHexString(i.Operand)}");
+                    break;
+                case "BCON":
+                    var bcon = Bcon.Read(file, chunk);
+                    text.Append($"{bcon.TuningOverride},{string.Join(",", bcon.Constants)}");
+                    break;
+                case "OBJD":
+                    var objd = Objd.Read(file, chunk);
+                    text.Append($"{objd.Guid},{objd.Version},{objd.TypeAttributesGuid},{objd.ThumbnailGraphicIndex},{objd.ThumbnailDirectionIndex},{string.Join(",", objd.Fields)}");
+                    text.Append($" {string.Join(",", Objf.ActionFunctions(file, chunk, objd))}");
+                    break;
+                case "OBJf":
+                    foreach (var (guard, action) in Objf.Read(file, chunk).Functions) text.Append($";{guard},{action}");
+                    break;
+                case "GLOB":
+                    text.Append(Hex(Glob.Read(file, chunk).Name));
+                    break;
+                case "SLOT":
+                    var slots = SlotTable.Read(file, chunk);
+                    text.Append($"v{slots.Version}");
+                    foreach (var x in slots.Slots)
+                        text.Append($";{x.Type},{F(x.X)},{F(x.Y)},{F(x.Z)},{x.Standing},{x.Sitting},{x.Ground},{x.Flags},{x.SnapTargetSlot},{x.MinProximity},{x.MaxProximity},{x.OptimalProximity},{x.MaxSize},{x.Reserved14},{F(x.Gradient)},{x.Height},{x.Facing},{x.Resolution}");
+                    break;
+                case "TPRP":
+                    var tprp = TreeParameterNames.Read(file, chunk);
+                    text.Append($"v{tprp.Version},{tprp.Flag},{tprp.Value1fc},{tprp.Value08},{Convert.ToHexString(tprp.ParameterFlags.ToArray())}");
+                    text.Append($"|{string.Join(",", tprp.ParameterNames.Select(Hex))}|{string.Join(",", tprp.LocalNames.Select(Hex))}");
+                    break;
+                case "TRCN":
+                    var trcn = ConstantLabels.Read(file, chunk);
+                    text.Append($"v{trcn.Version}");
+                    foreach (var x in trcn.Entries)
+                        text.Append($";{x.Flags},{x.Value},{Hex(x.Label)},{Hex(x.Comment)},{x.RangeEnabled},{x.Low},{x.High}");
+                    break;
+                case "TTAB":
+                    var ttab = InteractionTable.Read(file, chunk);
+                    text.Append($"v{ttab.Version},{ttab.FieldEncoded}");
+                    foreach (var x in ttab.Interactions)
+                        text.Append($";{x.ActionTree},{x.GuardTree},{x.Flags},{x.TtaIndex},{x.AttenuationCode},{F(x.AttenuationValue)},{x.AutonomyThreshold},{x.JoiningIndex}:{string.Join("/", x.Motives.Select(m => $"{m.Minimum},{m.Delta},{m.Personality}"))}");
+                    break;
+                case "Arry":
+                    var array = LotArray.Read(file, chunk);
+                    text.Append($"{array.OldLayout},{array.Field0},{array.Field1},{array.Rows},{array.Width},{array.ElementSize},{array.RunLengthCoded},{Digest(array.Data):X}");
+                    if (!array.OldLayout && array.ElementSize > 0) text.Append($",{Digest(array.ToChunkData(array.Data)):X}");
+                    break;
+                case "objt":
+                    var types = ObjectTypeTable.Read(file, chunk);
+                    text.Append($"v{types.Version}");
+                    foreach (var x in types.Entries)
+                        text.Append($";{x.Guid},{x.TreeValue0},{x.TreeValue1},{x.TypeIndex},{x.ObjectType},{Hex(x.Name)},{x.Field0x8C}");
+                    text.Append($" w{Digest(types.Write(false, "tjbo")):X}");
+                    break;
+                case "FCNS":
+                    foreach (var x in SimulatorConstants.Read(file, chunk).Entries)
+                        text.Append($";{Hex(x.Name)},{F(x.Value)},{Hex(x.Description)}");
+                    break;
+                case "HOUS" when chunk.Id != 1 || chunk.Data.Length < 1:
+                    return;
+                case "HOUS":
+                    var house = House.Read(file, chunk);
+                    text.Append($"{house.Version},{house.StoredFlags},{house.Global6F0088},{house.Global6F0080},{house.Global6F0084},{house.CameraRotation},{house.Field0x18},{house.Flag0x51},{(house.RoofPitch is { } pitch ? F(pitch) : "")},{Hex(house.RoofName ?? "")},{house.RoofOffset}");
+                    text.Append($" s{HouseLayoutHistory.Read(file, 7)?.Score}");
+                    break;
+                case "TATT":
+                    var attributes = TypeAttributes.Read(file, chunk);
+                    text.Append($"v{attributes.Version}");
+                    foreach (var (guid, values) in attributes.AttributesByGuid) text.Append($";{guid}:{string.Join(",", values)}");
+                    text.Append($" w{Digest(attributes.Write()):X},{Digest(attributes.Write(false, true)):X}");
+                    break;
+                case "NBRS":
+                    var neighbors = Neighbors.ReadRecoveringSupportedPrefix(file, chunk);
+                    text.Append($"v{neighbors.Version},{neighbors.SlotCount},{neighbors.IsComplete},{neighbors.CompleteSlotPrefix}");
+                    foreach (var n in neighbors.Entries)
+                    {
+                        text.Append($";{n.Slot},{n.RecordVersion},{Hex(n.Name ?? "")},{n.Field0x1C},{n.NeighborId},{n.Guid},{n.StoredFormat},{n.PersonDataTrailingWord}");
+                        text.Append($":{(n.PersonData is null ? "" : string.Join(",", n.PersonData))}");
+                        foreach (var (other, values) in n.Relationships) text.Append($"/{other}={string.Join(",", values)}");
+                    }
+                    text.Append($" w{Digest(neighbors.WriteChunkData(false)):X},{Digest(neighbors.WriteChunkData(true)):X}");
+                    break;
+                case "NGBH":
+                    var data = NeighborhoodData.Read(file, chunk);
+                    text.Append($"v{data.Version},{string.Join(",", data.Data)},{Convert.ToHexString(data.TrailingBytes.Span)}");
+                    foreach (var (id, items) in data.Inventories)
+                        text.Append($";{id}:{string.Join("/", items.Select(x => $"{x.Type},{x.GUID},{x.Count}"))}");
+                    text.Append($" w{Digest(data.Write()):X}");
+                    break;
+                case "FAMI":
+                    var family = Family.Read(file, chunk);
+                    text.Append($"{family.Version},{family.HouseNumber},{Hex(family.Name ?? "")},{family.FamilyNumber},{family.Budget},{family.Value},{family.Field0x120},{family.Flags},{family.Field0x13C}");
+                    text.Append($"|{string.Join(",", family.Members)}|{string.Join(",", family.Field0x14E)}");
+                    text.Append($" w{Digest(family.Write(chunk.Id)):X},{Digest(family.WithMember(5).WithBudget(7).Write(1, true)):X}");
+                    break;
+                case "FAMh":
+                    var history = FamilyHistory.Read(file, chunk);
+                    text.Append($"v{history.Version}");
+                    foreach (var x in history.Entries)
+                        text.Append($";{string.Join(",", x.Values0x00)}|{string.Join(",", x.Values0x10)}|{string.Join(",", x.Values0x18)}|{string.Join(",", x.Values0x28)}|{string.Join(",", x.Values0x40)}|{string.Join(",", x.Values0x48)}");
                     break;
                 default:
                     return;

@@ -5,14 +5,31 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
+#include "Base/File.hpp"
 #include <vector>
 
+#include "SimsEngine/Formats/Behavior.hpp"
 #include "SimsEngine/Formats/DrawGroup.hpp"
+#include "SimsEngine/Formats/FamilyHistory.hpp"
+#include "SimsEngine/Formats/Family.hpp"
 #include "SimsEngine/Formats/FarArchive.hpp"
+#include "SimsEngine/Formats/House.hpp"
+#include "SimsEngine/Formats/HouseLayoutHistory.hpp"
+#include "SimsEngine/Formats/InteractionTable.hpp"
+#include "SimsEngine/Formats/LotArray.hpp"
+#include "SimsEngine/Formats/MeshFile.hpp"
+#include "SimsEngine/Formats/Neighbors.hpp"
+#include "SimsEngine/Formats/ObjectDefinition.hpp"
+#include "SimsEngine/Formats/ObjectTypeTable.hpp"
 #include "SimsEngine/Formats/Palette.hpp"
 #include "SimsEngine/Formats/ResourceMap.hpp"
+#include "SimsEngine/Formats/SimulatorConstants.hpp"
+#include "SimsEngine/Formats/SlotTable.hpp"
 #include "SimsEngine/Formats/Sprite.hpp"
 #include "SimsEngine/Formats/StringTable.hpp"
+#include "SimsEngine/Formats/TreeLabels.hpp"
+#include "SimsEngine/Formats/TypeAttributes.hpp"
 
 using namespace SimsEngine::Formats;
 
@@ -95,6 +112,39 @@ void Guard(const std::function<void()>& action) {
     }
 }
 
+std::string F(float value) { return S(std::bit_cast<std::int32_t>(value)); }
+
+template <typename Range, typename Show>
+std::string Join(const Range& range, const std::string& separator, const Show& show) {
+    std::string out;
+    bool first = true;
+    for (const auto& item : range) {
+        if (!first) out += separator;
+        first = false;
+        out += show(item);
+    }
+    return out;
+}
+template <typename Range>
+std::string Join(const Range& range, const std::string& separator = ",") {
+    return Join(range, separator, [](const auto& value) { return S(static_cast<long long>(value)); });
+}
+
+void DumpMesh(const Base::ReadOnlyMemory& bytes, const std::string& name) {
+    const bool isText = name.size() >= 4 && Base::EqualsOrdinalIgnoreCase(std::string_view(name).substr(name.size() - 4), ".skn");
+    const auto mesh = isText ? Mesh::ReadText(bytes, name) : Mesh::ReadBinary(bytes, name);
+    std::string text = Hex(mesh.Name) + "," + Hex(mesh.Texture) + "," + Join(mesh.Bones, ",", Hex);
+    for (const auto& f : mesh.Faces) text += ";" + S(f.A) + "," + S(f.B) + "," + S(f.C);
+    for (const auto& b : mesh.Bindings)
+        text += ";" + S(b.Bone) + "," + S(b.FirstVertex) + "," + S(b.VertexCount) + "," + S(b.FirstBlend) + "," + S(b.BlendCount);
+    for (const auto& c : mesh.TextureCoordinates) text += ";" + F(c.X) + "," + F(c.Y);
+    for (const auto& b : mesh.Blends) text += ";" + S(b.Vertex) + "," + S(b.Weight);
+    for (const auto& v : mesh.Vertices)
+        text += ";" + F(v.Position.X) + "," + F(v.Position.Y) + "," + F(v.Position.Z) + "," + F(v.Normal.X) + "," +
+                F(v.Normal.Y) + "," + F(v.Normal.Z);
+    Line("mesh " + X16(Digest(AsBytes(text))));
+}
+
 void DumpIff(const IffFile& file) {
     for (const auto& chunk : file.Chunks()) {
         const auto type = chunk.Type.ToString();
@@ -149,6 +199,121 @@ void DumpIff(const IffFile& file) {
                     for (const auto& e : g.Entries)
                         text += "/" + S(e.Id) + "," + S(e.Flags) + "," + S(e.Offset) + "," + Hex(e.Label);
                 }
+            } else if (type == "BHAV") {
+                const auto bhav = Bhav::Read(file, chunk);
+                text += S(bhav.Signature()) + "," + S(bhav.Type()) + "," + S(bhav.ArgumentCount()) + "," +
+                        S(bhav.LocalCount()) + "," + S(bhav.TreeVersion()) + "," + S(bhav.TrailingBytes());
+                for (const auto& i : bhav.Instructions())
+                    text += ";" + S(i.Opcode) + "," + S(i.TrueTarget) + "," + S(i.FalseTarget) + "," + Bool(i.Breakpoint) +
+                            "," + HexBytes(i.Operand);
+            } else if (type == "BCON") {
+                const auto bcon = Bcon::Read(file, chunk);
+                text += Bool(bcon.TuningOverride) + "," + Join(bcon.Constants);
+            } else if (type == "OBJD") {
+                const auto objd = Objd::Read(file, chunk);
+                text += S(objd.Guid()) + "," + S(objd.Version()) + "," + S(objd.TypeAttributesGuid()) + "," +
+                        S(objd.ThumbnailGraphicIndex()) + "," + S(objd.ThumbnailDirectionIndex()) + "," + Join(objd.Fields());
+                text += " " + Join(Objf::ActionFunctions(file, chunk, objd));
+            } else if (type == "OBJf") {
+                for (const auto& [guard, action] : Objf::Read(file, chunk).Functions) text += ";" + S(guard) + "," + S(action);
+            } else if (type == "GLOB") {
+                text += Hex(Glob::Read(file, chunk).Name);
+            } else if (type == "SLOT") {
+                const auto slots = SlotTable::Read(file, chunk);
+                text += "v" + S(slots.Version());
+                for (const auto& x : slots.Slots())
+                    text += ";" + S(x.Type) + "," + F(x.X) + "," + F(x.Y) + "," + F(x.Z) + "," + S(x.Standing) + "," +
+                            S(x.Sitting) + "," + S(x.Ground) + "," + S(x.Flags) + "," + S(x.SnapTargetSlot) + "," +
+                            S(x.MinProximity) + "," + S(x.MaxProximity) + "," + S(x.OptimalProximity) + "," +
+                            S(x.MaxSize) + "," + S(x.Reserved14) + "," + F(x.Gradient) + "," + S(x.Height) + "," +
+                            S(x.Facing) + "," + S(x.Resolution);
+            } else if (type == "TPRP") {
+                const auto tprp = TreeParameterNames::Read(file, chunk);
+                text += "v" + S(tprp.Version()) + "," + Bool(tprp.Flag()) + "," + S(tprp.Value1fc()) + "," +
+                        S(tprp.Value08()) + "," + HexBytes(tprp.ParameterFlags());
+                text += "|" + Join(tprp.ParameterNames(), ",", Hex) + "|" + Join(tprp.LocalNames(), ",", Hex);
+            } else if (type == "TRCN") {
+                const auto trcn = ConstantLabels::Read(file, chunk);
+                text += "v" + S(trcn.Version());
+                for (const auto& x : trcn.Entries())
+                    text += ";" + S(x.Flags) + "," + S(x.Value) + "," + Hex(x.Label) + "," + Hex(x.Comment) + "," +
+                            Bool(x.RangeEnabled) + "," + S(x.Low) + "," + S(x.High);
+            } else if (type == "TTAB") {
+                const auto ttab = InteractionTable::Read(file, chunk);
+                text += "v" + S(ttab.Version()) + "," + Bool(ttab.FieldEncoded());
+                for (const auto& x : ttab.Interactions())
+                    text += ";" + S(x.ActionTree) + "," + S(x.GuardTree) + "," + S(x.Flags) + "," + S(x.TtaIndex) + "," +
+                            S(x.AttenuationCode) + "," + F(x.AttenuationValue) + "," + S(x.AutonomyThreshold) + "," +
+                            S(x.JoiningIndex) + ":" + Join(x.Motives, "/", [](const MotiveAdvertisement& m) {
+                                return S(m.Minimum) + "," + S(m.Delta) + "," + S(m.Personality);
+                            });
+            } else if (type == "Arry") {
+                const auto array = LotArray::Read(file, chunk);
+                text += Bool(array.OldLayout()) + "," + S(array.Field0()) + "," + S(array.Field1()) + "," + S(array.Rows()) +
+                        "," + S(array.Width()) + "," + S(array.ElementSize()) + "," + Bool(array.RunLengthCoded()) + "," +
+                        X(Digest(array.Data()));
+                if (!array.OldLayout() && array.ElementSize() > 0) text += "," + X(Digest(array.ToChunkData(array.Data())));
+            } else if (type == "objt") {
+                const auto types = ObjectTypeTable::Read(file, chunk);
+                text += "v" + S(types.Version());
+                for (const auto& x : types.Entries())
+                    text += ";" + S(x.Guid) + "," + S(x.TreeValue0) + "," + S(x.TreeValue1) + "," + S(x.TypeIndex) + "," +
+                            S(x.ObjectType) + "," + Hex(x.Name) + "," + S(x.Field0x8C);
+                text += " w" + X(Digest(types.Write(false, "tjbo")));
+            } else if (type == "FCNS") {
+                const auto constants = SimulatorConstants::Read(file, chunk);
+                for (const auto& x : constants.Entries())
+                    text += ";" + Hex(x.Name) + "," + F(x.Value) + "," + Hex(x.Description);
+            } else if (type == "HOUS" && (chunk.Id != 1 || data.Length() < 1)) {
+                return;
+            } else if (type == "HOUS") {
+                const auto house = House::Read(file, chunk);
+                text += S(house.Version()) + "," + S(house.StoredFlags()) + "," + S(house.Global6F0088()) + "," +
+                        S(house.Global6F0080()) + "," + S(house.Global6F0084()) + "," +
+                        (house.CameraRotation() ? S(*house.CameraRotation()) : "") + "," + S(house.Field0x18()) + "," +
+                        Bool(house.Flag0x51()) + "," + (house.RoofPitch() ? F(*house.RoofPitch()) : "") + "," +
+                        Hex(house.RoofName().value_or("")) + "," + S(house.RoofOffset());
+                const auto history = HouseLayoutHistory::Read(file, 7);
+                text += " s" + (history ? S(history->Score()) : "");
+            } else if (type == "TATT") {
+                const auto attributes = TypeAttributes::Read(file, chunk);
+                text += "v" + S(attributes.Version());
+                for (const auto& [guid, values] : attributes.AttributesByGuid()) text += ";" + S(guid) + ":" + Join(values);
+                text += " w" + X(Digest(attributes.Write())) + "," + X(Digest(attributes.Write(false, true)));
+            } else if (type == "NBRS") {
+                const auto neighbors = Neighbors::ReadRecoveringSupportedPrefix(file, chunk);
+                text += "v" + S(neighbors.Version()) + "," + S(neighbors.SlotCount()) + "," + Bool(neighbors.IsComplete()) +
+                        "," + S(neighbors.CompleteSlotPrefix());
+                for (const auto& n : neighbors.Entries()) {
+                    text += ";" + S(n.Slot) + "," + S(n.RecordVersion) + "," + Hex(n.Name.value_or("")) + "," +
+                            S(n.Field0x1C) + "," + S(n.NeighborId) + "," + S(n.Guid) + "," + S(n.StoredFormat) + "," +
+                            S(n.PersonDataTrailingWord);
+                    text += ":" + (n.PersonData ? Join(*n.PersonData) : "");
+                    for (const auto& [other, values] : n.Relationships) text += "/" + S(other) + "=" + Join(values);
+                }
+                text += " w" + X(Digest(neighbors.WriteChunkData(false))) + "," + X(Digest(neighbors.WriteChunkData(true)));
+            } else if (type == "NGBH") {
+                const auto ngbh = NeighborhoodData::Read(file, chunk);
+                text += "v" + S(ngbh.Version()) + "," + Join(ngbh.Data()) + "," + HexBytes(ngbh.TrailingBytes());
+                for (const auto& [id, items] : ngbh.Inventories())
+                    text += ";" + S(id) + ":" + Join(items, "/", [](const NeighborhoodData::InventoryItem& x) {
+                        return S(x.Type) + "," + S(x.GUID) + "," + S(x.Count);
+                    });
+                text += " w" + X(Digest(ngbh.Write()));
+            } else if (type == "FAMI") {
+                const auto family = Family::Read(file, chunk);
+                text += S(family.Version()) + "," + S(family.HouseNumber()) + "," + Hex(family.Name().value_or("")) + "," +
+                        S(family.FamilyNumber()) + "," + S(family.Budget()) + "," + S(family.Value()) + "," +
+                        S(family.Field0x120()) + "," + S(family.Flags()) + "," + S(family.Field0x13C());
+                text += "|" + Join(family.Members()) + "|" + Join(family.Field0x14E());
+                text += " w" + X(Digest(family.Write(chunk.Id))) + "," +
+                        X(Digest(family.WithMember(5).WithBudget(7).Write(1, true)));
+            } else if (type == "FAMh") {
+                const auto history = FamilyHistory::Read(file, chunk);
+                text += "v" + S(history.Version());
+                for (const auto& x : history.Entries())
+                    text += ";" + Join(x.Values0x00) + "|" + Join(x.Values0x10) + "|" + Join(x.Values0x18) + "|" +
+                            Join(x.Values0x28) + "|" + Join(x.Values0x40) + "|" + Join(x.Values0x48);
             } else {
                 return;
             }
@@ -169,7 +334,7 @@ void DumpGame(const std::string& root) {
     for (const auto& item : std::filesystem::recursive_directory_iterator(root)) {
         if (item.is_directory()) continue;
         const auto path = item.path().string();
-        if (EndsWith(path, ".iff") || EndsWith(path, ".far"))
+        if (EndsWith(path, ".iff") || EndsWith(path, ".far") || EndsWith(path, ".skn") || EndsWith(path, ".bmf"))
             files.push_back(std::filesystem::relative(item.path(), root).generic_string());
     }
     std::sort(files.begin(), files.end(),
@@ -182,11 +347,18 @@ void DumpGame(const std::string& root) {
                 DumpIff(IffFile::OpenLazyReadOnly(path));
                 return;
             }
+            if (!EndsWith(relative, ".far")) {
+                DumpMesh(Base::ReadAllBytes(path), relative);
+                return;
+            }
             const auto archive = FarArchive::Open(path);
             for (const auto& entry : archive->Entries()) {
                 Line("entry " + Hex(entry.Name) + " " + S(entry.Offset) + " " + S(entry.Size) + " " +
                      X16(Digest(archive->Read(entry))));
-                if (EndsWith(entry.Name, ".iff")) Guard([&] { DumpIff(archive->ReadIff(entry, relative)); });
+                if (EndsWith(entry.Name, ".iff"))
+                    Guard([&] { DumpIff(archive->ReadIff(entry, relative)); });
+                else if (EndsWith(entry.Name, ".skn") || EndsWith(entry.Name, ".bmf"))
+                    Guard([&] { DumpMesh(archive->Read(entry), entry.Name); });
             }
         });
     }

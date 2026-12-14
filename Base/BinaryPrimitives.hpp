@@ -43,6 +43,17 @@ BASE_BINARY(Int64, std::int64_t)
 
 #undef BASE_BINARY
 
+inline float ReadSingleLittleEndian(ByteSpan source) {
+    return std::bit_cast<float>(Detail::Read<std::uint32_t>(source, false));
+}
+
+// BitConverter.SingleToInt32Bits
+inline std::int32_t SingleToInt32Bits(float value) { return std::bit_cast<std::int32_t>(value); }
+
+inline std::uint32_t ReverseEndianness(std::uint32_t value) {
+    return value >> 24 | (value >> 8 & 0xFF00) | (value << 8 & 0xFF0000) | value << 24;
+}
+
 // BitConverter.Int32BitsToSingle
 inline float Int32BitsToSingle(std::int32_t value) { return std::bit_cast<float>(value); }
 

@@ -10,7 +10,8 @@ option(PLUMBOB_WERROR "Treat warnings as errors" ON)
 option(PLUMBOB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 # C# integer arithmetic wraps on overflow; the port relies on the same.
-add_compile_options(-fwrapv -Wall -Wextra -Wpedantic)
+# C# floating point is not contracted into fused multiply-adds either.
+add_compile_options(-fwrapv -ffp-contract=off -Wall -Wextra -Wpedantic)
 if(PLUMBOB_WERROR)
   add_compile_options(-Werror)
 endif()
@@ -23,6 +24,7 @@ find_package(Threads REQUIRED)
 
 add_library(plumbob_base STATIC
   Base/File.cpp
+  Base/Number.cpp
   Base/Text.cpp
   Base/TextTables.generated.cpp)
 target_include_directories(plumbob_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
