@@ -1,0 +1,153 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "Base/Exceptions.hpp"
+
+namespace SimsEngine::Simulation {
+
+enum class DataOwner : std::int16_t {
+    MyAttribute = 0,
+    StackObjectAttribute = 1,
+    TargetObjectAttribute = 2,
+    My = 3,
+    StackObject = 4,
+    TargetObject = 5,
+    Global = 6,
+    Literal = 7,
+    Temporary = 8,
+    Parameter = 9,
+    StackObjectId = 10,
+    TemporaryByTemporary = 11,
+    CheckTreeAdRange = 12,
+    StackObjectTemporary = 13,
+    MyMotive = 14,
+    StackObjectMotive = 15,
+    StackObjectSlot = 16,
+    StackObjectMotiveByTemporary = 17,
+    MyPersonData = 18,
+    StackObjectPersonData = 19,
+    MySlot = 20,
+    StackObjectDefinition = 21,
+    StackObjectAttributeByParameter = 22,
+    RoomByTemporary0 = 23,
+    NeighborInStackObject = 24,
+    Local = 25,
+    Constant = 26,
+    StackObjectDynamicSpriteFlagByTemporary = 27,
+    CheckTreeAdPersonalityVariable = 28,
+    CheckTreeAdMin = 29,
+    MyPersonDataByTemporary = 30,
+    StackObjectPersonDataByTemporary = 31,
+    NeighborPersonData = 32,
+    JobDataByTemporary0And1 = 33,
+    NeighborhoodData = 34,
+    StackObjectFunction = 35,
+    MyTypeAttribute = 36,
+    StackObjectTypeAttribute = 37,
+    NeighborObjectDefinition = 38,
+};
+
+enum class ExpressionOperator : std::uint8_t {
+    GreaterThan = 0,
+    LessThan = 1,
+    EqualTo = 2,
+    AddTo = 3,
+    SubtractFrom = 4,
+    AssignTo = 5,
+    MultiplyBy = 6,
+    DivideBy = 7,
+    IsFlagSet = 8,
+    SetFlag = 9,
+    ClearFlag = 10,
+    IncrementAndLessThan = 11,
+    ModuloBy = 12,
+    AndWith = 13,
+    GreaterThanOrEqualTo = 14,
+    LessThanOrEqualTo = 15,
+    NotEqualTo = 16,
+    DecrementAndGreaterThan = 17,
+    OrWith = 18,
+    XorWith = 19,
+    AssignSquareRoot = 20,
+};
+
+enum class SimulationError : std::int16_t {
+    NoError = 0,
+    BadOperator = 1,
+    TemporaryReferenceOutOfRange = 2,
+    BadParameterToUpdatePrimitive = 3,
+    RandomNumberRangeEvaluatedToZero = 4,
+    IllegalPrimitiveCode = 5,
+    AttributeNumberOutOfRange = 6,
+    DataNumberOutOfRange = 7,
+    StackNumberOutOfRange = 8,
+    IllegalOwnerFieldInDataReference = 9,
+    ReferenceToTreeParameterWhenNoParameterExists = 10,
+    ReferenceToTargetObjectWhenNoneExists = 12,
+    FlagReferenceIsOutOfRange = 13,
+    UndefinedTransitionFound = 14,
+    ReferenceToStackObjectOutOfRange = 15,
+    BadAlertTreeNumber = 16,
+    BadGosubTreeNumber = 17,
+    ZeroDistanceInFindingDirection = 18,
+    ExpressionAttemptingToWriteInAReadOnlyArea = 19,
+    DataValueOutOfRange = 20,
+    NoStackObjectPresentWhenRequired = 21,
+    ReferenceToTreeTableEntryThatDoesNotExist = 22,
+    CouldNotFindObjectReference = 23,
+    StandardNumberForAWeightAssignmentIsOutOfRange = 24,
+    WeightNumberForAWeightAssignmentIsOutOfRange = 25,
+    MotiveNumberOutOfRange = 26,
+    SlotNumberOutOfRange = 27,
+    ObjectReferredToMustBeAPerson = 28,
+    BalloonTypeIsInvalid = 29,
+    SearchTypeIsInvalid = 30,
+    TreeTableNotFound = 31,
+    BadTargetSlotSpecifiedInRoutingSlot = 32,
+    PersonDataFieldIsOutOfRange = 33,
+    ShowHideParameterIsOutOfExpectedRange = 34,
+    IndexIntoObjectDefinitionOutOfRange = 35,
+    InvalidSnappingModeSpecified = 36,
+    InvalidRoutingSlotSpecified = 37,
+    DivideByZero = 38,
+    BadParameterInLookTowardsPrimitive = 39,
+    BadRoomIdSpecified = 40,
+    BadRoomValueRequested = 41,
+    InvalidGlobalSimCall = 42,
+    NamedTreeDoesNotExist = 43,
+    BadParameterToCallNamedTree = 44,
+    UnrecognizedPriorityValue = 45,
+    InvalidConstant = 46,
+    InvalidSuitLocation = 47,
+    InvalidSuitIndex = 48,
+    InvalidDynamicSpriteIndex = 49,
+    InvalidObjectId = 50,
+    LocalOutOfRange = 51,
+    ObjectForRoutingDoesNotExistOrIsOutOfBounds = 52,
+    InvalidActionInTutorialPrimitive = 53,
+    MoreThanOnePassingValueSpecified = 54,
+    NeighborNotFound = 55,
+    BadExpenseTypeSpecified = 56,
+    CareerIdNotFound = 57,
+    JobDataNotFound = 58,
+    InvalidSkinColor = 59,
+    NeighborhoodDataIndexOutOfRange = 60,
+    StartObjectRequired = 61,
+    TreeBreakEncountered = 62,
+    GlobalNumberOutOfRange = 63,
+    TypeAttributeNumberOutOfRange = 64,
+};
+
+class SimulationException : public Base::Exception {
+public:
+    explicit SimulationException(SimulationError error, const std::optional<std::string>& detail = std::nullopt);
+    SimulationError Error() const { return error_; }
+
+private:
+    SimulationError error_;
+};
+
+}  // namespace SimsEngine::Simulation

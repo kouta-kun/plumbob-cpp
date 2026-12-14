@@ -25,7 +25,14 @@ tools/completeness.py [--list]                 # C# files with no C++ counterpar
 ## Translation rules
 
 **Lifetime.** One owner (value or `unique_ptr`); other references are raw pointers or IDs; `shared_ptr` only where a
-lifetime is really shared. A C# `WeakReference` is a `weak_ptr`. A `ConditionalWeakTable` is a slot on the key object
+lifetime is really shared.
+
+**Simulation objects.** `SimulationWorld` owns every `XObject` and `XPerson` it creates in an arena that lasts as long
+as the world. A removed object leaves the world's lists but is not destroyed, because C# code still reads objects it kept
+a reference to. All other references are `XObject*`, with `nullptr` for null; reference equality is pointer equality.
+This trades memory for matching behaviour; reclaiming removed objects is later work.
+
+A C# `WeakReference` is a `weak_ptr`. A `ConditionalWeakTable` is a slot on the key object
 (`IffChunk::Parsed`). `ReadOnlyMemory<byte>` is `Base::ReadOnlyMemory`, which keeps its array alive; a span does not.
 
 **Text.** `string` is a UTF-8 `std::string`. Where the C# indexes or measures a string, count UTF-16 units
