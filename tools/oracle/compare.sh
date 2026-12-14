@@ -29,5 +29,8 @@ check() {
   fi
 }
 check text text
-if [[ -n "$game" ]]; then check game game "$game"; fi
+if [[ -n "$game" ]]; then
+  check game game "$game"
+  check lots lots "$game"
+fi
 exit $status

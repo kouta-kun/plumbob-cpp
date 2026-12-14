@@ -12,6 +12,7 @@ var openLazy = typeof(IffFile).GetMethod("OpenLazyReadOnly", BindingFlags.NonPub
 var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { NewLine = "\n" };
 
 if (args[0] == "text") DumpText(output);
+else if (args[0] == "lots") LotDump.Run(output, args[1], openLazy);
 else DumpGame(output, args[1], openLazy);
 output.Flush();
 

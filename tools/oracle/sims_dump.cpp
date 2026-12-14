@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <map>
+#include <unordered_map>
 #include <string_view>
 #include "Base/File.hpp"
 #include <vector>
@@ -30,6 +32,12 @@
 #include "SimsEngine/Formats/StringTable.hpp"
 #include "SimsEngine/Formats/TreeLabels.hpp"
 #include "SimsEngine/Formats/TypeAttributes.hpp"
+#include "SimsEngine/Formats/AnimationCurves.hpp"
+#include "SimsEngine/Formats/CareerCatalog.hpp"
+#include "SimsEngine/Formats/CharacterData.hpp"
+#include "SimsEngine/Formats/FscSequence.hpp"
+#include "SimsEngine/Formats/LotObjects.hpp"
+#include "SimsEngine/Formats/SimulationState.hpp"
 
 using namespace SimsEngine::Formats;
 
@@ -364,6 +372,255 @@ void DumpGame(const std::string& root) {
     }
 }
 
+// Lot, character, career and sequence formats. Mirrors LotDump.cs.
+std::string Opt(const std::optional<std::string>& value) { return Hex(value.value_or("")); }
+template <typename T>
+std::string Num(const std::optional<T>& value) { return value ? S(static_cast<long long>(*value)) : ""; }
+std::string Fs(const std::vector<float>& values) { return Join(values, ",", F); }
+std::string X16Text(const std::string& text) { return X16(Digest(AsBytes(text))); }
+
+struct Source {
+    std::string Name;
+    std::function<IffFile()> Iff;
+    std::function<Base::ReadOnlyMemory()> Bytes;
+};
+using Definitions = std::unordered_map<std::uint32_t, Objd>;
+using Curves = std::map<std::string, std::function<Base::ReadOnlyMemory()>, Base::OrdinalIgnoreCaseLess>;
+
+void DumpCharacter(const std::string& name, const Base::ReadOnlyMemory& bytes, const Curves& curves) {
+    const auto data = EndsWith(name, ".cmx") ? CharacterData::ReadText(bytes, name) : CharacterData::ReadBinary(bytes, name);
+    const auto pairs = [](const std::vector<PropertyPair>& values) {
+        return Join(values, "/", [](const PropertyPair& p) { return Hex(p.Name) + "=" + Hex(p.Value); });
+    };
+    std::string text;
+    for (const auto& s : data.Skeletons) {
+        text += "S" + Hex(s.Name);
+        for (const auto& b : s.Bones)
+            text += ";" + Hex(b.Name) + "," + Hex(b.Parent) + "," + pairs(b.Properties) + "," + F(b.Translation.X) + "," +
+                    F(b.Translation.Y) + "," + F(b.Translation.Z) + "," + F(b.Rotation.X) + "," + F(b.Rotation.Y) + "," +
+                    F(b.Rotation.Z) + "," + F(b.Rotation.W) + "," + Join(b.Integers) + "," + Fs(b.Floats) + "," +
+                    S(b.WiggleLengthBits());
+    }
+    for (const auto& a : data.Appearances) {
+        text += "A" + Hex(a.Name) + "," + Join(a.Integers);
+        for (const auto& b : a.Bindings) text += ";" + Hex(b.Bone) + "," + Hex(b.Mesh) + "," + Join(b.Integers);
+    }
+    for (const auto& a : data.Animations) {
+        text += "M" + Hex(a.Name) + "," + Hex(a.CurveName) + "," + Fs(a.Floats) + "," + S(a.Integer) + "," +
+                S(a.TranslationCount) + "," + S(a.RotationCount) + "," + S(a.PlaybackFrameCount());
+        for (const auto& m : a.Motions)
+            text += ";" + Hex(m.Name) + "," + S(m.FrameCount) + "," + F(m.Float) + "," + Join(m.Integers) + "," +
+                    pairs(m.Properties) + "," + Join(m.Events, "|", [&](const MotionEvent& e) {
+                        return S(e.Time) + ":" + pairs(e.Properties);
+                    });
+    }
+    Line("character " + Hex(name) + " " + X16Text(text));
+    for (const auto& a : data.Animations) {
+        const auto found = curves.find(a.CurveName + ".cfp");
+        if (found == curves.end()) continue;
+        Guard([&] {
+            const auto curve = AnimationCurveFile::Read(found->second(), a.CurveName, a.TranslationCount, a.RotationCount);
+            Line("curve " + Hex(a.CurveName) + " " + X16Text(Fs(curve.Translations) + "|" + Fs(curve.Rotations)));
+        });
+    }
+}
+
+std::string State(const std::optional<ObjectState>& optional) {
+    if (!optional) return "-";
+    const auto& state = *optional;
+    std::string text = Join(state.Values0x108) + "," + S(state.Value0x110) + "," + Num(state.Value0x114) + "," +
+                       Join(state.Attributes) + "," + Join(state.Temps) + "," + Join(state.Data) + "," + S(state.StackSize);
+    for (const auto& f : state.Stack)
+        text += ";f" + S(f.StackObject) + "," + S(f.Tree) + "," + S(f.Node) + "," + Join(f.Parameters) + "," +
+                Join(f.Locals) + "," + S(f.Value0x08) + "," + S(f.CodeOwner);
+    for (const auto& r : state.Relationships) text += !r ? ";r-" : ";r" + S(r->Value0x0C) + ":" + Join(r->Values);
+    text += ";" + Join(state.Slots) + ";" + Join(state.Values0x34) + ";" + Num(state.ManagerFlags);
+    if (state.Person) {
+        const auto& p = *state.Person;
+        const auto& c = p.Character;
+        const auto pair = [](const PersonCharacter::Pair& x) { return Hex(x.first) + "=" + Hex(x.second); };
+        text += ";P" + S(c.Value0xA4) + "," + S(c.Value0xA0) + "," + Join(c.Parts, ",", pair) + "," +
+                Join(c.ExtraParts, ",", pair) + "," + Join(c.Names, ",", Hex) + "," + Num(c.Value0x190) + "," + Fs(c.Values);
+        text += ";" + Fs(p.Values0x78C) + ";" + Fs(p.Values0x7CC) + ";" + Join(p.PersonData) + ";" + S(p.Count0xAF0);
+        std::vector<PersonAction> actions{p.First, p.Second};
+        actions.insert(actions.end(), p.Actions.begin(), p.Actions.end());
+        for (const auto& a : actions)
+            text += ";a" + S(a.Value0x00) + "," + S(a.Id) + "," + S(a.Person) + "," + S(a.Object0x08) + "," +
+                    S(a.Object0x0C) + "," + S(a.Value0x10) + "," + Join(a.Values0x14) + "," + S(a.Value0x1C) + "," +
+                    S(a.Value0x20) + "," + F(a.Value0x24) + "," + S(a.Flags);
+        for (const auto& o : p.Objects) text += ";o" + S(o.Object) + "," + S(o.Value) + "," + Bool(o.Flag);
+        for (const auto& v : p.Values) text += ";v" + S(v.Value) + "," + F(v.First) + "," + F(v.Second);
+    }
+    if (state.MultiTile) {
+        const auto& m = *state.MultiTile;
+        text += ";T" + S(m.Value0x1A0) + "," + S(m.Value0x1A4) + "," + Num(m.Value0x1A8) + "," + S(m.Value0x194) + "," +
+                S(m.Value0x198) + "," + S(m.Value0x19C) + "," + S(m.LeadObject) + "," +
+                (m.PortalValues ? Fs(*m.PortalValues) : "");
+    }
+    return text;
+}
+
+void DumpLot(const std::string& name, const IffFile& file, const IffChunk& chunk, const ObjectTypeTable* types,
+             const Definitions& definitions, bool probe) {
+    const LotObjects::Definitions find = [&](std::uint32_t guid) -> std::optional<Objd> {
+        const auto found = definitions.find(guid);
+        if (found == definitions.end()) return std::nullopt;
+        return found->second;
+    };
+    const auto lot = LotObjects::Read(file, chunk, types, find, probe);
+    Line("objm " + Hex(name) + " " + Bool(probe) + " " + S(lot.Version()) + "," + Bool(lot.FieldCoded()) + "," +
+         S(lot.Object0xA8()) + "," + Join(lot.ObjectList0x38()) + "," + Opt(lot.Name()) + "," + S(lot.UnreadBytes()) + "," +
+         S(static_cast<long long>(lot.Objects().size())));
+    for (const auto& item : lot.Objects()) {
+        const auto& h = item.Head;
+        const auto head = !h ? std::string("-")
+                             : Join(h->Values0x108) + "," + S(h->Value0x110) + "," + Num(h->Value0x114) + "," +
+                                   Join(h->Attributes) + "," + Join(h->Temps) + "," + Join(h->Data);
+        Line(" o " + S(item.ObjectId) + "," + S(item.TypeIndex) + "," + S(item.StateOffset) + "," + S(item.BlockEnd) + "," +
+             X(Digest(item.State)) + "," + X(Digest(item.StateBytes)) + "," + X(Digest(AsBytes(head))) + "," +
+             X(Digest(AsBytes(State(item.Decoded)))) + "," + Bool(!item.Decoded));
+    }
+    if (probe || !types) return;
+    std::unordered_map<std::int16_t, LotObjects::ClassInfo> classes;
+    for (const auto& entry : types->Entries()) {
+        const auto definition = find(entry.Guid);
+        if (!definition) continue;
+        if (const auto objectClass = LotObjects::ClassOf(*definition))
+            classes[entry.TypeIndex] = {*objectClass, LotObjects::IsPlaceholder(entry.Guid)};
+    }
+    for (const bool swap : {false, true})
+        Line(" w " + X(Digest(LotObjects::Write(lot, swap, "Mjbo", [&](std::int16_t index) { return classes.at(index); }))));
+    std::unordered_map<std::int16_t, std::uint32_t> flags;
+    for (const auto& item : lot.Objects())
+        if (!flags.try_emplace(item.ObjectId, 5).second) throw Base::ArgumentException("duplicate key");
+    Line(" m " + X(Digest(LotObjects::WriteManagerFlags(lot.Objects(), chunk, flags))));
+}
+
+void DumpCareers(const std::string& name, const IffFile& file) {
+    const auto catalog = CareerCatalog::Read(std::make_shared<const IffFile>(file));
+    std::string text = Join(catalog.CareerTable());
+    for (const int id : catalog.CareerTable()) {
+        const auto career = static_cast<std::int16_t>(id);
+        text += ";" + Opt(catalog.TrackName(career));
+        for (std::int16_t level = -1; level <= 11; level++) {
+            text += "|" + Opt(catalog.JobTitle(career, level)) + "," + Opt(catalog.JobOffer(career, level)) + "," +
+                    Opt(catalog.JobString(career, level, 1));
+            for (std::int16_t field = 0; field <= 22; field++) text += "," + Num(catalog.JobData(career, level, field));
+            for (const bool female : {false, true}) {
+                std::string mesh, skin;
+                const bool found = catalog.TryGetCareerUniform(career, level, female, mesh, skin);
+                text += std::string(",") + Bool(found) + "," + Hex(mesh) + "," + Hex(skin);
+                for (const auto kind : {JobTextKind::Title, JobTextKind::Description, JobTextKind::Offer})
+                    for (const std::uint8_t language : {1, 2})
+                        text += "," + Opt(catalog.JobText(career, level, kind, female, language));
+            }
+        }
+    }
+    for (int grade = -1; grade < 8; grade++) text += ";" + Opt(catalog.GradeString(grade, 1));
+    Line("careers " + Hex(name) + " " + X16Text(text) + " " + S(static_cast<long long>(catalog.CareerTable().size())));
+}
+
+void DumpLotChunks(const std::string& name, const IffFile& file, const Definitions& definitions) {
+    const bool careers = !file.OfType(ResourceType::Parse("CARR")).empty();
+    for (const auto& chunk : file.Chunks()) {
+        const auto type = chunk.Type.ToString();
+        if (type == "SIMI") {
+            Guard([&] {
+                const auto s = SimulationState::Read(file, chunk);
+                std::string text = S(s.Version()) + "," + Bool(s.Swap()) + "," + Join(s.Globals()) + "," +
+                                   Num(s.StoredGlobal16()) + "," + S(s.Field0x98()) + "," + S(s.Field0x1A8()) + "," +
+                                   S(s.Field0x90()) + "," + S(s.Field0xAC()) + "," + S(s.StoredTime()) + "," +
+                                   S(s.Field0x94()) + "," + S(s.Field0x9C()) + "," + S(s.Field0xA0()) + "," +
+                                   S(s.Field0xA4());
+                for (const auto& day : s.BudgetDays()) text += std::string(";") + Bool(day.Valid) + ":" + Join(day.Values);
+                Line("simi " + Hex(name) + " " + X16Text(text) + " w" + X16(Digest(s.WriteChunkData())));
+            });
+        } else if (type == "ObjM") {
+            const auto tables = file.OfType(ResourceType::Parse("objt"));
+            std::optional<ObjectTypeTable> types;
+            if (!tables.empty()) Guard([&] { types = ObjectTypeTable::Read(file, *tables.front()); });
+            for (const bool probe : {false, true})
+                Guard([&] { DumpLot(name, file, chunk, types ? &*types : nullptr, definitions, probe); });
+        }
+    }
+    if (careers) Guard([&] { DumpCareers(name, file); });
+}
+
+void DumpLots(const std::string& root) {
+    std::vector<std::string> files;
+    for (const auto& item : std::filesystem::recursive_directory_iterator(root)) {
+        if (item.is_directory()) continue;
+        files.push_back(std::filesystem::relative(item.path(), root).generic_string());
+    }
+    std::sort(files.begin(), files.end(),
+              [](const std::string& a, const std::string& b) { return Base::CompareOrdinal(a, b) < 0; });
+    std::vector<Source> sources;
+    for (const auto& relative : files) {
+        const auto path = (std::filesystem::path(root) / relative).string();
+        if (EndsWith(relative, ".far")) {
+            Guard([&] {
+                const auto archive = FarArchive::Open(path);
+                for (const auto& entry : archive->Entries()) {
+                    Source source{relative + ":" + entry.Name, nullptr, [archive, entry] { return archive->Read(entry); }};
+                    if (EndsWith(entry.Name, ".iff"))
+                        source.Iff = [archive, entry, relative] { return archive->ReadIff(entry, relative); };
+                    sources.push_back(std::move(source));
+                }
+            });
+        } else {
+            Source source{relative, nullptr, [path] { return Base::ReadOnlyMemory(Base::ReadAllBytes(path)); }};
+            if (EndsWith(relative, ".iff")) source.Iff = [path] { return IffFile::OpenLazyReadOnly(path); };
+            sources.push_back(std::move(source));
+        }
+    }
+
+    Definitions definitions;
+    Curves curves;
+    for (const auto& source : sources) {
+        if (EndsWith(source.Name, ".cfp"))
+            curves.try_emplace(source.Name.substr(source.Name.find_last_of("/\\:") + 1), source.Bytes);
+        if (!source.Iff) continue;
+        try {
+            const auto file = source.Iff();
+            for (const auto* chunk : file.OfType(ResourceType::Objd)) {
+                try {
+                    const auto definition = Objd::Read(file, *chunk);
+                    definitions.try_emplace(definition.Guid(), definition);
+                } catch (const ResourceFormatException&) {
+                }
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    Line("definitions " + S(static_cast<long long>(definitions.size())) + " curves " +
+         S(static_cast<long long>(curves.size())));
+
+    for (const auto& source : sources) {
+        if (source.Iff) {
+            Guard([&] { DumpLotChunks(source.Name, source.Iff(), definitions); });
+        } else if (EndsWith(source.Name, ".cmx") || EndsWith(source.Name, ".bcf")) {
+            Guard([&] { DumpCharacter(source.Name, source.Bytes(), curves); });
+        } else if (EndsWith(source.Name, ".fsc")) {
+            Guard([&] {
+                const auto bytes = source.Bytes();
+                const auto q = FscSequence::Read(bytes.Span(), source.Name);
+                std::string text = Hex(q.VersionCode()) + "," + S(q.MasterVolume()) + "," + S(q.Priority()) + "," +
+                                   S(q.Min()) + "," + S(q.Max()) + "," + S(q.Rows()) + "," + S(q.Columns()) + "," +
+                                   S(q.Tempo()) + "," + S(q.BeatsPerBar()) + "," + S(q.SelX()) + "," + S(q.SelY()) + "," +
+                                   S(q.QuanX()) + "," + S(q.QuanY()) + "," + S(q.DiffX()) + "," + S(q.DiffY()) + "|" +
+                                   Join(q.RandomJumpPoints());
+                for (const auto& n : q.Notes())
+                    text += ";" + S(n.Volume) + "," + Bool(n.Rand) + "," + S(n.LrPan) + "," + S(n.FbPan) + "," +
+                            Bool(n.Rand2) + "," + S(n.Fin) + "," + S(n.Fout) + "," + S(n.Delay) + "," + Bool(n.Rand3) + "," +
+                            S(n.Loop) + "," + Bool(n.Loop2) + "," + S(n.Quant) + "," + S(n.Prob) + "," + S(n.PitchL) + "," +
+                            S(n.PitchR) + "," + Bool(n.Fast) + "," + S(n.GroupId) + "," + Bool(n.Stereo) + "," +
+                            Hex(n.Filename);
+                Line("fsc " + Hex(source.Name) + " " + text);
+            });
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -371,6 +628,8 @@ int main(int argc, char** argv) {
         DumpText();
     } else if (argc >= 3 && std::string(argv[1]) == "game") {
         DumpGame(argv[2]);
+    } else if (argc >= 3 && std::string(argv[1]) == "lots") {
+        DumpLots(argv[2]);
     } else {
         std::fprintf(stderr, "usage: sims_dump text | game <folder>\n");
         return 2;

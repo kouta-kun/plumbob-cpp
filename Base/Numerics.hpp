@@ -16,4 +16,12 @@ struct Vector3 {
     friend bool operator==(const Vector3&, const Vector3&) = default;
 };
 
+struct Quaternion {
+    float X = 0;
+    float Y = 0;
+    float Z = 0;
+    float W = 0;
+    friend bool operator==(const Quaternion&, const Quaternion&) = default;
+};
+
 }  // namespace Base
