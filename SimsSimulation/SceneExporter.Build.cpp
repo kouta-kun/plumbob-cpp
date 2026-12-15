@@ -8,6 +8,7 @@
 #include <map>
 #include <sstream>
 
+#include "Base/Path.hpp"
 #include "SimsEngine/Simulation/LotGeometry.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
@@ -372,7 +373,9 @@ SceneExporter::BuildResult SceneExporter::Build(
         const float shadowHeight = static_cast<float>(dimensions.Height) / factor;
         return ZoomImage{*textureIndex, point.X - shadowWidth / 2, point.Y - shadowHeight / 2, shadowWidth, shadowHeight, std::nullopt};
     };
-    std::optional<LotArray> viewWallsForMask = animating ? kept.ViewLevelWalls : ReadWalls(lot, viewLevel);
+    std::optional<LotArray> ownViewWalls;
+    if (!animating) ownViewWalls = ReadWalls(lot, viewLevel);
+    std::optional<LotArray>& viewWallsForMask = animating ? kept.ViewLevelWalls : ownViewWalls;
     std::optional<Mask> cutawayMask;
     if (animating && kept.ViewLevel == viewLevel && kept.WallMode == wallMode && kept.CameraOrientation == cameraOrientation &&
         kept.CutawayTile == cutawayTile && kept.CutawaySim == cutawaySim && kept.CutawayZoom == cutawayZoom &&
@@ -412,6 +415,823 @@ SceneExporter::BuildResult SceneExporter::Build(
         return IsCutawayPair(tileX, tileY, nx, ny);
     };
 
+    bool hasLiveObjects = false;
+    for (XObject* walkItem : world.WalkOrder) {
+        if (dynamic_cast<XPerson*>(walkItem) == nullptr) {
+            hasLiveObjects = true;
+            break;
+        }
+    }
+    Base::HashSet<std::int16_t> ownWallObjectIds;
+    Base::HashSet<std::int16_t>& wallObjectIds = animating ? kept.WallObjectIds : ownWallObjectIds;
+    std::vector<SavedDoor> ownSavedDoors;
+    std::vector<SavedDoor>& savedDoors = animating ? kept.SavedDoors : ownSavedDoors;
+    std::optional<Mask> ownWallAdjacentTiles;
+    if (!animating) ownWallAdjacentTiles = Mask(static_cast<std::size_t>(lotSize * lotSize));
+    std::optional<Mask>& wallAdjacentTiles = animating ? kept.WallAdjacentTiles : ownWallAdjacentTiles;
+    std::optional<LotArray>& viewLevelWalls = viewWallsForMask;
+    std::optional<std::vector<std::tuple<int, int, int, int>>> ownCutawayWallPairs;
+    if (!animating) ownCutawayWallPairs.emplace();
+    std::optional<std::vector<std::tuple<int, int, int, int>>>& cutawayWallPairs = animating ? kept.CutawayWallPairs : ownCutawayWallPairs;
+    std::optional<std::vector<std::pair<int, int>>> ownCutawayDiagonalTiles;
+    if (!animating) ownCutawayDiagonalTiles.emplace();
+    std::optional<std::vector<std::pair<int, int>>>& cutawayDiagonalTiles = animating ? kept.CutawayDiagonalTiles : ownCutawayDiagonalTiles;
+    decltype(Kept::ObjectStyles) ownObjectStyles;
+    decltype(Kept::ObjectStyles)& objectStyles = animating ? kept.ObjectStyles : ownObjectStyles;
+    decltype(Kept::WallObjectKinds) ownWallObjectKinds;
+    decltype(Kept::WallObjectKinds)& wallObjectKinds = animating ? kept.WallObjectKinds : ownWallObjectKinds;
+
+    [[maybe_unused]] const auto MarkCutawaySensitiveNeighborhood = [&](int centerX, int centerY) {
+        if (!wallAdjacentTiles) return;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) {
+                const int nx = centerX + dx;
+                const int ny = centerY + dy;
+                if (static_cast<std::uint32_t>(nx) < static_cast<std::uint32_t>(lotSize) && static_cast<std::uint32_t>(ny) < static_cast<std::uint32_t>(lotSize))
+                    (*wallAdjacentTiles)[static_cast<std::size_t>(ny * lotSize + nx)] = true;
+            }
+    };
+
+    int totalLotStories = 0;
+    std::optional<Base::Dictionary<int, RoofGrid>> prebuiltRoofGrids;
+    std::optional<LotRoofCoverage::Levels> prebuiltRoofCoverage;
+    float thumbFootprintMinX = std::numeric_limits<float>::max();
+    float thumbFootprintMaxX = std::numeric_limits<float>::lowest();
+    float thumbFootprintMinY = std::numeric_limits<float>::max();
+    float thumbFootprintMaxY = std::numeric_limits<float>::lowest();
+
+    std::optional<WallTextures> exportedWallTextures;
+    std::optional<decltype(Kept::WallJunctionTextures)> exportedWallJunctionTextures;
+    std::optional<decltype(Kept::WallJunctionDepthTextures)> exportedWallJunctionDepthTextures;
+    std::optional<decltype(Kept::WallDepthTextureIds)> exportedWallDepthTextures;
+    std::optional<decltype(Kept::WallStripTextures)> exportedWallStripTextures;
+    std::optional<decltype(Kept::WallSplitTextureIds)> exportedWallSplitTextures;
+    std::optional<std::vector<Mesh>> exportedStaticMeshes;
+    int wallSpriteStart = 0;
+    int wallSpriteEnd = 0;
+
+    if (!animating) {
+        const auto wallArtwork = FloorCatalog::TryOpenCoreIff(gameRoot, "walls.iff");
+        const auto& dynamicWallFiles = DynamicWallEntries(gameRoot);
+        const auto lotWallMap = ReadLotMaterialMap(lot, WalmType);
+        std::map<std::uint16_t, std::shared_ptr<const Sprite>> wallSprites;
+        std::map<std::pair<const IffFile*, int>, std::vector<PaletteColor>> wallPalettes;
+        exportedWallTextures.emplace(prevStatic != nullptr ? prevStatic->WallTextureIds : WallTextures{});
+        exportedWallJunctionTextures.emplace(prevStatic != nullptr ? prevStatic->WallJunctionTextures : decltype(Kept::WallJunctionTextures){});
+        exportedWallJunctionDepthTextures.emplace(prevStatic != nullptr ? prevStatic->WallJunctionDepthTextures : decltype(Kept::WallJunctionDepthTextures){});
+        exportedWallDepthTextures.emplace(prevStatic != nullptr ? prevStatic->WallDepthTextureIds : decltype(Kept::WallDepthTextureIds){});
+        exportedWallStripTextures.emplace(prevStatic != nullptr ? prevStatic->WallStripTextures : decltype(Kept::WallStripTextures){});
+        exportedWallSplitTextures.emplace(prevStatic != nullptr ? prevStatic->WallSplitTextureIds : decltype(Kept::WallSplitTextureIds){});
+        auto& wallTextures = *exportedWallTextures;
+        auto& wallJunctionTextures = *exportedWallJunctionTextures;
+        auto& wallJunctionDepthTextures = *exportedWallJunctionDepthTextures;
+        auto& wallDepthTextures = *exportedWallDepthTextures;
+        auto& wallStripTextures = *exportedWallStripTextures;
+        auto& wallSplitTextures = *exportedWallSplitTextures;
+
+        [[maybe_unused]] const auto WallStrip = [&](int texture, int width, bool right) -> int {
+            const std::tuple<int, int, bool> key{texture, width, right};
+            {
+                int cached;
+                if (wallStripTextures.TryGetValue(key, cached)) return cached;
+            }
+            const Texture source = textures[static_cast<std::size_t>(texture)];
+            width = std::min(width, source.Width);
+            const int channels = source.Encoding == "depth8" ? 1 : 4;
+            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(width) * static_cast<std::size_t>(source.Height) * static_cast<std::size_t>(channels));
+            const ByteArray sourceBytes = ReadGeneratedOrStoredTextureBytes(files, directory, source.File);
+            const int sourceX = right ? source.Width - width : 0;
+            for (int row = 0; row < source.Height; row++)
+                std::copy_n(sourceBytes->begin() + (row * source.Width + sourceX) * channels, width * channels,
+                            bytes.begin() + row * width * channels);
+            const std::string name = "cap-" + Base::Path::GetFileNameWithoutExtension(source.File) + "-" + (right ? "right" : "left") + "-" +
+                                     std::to_string(width) + "." + source.Encoding;
+            files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
+            const int result = static_cast<int>(textures.size());
+            textures.push_back(Texture{name, width, source.Height, source.Encoding});
+            wallStripTextures.Set(key, result);
+            return result;
+        };
+
+        [[maybe_unused]] const auto ArchitectureDepthFn = [&](int configuration, int colorTexture) -> int {
+            const Texture dimensions = textures[static_cast<std::size_t>(colorTexture)];
+            return ResolveArchitectureDepthTexture(configuration, dimensions.Width, dimensions.Height, textures, files, wallDepthTextures);
+        };
+        const auto Colors = [&](const IffFile& sourceFile, const Sprite& sprite) -> const std::vector<PaletteColor>& {
+            const int paletteId = WallPaletteId(sprite.PaletteId());
+            const std::pair<const IffFile*, int> key{&sourceFile, paletteId};
+            if (const auto found = wallPalettes.find(key); found != wallPalettes.end()) return found->second;
+            const IffChunk* palette = sourceFile.Find(ResourceType::Palt, static_cast<std::uint16_t>(paletteId));
+            if (palette == nullptr) {
+                const auto all = sourceFile.OfType(ResourceType::Palt);
+                if (!all.empty()) palette = all.front();
+            }
+            if (palette == nullptr) return wallPalettes[key] = {};
+            return wallPalettes[key] = Palette::Read(sourceFile, *palette).Colors();
+        };
+        [[maybe_unused]] const auto JunctionTexture = [&](int zoom, int frame, bool loweredSheet = false) -> int {
+            if (!wallArtwork) {
+                missingResources.Add("GameData/walls.iff");
+                return -1;
+            }
+            const std::tuple<int, int, bool> key{zoom, frame, loweredSheet};
+            {
+                int cached;
+                if (wallJunctionTextures.TryGetValue(key, cached)) return cached;
+            }
+            const auto upperId = static_cast<std::uint16_t>(zoom == 0 ? 4096 : zoom == 2 ? 4098 : 4097);
+            const auto loweredId = static_cast<std::uint16_t>(zoom == 0 ? 5120 : zoom == 2 ? 5122 : 5121);
+            const IffChunk* chunk = loweredSheet ? wallArtwork->Find(ResourceType::Spr1, loweredId) : nullptr;
+            const std::uint16_t artworkId = chunk != nullptr ? loweredId : upperId;
+            if (chunk == nullptr) chunk = wallArtwork->Find(ResourceType::Spr1, upperId);
+            if (chunk == nullptr) {
+                missingResources.Add("wall-junction:" + std::to_string(artworkId));
+                return -1;
+            }
+            std::shared_ptr<const Sprite> sprite;
+            if (const auto found = wallSprites.find(chunk->Id); found != wallSprites.end()) {
+                sprite = found->second;
+            } else {
+                sprite = std::make_shared<const Sprite>(Sprite::Read(*wallArtwork, *chunk));
+                wallSprites[chunk->Id] = sprite;
+            }
+            if (frame < 0 || frame >= static_cast<int>(sprite->Frames().size())) {
+                missingResources.Add("wall-junction:" + std::to_string(artworkId) + ":frame:" + std::to_string(frame));
+                return -1;
+            }
+            const IndexedFrame& art = sprite->Frames()[static_cast<std::size_t>(frame)];
+            const std::vector<PaletteColor>& colors = Colors(*wallArtwork, *sprite);
+            if (colors.empty()) {
+                missingResources.Add("wall-junction-palette:" + std::to_string(artworkId));
+                return -1;
+            }
+            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(art.Width) * static_cast<std::size_t>(art.Height) * 4);
+            for (std::size_t pixel = 0; pixel < art.Indices.size(); pixel++) {
+                if (!art.Opaque[pixel]) continue;
+                const PaletteColor color = colors.at(art.Indices[pixel]);
+                const std::size_t at = pixel * 4;
+                bytes[at] = color.Red;
+                bytes[at + 1] = color.Green;
+                bytes[at + 2] = color.Blue;
+                bytes[at + 3] = 255;
+            }
+            const std::string name = std::string("wall-junction-") + (loweredSheet ? "down-" : "") + std::to_string(zoom) + "-" + std::to_string(frame) + ".rgba";
+            files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
+            const int result = static_cast<int>(textures.size());
+            textures.push_back(Texture{name, art.Width, art.Height, "rgba"});
+            wallJunctionTextures.Set(key, result);
+            return result;
+        };
+        [[maybe_unused]] const auto LoweredJunctionDepth = [&](int zoom, int frame, bool loweredSheet, int fallbackConfiguration, int colorTexture) -> int {
+            if (!wallArtwork) return ArchitectureDepthFn(fallbackConfiguration, colorTexture);
+            const std::tuple<int, int, bool> key{zoom, frame, loweredSheet};
+            {
+                int cached;
+                if (wallJunctionDepthTextures.TryGetValue(key, cached)) return cached;
+            }
+            const auto maskId = static_cast<std::uint16_t>(zoom == 0 ? 6144 : zoom == 2 ? 6146 : 6145);
+            const IffChunk* maskChunk = wallArtwork->Find(ResourceType::Spr1, maskId);
+            if (maskChunk == nullptr) return ArchitectureDepthFn(fallbackConfiguration, colorTexture);
+            std::shared_ptr<const Sprite> maskSprite;
+            if (const auto found = wallSprites.find(maskChunk->Id); found != wallSprites.end()) {
+                maskSprite = found->second;
+            } else {
+                maskSprite = std::make_shared<const Sprite>(Sprite::Read(*wallArtwork, *maskChunk));
+                wallSprites[maskChunk->Id] = maskSprite;
+            }
+            if (frame < 0 || frame >= static_cast<int>(maskSprite->Frames().size())) return ArchitectureDepthFn(fallbackConfiguration, colorTexture);
+            const auto upperId = static_cast<std::uint16_t>(zoom == 0 ? 4096 : zoom == 2 ? 4098 : 4097);
+            const auto loweredId = static_cast<std::uint16_t>(zoom == 0 ? 5120 : zoom == 2 ? 5122 : 5121);
+            const IffChunk* artChunk = loweredSheet ? wallArtwork->Find(ResourceType::Spr1, loweredId) : nullptr;
+            if (artChunk == nullptr) artChunk = wallArtwork->Find(ResourceType::Spr1, upperId);
+            if (artChunk == nullptr) return ArchitectureDepthFn(fallbackConfiguration, colorTexture);
+            std::shared_ptr<const Sprite> artSprite;
+            if (const auto found = wallSprites.find(artChunk->Id); found != wallSprites.end()) {
+                artSprite = found->second;
+            } else {
+                artSprite = std::make_shared<const Sprite>(Sprite::Read(*wallArtwork, *artChunk));
+                wallSprites[artChunk->Id] = artSprite;
+            }
+            const Texture colorDimensions = textures[static_cast<std::size_t>(colorTexture)];
+            const IndexedFrame& maskFrame = maskSprite->Frames()[static_cast<std::size_t>(frame)];
+            if (frame >= static_cast<int>(artSprite->Frames().size()) || maskFrame.Width != colorDimensions.Width ||
+                maskFrame.Height != colorDimensions.Height)
+                return ArchitectureDepthFn(fallbackConfiguration, colorTexture);
+            const ByteArray depths = ResolveLoweredJunctionDepthBytes(*wallArtwork, zoom, frame, loweredSheet,
+                                                                      artSprite->Frames()[static_cast<std::size_t>(frame)], maskFrame);
+            const std::string name = std::string("wall-junction-depth-") + (loweredSheet ? "down-" : "") + std::to_string(zoom) + "-" + std::to_string(frame) + ".depth8";
+            files.Set(name, depths);
+            const int result = static_cast<int>(textures.size());
+            textures.push_back(Texture{name, colorDimensions.Width, colorDimensions.Height, "depth8"});
+            wallJunctionDepthTextures.Set(key, result);
+            return result;
+        };
+        if (prevStatic != nullptr) {
+            meshes.insert(meshes.end(), prevStatic->UnshiftedStaticMeshes->begin(), prevStatic->UnshiftedStaticMeshes->end());
+            exportedStaticMeshes = prevStatic->UnshiftedStaticMeshes;
+        } else {
+            const auto grass = ReadGrass(lot);
+            const auto& dynamicFloorFiles = DynamicFloorEntries(gameRoot);
+            const auto lotFloorMap = ReadLotMaterialMap(lot, FlrmType);
+            Base::Dictionary<std::tuple<std::uint16_t, int>, int, TupleHash> floorTextures;
+            Base::Dictionary<std::tuple<std::uint16_t, int, int>, int, TupleHash> waterTextures;
+            const int terrainType = TerrainType(house);
+            constexpr float sunLatitude = 0.31415927f;
+            constexpr float Pi = 3.14159265358979323846f;
+            const float sunLongitude = (camera.Orientation() & 3) == 0 ? Pi * 0.25f : (camera.Orientation() & 3) == 2 ? Pi * 0.75f : Pi * 1.25f;
+            const float sunZ = std::cos(sunLatitude);
+            const float sunX = std::sin(sunLongitude) * std::sin(sunLatitude);
+            const float sunY = -std::cos(sunLongitude) * std::sin(sunLatitude);
+            const auto SlopeDotSq = [&](int dx, int dy) {
+                dx = std::clamp(dx, -5, 5);
+                dy = std::clamp(dy, -5, 5);
+                const float dot = (2.82842712f * sunZ + static_cast<float>(dx) * sunX + static_cast<float>(dy) * sunY) /
+                                  std::sqrt(8.f + static_cast<float>(dx * dx) + static_cast<float>(dy * dy));
+                return dot * dot;
+            };
+            const auto RawHeightInner = [&](int tx, int ty) {
+                return static_cast<int>(std::nearbyint(
+                    HeightAt(std::clamp(tx, 1, std::max(1, lotSize - 1)), std::clamp(ty, 1, std::max(1, lotSize - 1))) / 10.f));
+            };
+            const auto RawHeightStep = [&](int tx, int ty) -> int {
+                if (terrainType == 7 || lotSize <= 2) return static_cast<int>(std::nearbyint(HeightAt(tx, ty) / 10.f));
+                const int cx = tx < 1 ? 2 * RawHeightInner(1, ty) - RawHeightInner(std::min(2, lotSize - 1), ty)
+                                      : (tx > lotSize - 1 ? 2 * RawHeightInner(lotSize - 1, ty) - RawHeightInner(std::max(1, lotSize - 2), ty)
+                                                          : RawHeightInner(tx, ty));
+                if (ty < 1) return cx + (RawHeightInner(tx, 1) - RawHeightInner(tx, std::min(2, lotSize - 1)));
+                if (ty > lotSize - 1) return cx + (RawHeightInner(tx, lotSize - 1) - RawHeightInner(tx, std::max(1, lotSize - 2)));
+                return cx;
+            };
+            const auto TileTri0 = [&](int tx, int ty) {
+                const int h00 = RawHeightStep(tx, ty);
+                const int h01 = RawHeightStep(tx, ty + 1);
+                const int h10 = RawHeightStep(tx + 1, ty);
+                return SlopeDotSq(h00 - h10, h01 - h00);
+            };
+            const auto TileTri1 = [&](int tx, int ty) {
+                const int h01 = RawHeightStep(tx, ty + 1);
+                const int h11 = RawHeightStep(tx + 1, ty + 1);
+                const int h10 = RawHeightStep(tx + 1, ty);
+                return SlopeDotSq(h01 - h11, h10 - h11);
+            };
+            const auto GrassCell = [&](int tx, int ty) -> int {
+                return grass[static_cast<std::size_t>(std::clamp(tx, 1, lotSize - 1) * Size + std::clamp(ty, 1, lotSize - 1))];
+            };
+            const auto terrainPoint = [&](float x, float y) -> TerrainVertex {
+                const int cellX = std::clamp(static_cast<int>(x), 1, lotSize - 1);
+                const int cellY = std::clamp(static_cast<int>(y), 1, lotSize - 1);
+                // Cloud lots (terrainType 7) force the outer 2-tile border to sky blue.
+                const std::uint8_t grassState =
+                    terrainType == 7 && (x <= 2 || y <= 2 || x >= static_cast<float>(lotSize - 2) || y >= static_cast<float>(lotSize - 2))
+                        ? std::uint8_t{255}
+                        : static_cast<std::uint8_t>((GrassCell(cellX, cellY) + GrassCell(cellX - 1, cellY) + GrassCell(cellX - 1, cellY - 1) +
+                                                     GrassCell(cellX, cellY - 1)) / 4);
+                const float blend = static_cast<float>(grassState) / 255.f;
+                const TerrainColor light = TerrainColors::LightGreen[static_cast<std::size_t>(terrainType)];
+                const TerrainColor lightBrown = TerrainColors::LightBrown[static_cast<std::size_t>(terrainType)];
+                TerrainColor lightColor = TerrainColor::Lerp(light, lightBrown, blend);
+                const TerrainColor darkGreen = TerrainColors::DarkGreen[static_cast<std::size_t>(terrainType)];
+                const TerrainColor darkBrown = TerrainColors::DarkBrown[static_cast<std::size_t>(terrainType)];
+                TerrainColor darkColor = TerrainColor::Lerp(darkGreen, darkBrown, blend);
+                if (fanGround && terrainType != 7) std::tie(lightColor, darkColor) = fanGround->Colors(blend, static_cast<int>(x), static_cast<int>(y));
+                const float avgDotSq = (TileTri0(cellX - 1, cellY - 1) + TileTri1(cellX - 1, cellY - 1) + TileTri0(cellX, cellY - 1) +
+                                        TileTri1(cellX - 1, cellY) + TileTri0(cellX, cellY) + TileTri1(cellX, cellY)) / 6.f;
+                std::uint32_t hash = static_cast<std::uint32_t>(cellX * 0x40de9 + cellY * 0x10dcd) ^ 0x40de9u;
+                hash ^= hash >> 16;
+                hash *= 0x7feb352du;
+                hash ^= hash >> 15;
+                int jitter = static_cast<int>(std::min(hash % 3u, (hash >> 8) % 3u));
+                if ((hash & 0x10000u) != 0) jitter = -jitter;
+                const int vertexShade = std::clamp(static_cast<int>((1.f - avgDotSq) * 127.f) + jitter, 0, 127);
+                lightColor = TerrainColor::Lerp(lightColor, darkColor, static_cast<float>(vertexShade) / 128.f);
+                if (viewingBasement) {
+                    const auto soil = camera.Project(x, y, Elevation(x, y));
+                    const float soilShade = 0.82f + static_cast<float>(vertexShade) / 127.f * 0.18f;
+                    return TerrainVertex{soil.X, soil.Y, static_cast<int>(62 * soilShade), static_cast<int>(48 * soilShade), static_cast<int>(38 * soilShade),
+                                         static_cast<int>(44 * soilShade), static_cast<int>(33 * soilShade), static_cast<int>(26 * soilShade), 255};
+                }
+                const auto point = camera.Project(x, y, Elevation(x, y));
+                return TerrainVertex{point.X, point.Y, lightColor.R, lightColor.G, lightColor.B, darkColor.R, darkColor.G, darkColor.B, grassState};
+            };
+            Lap("terrain");
+            // Studio Town lots (except 86 on the green park) sit over unpainted grey/pink slabs on the base map.
+            const bool keepAllThumbnailTerrain = (house >= 81 && house <= 89 && house != 86) || house == 99;
+            for (int y = 0; y < lotSize; y++)
+                for (int x = 0; x < lotSize; x++) {
+                    if (!IsInThumbnailLot(x, y)) continue;
+                    TerrainVertex top = terrainPoint(static_cast<float>(x), static_cast<float>(y));
+                    if (stairwells && stairwells->Contains({x, y})) {
+                        terrain.insert(terrain.end(), 6, top);
+                        continue;
+                    }
+                    TerrainVertex right = terrainPoint(static_cast<float>(x + 1), static_cast<float>(y));
+                    TerrainVertex bottom = terrainPoint(static_cast<float>(x + 1), static_cast<float>(y + 1));
+                    TerrainVertex left = terrainPoint(static_cast<float>(x), static_cast<float>(y + 1));
+                    if (foundation && foundation->IsWholeFoundation(x, y)) {
+                        const float raisedTerrain = TileTop(x, y);
+                        if (raisedTerrain > 0) {
+                            top.Y = top.Y - raisedTerrain;
+                            right.Y = right.Y - raisedTerrain;
+                            bottom.Y = bottom.Y - raisedTerrain;
+                            left.Y = left.Y - raisedTerrain;
+                        }
+                    }
+                    if (lotThumbnail) {
+                        const float cMinX = std::min(std::min(top.X, right.X), std::min(bottom.X, left.X));
+                        const float cMaxX = std::max(std::max(top.X, right.X), std::max(bottom.X, left.X));
+                        const float cMinY = std::min(std::min(top.Y, right.Y), std::min(bottom.Y, left.Y));
+                        const float cMaxY = std::max(std::max(top.Y, right.Y), std::max(bottom.Y, left.Y));
+                        if (cMinX < thumbFootprintMinX) thumbFootprintMinX = cMinX;
+                        if (cMaxX > thumbFootprintMaxX) thumbFootprintMaxX = cMaxX;
+                        if (cMinY < thumbFootprintMinY) thumbFootprintMinY = cMinY;
+                        if (cMaxY > thumbFootprintMaxY) thumbFootprintMaxY = cMaxY;
+                        if (!keepAllThumbnailTerrain) continue;
+                    }
+                    terrain.insert(terrain.end(), {top, right, bottom, bottom, left, top});
+                }
+
+            // Keep lower-story floors visible through upper-story cutouts and for object depth.
+            Lap("preFloors");
+            // FloorTexture and WaterTexture are local functions the C# declares after the floor loop that calls them; a C++
+            // lambda must exist first, so they are defined here (they have no effects until called).
+            const auto FloorTexture = [&](std::uint16_t pattern, int zoom = 1) -> int {
+                const std::tuple<std::uint16_t, int> key{pattern, zoom};
+                {
+                    int cached;
+                    if (floorTextures.TryGetValue(key, cached)) return cached;
+                }
+                std::shared_ptr<const IffFile> art = floorArtwork;
+                auto spriteId = static_cast<std::uint16_t>(pattern + zoom * 256);
+                if (pattern >= 256) {
+                    std::shared_ptr<const IffFile> dynamicFloorArt;
+                    std::string lotFloorFile;
+                    std::shared_ptr<const IffFile> mappedFloor;
+                    DynamicMaterialEntry dynamicFloorEntry;
+                    if (lotFloorMap.TryGetValue(pattern, lotFloorFile) && FloorCatalog::TryOpenFloorIffByName(gameRoot, lotFloorFile, mappedFloor)) {
+                        dynamicFloorArt = mappedFloor;
+                    } else if (dynamicFloorFiles.TryGetValue(pattern, dynamicFloorEntry)) {
+                        try {
+                            dynamicFloorArt = dynamicFloorEntry.Open();
+                        } catch (...) {
+                            dynamicFloorArt = nullptr;
+                        }
+                    }
+                    if (!dynamicFloorArt) {
+                        if (zoom == 1) missingResources.Add("floor:" + std::to_string(pattern) + ":resource");
+                        return -1;
+                    }
+                    art = dynamicFloorArt;
+                    spriteId = static_cast<std::uint16_t>(1 + zoom * 256);
+                }
+                if (!art) {
+                    if (zoom == 1) missingResources.Add("GameData/floors.iff");
+                    return -1;
+                }
+                const IffChunk* chunk = art->Find(ResourceType::Spr2, spriteId);
+                if (chunk == nullptr) {
+                    if (zoom == 1) missingResources.Add("floor:" + std::to_string(pattern));
+                    return -1;
+                }
+                const DepthSprite sprite = DepthSprite::Read(*art, *chunk);
+                if (sprite.Frames().empty()) {
+                    if (zoom == 1) missingResources.Add("floor:" + std::to_string(pattern) + ":frame:0");
+                    return -1;
+                }
+                const DepthFrame& frame = sprite.Frames()[0];
+                if (frame.Width <= 0 || frame.Height <= 0 || static_cast<int>(frame.Indices.size()) != frame.Width * frame.Height ||
+                    frame.Alpha.size() != frame.Indices.size()) {
+                    if (zoom == 1) missingResources.Add("floor:" + std::to_string(pattern) + ":frame:0");
+                    return -1;
+                }
+                const int paletteId = sprite.PaletteId();
+                const auto colors = PaletteFor(*art, paletteId);
+                if (!colors) {
+                    if (zoom == 1) missingResources.Add("floor-palette:" + std::to_string(pattern));
+                    return -1;
+                }
+                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(frame.Width) * static_cast<std::size_t>(frame.Height) * 4);
+                for (std::size_t pixel = 0; pixel < frame.Indices.size(); pixel++) {
+                    if (frame.Alpha[pixel] == 0) continue;
+                    if (frame.Indices[pixel] >= colors->size()) {
+                        if (zoom == 1) missingResources.Add("floor-palette:" + std::to_string(pattern));
+                        return -1;
+                    }
+                    const PaletteColor color = (*colors)[frame.Indices[pixel]];
+                    const std::size_t at = pixel * 4;
+                    bytes[at] = color.Red;
+                    bytes[at + 1] = color.Green;
+                    bytes[at + 2] = color.Blue;
+                    bytes[at + 3] = static_cast<std::uint8_t>(std::clamp((frame.Alpha[pixel] * 255 + 15) / 31, 0, 255));
+                    // Sims.exe tints bright white line pixels yellow on road floor patterns 10 and 11.
+                    if ((pattern == 10 || pattern == 11) && std::min(color.Red, std::min(color.Green, color.Blue)) > 64) {
+                        bytes[at + 1] = static_cast<std::uint8_t>(static_cast<float>(color.Green) * 0.8f);
+                        bytes[at + 2] = static_cast<std::uint8_t>(static_cast<float>(color.Blue) * 0.12f);
+                    }
+                }
+                // Bleed edge texels into transparent diamond border pixels to prevent bilinear seams.
+                int firstOpaqueRow = -1;
+                int lastOpaqueRow = -1;
+                for (int py = 0; py < frame.Height; py++) {
+                    const int rowStart = py * frame.Width;
+                    int firstX = -1;
+                    int lastX = -1;
+                    for (int px = 0; px < frame.Width; px++) {
+                        if (bytes[static_cast<std::size_t>((rowStart + px) * 4 + 3)] == 0) continue;
+                        if (firstX < 0) firstX = px;
+                        lastX = px;
+                    }
+                    if (firstX < 0) continue;
+                    if (firstOpaqueRow < 0) firstOpaqueRow = py;
+                    lastOpaqueRow = py;
+                    const auto leftAt = static_cast<std::size_t>((rowStart + firstX) * 4);
+                    for (int px = 0; px < firstX; px++) {
+                        const auto dst = static_cast<std::size_t>((rowStart + px) * 4);
+                        bytes[dst] = bytes[leftAt];
+                        bytes[dst + 1] = bytes[leftAt + 1];
+                        bytes[dst + 2] = bytes[leftAt + 2];
+                        bytes[dst + 3] = 255;
+                    }
+                    const auto rightAt = static_cast<std::size_t>((rowStart + lastX) * 4);
+                    for (int px = lastX + 1; px < frame.Width; px++) {
+                        const auto dst = static_cast<std::size_t>((rowStart + px) * 4);
+                        bytes[dst] = bytes[rightAt];
+                        bytes[dst + 1] = bytes[rightAt + 1];
+                        bytes[dst + 2] = bytes[rightAt + 2];
+                        bytes[dst + 3] = 255;
+                    }
+                }
+                const auto rowBytes = static_cast<std::size_t>(frame.Width) * 4;
+                if (firstOpaqueRow > 0)
+                    for (int py = 0; py < firstOpaqueRow; py++)
+                        std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(firstOpaqueRow) * rowBytes), rowBytes,
+                                    bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(py) * rowBytes));
+                if (lastOpaqueRow >= 0 && lastOpaqueRow < frame.Height - 1)
+                    for (int py = lastOpaqueRow + 1; py < frame.Height; py++)
+                        std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(lastOpaqueRow) * rowBytes), rowBytes,
+                                    bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(py) * rowBytes));
+                const std::string name = zoom == 1 ? "floor-" + std::to_string(pattern) + ".rgba"
+                                                   : "floor-" + std::to_string(pattern) + "-z" + std::to_string(zoom) + ".rgba";
+                files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
+                const int result = static_cast<int>(textures.size());
+                textures.push_back(Texture{name, frame.Width, frame.Height, "rgba"});
+                floorTextures.Add(key, result);
+                return result;
+            };
+
+            const auto WaterTexture = [&](std::uint16_t pattern, int variant, int cornerMask, int zoom = 1) -> int {
+                const auto mediumSprite = static_cast<std::uint16_t>((pattern == 65535 ? 0x410 : 0x800) + variant);
+                const std::tuple<std::uint16_t, int, int> key{mediumSprite, cornerMask, zoom};
+                {
+                    int cached;
+                    if (waterTextures.TryGetValue(key, cached)) return cached;
+                }
+                const std::shared_ptr<const IffFile> art = floorArtwork;
+                if (!art) {
+                    if (zoom == 1) missingResources.Add("GameData/floors.iff");
+                    return -1;
+                }
+                const auto spriteId = pattern == 65535 ? static_cast<std::uint16_t>(0x400 + zoom * 0x10 + variant)
+                                                       : static_cast<std::uint16_t>(0x800 + variant);
+                const int frameIndex = pattern == 65535 ? 0 : 2 - zoom;
+
+                struct WaterSprite {
+                    int Width, Height, OffsetX, OffsetY;
+                    std::vector<std::uint8_t> Rgba;
+                };
+                const auto ReadWaterSprite = [&](std::uint16_t id, int frameIdx) -> std::optional<WaterSprite> {
+                    if (const IffChunk* spr2Chunk = art->Find(ResourceType::Spr2, id)) {
+                        const DepthSprite spr2 = DepthSprite::Read(*art, *spr2Chunk);
+                        if (frameIdx < 0 || frameIdx >= static_cast<int>(spr2.Frames().size())) return std::nullopt;
+                        const DepthFrame& f = spr2.Frames()[static_cast<std::size_t>(frameIdx)];
+                        if (f.Width <= 0 || f.Height <= 0 || static_cast<int>(f.Indices.size()) != f.Width * f.Height || f.Alpha.size() != f.Indices.size())
+                            return std::nullopt;
+                        const auto colors = PaletteFor(*art, spr2.PaletteId());
+                        if (!colors) return std::nullopt;
+                        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(f.Width) * static_cast<std::size_t>(f.Height) * 4);
+                        for (std::size_t p = 0; p < f.Indices.size(); p++) {
+                            if (f.Alpha[p] == 0 || f.Indices[p] == f.TransparentIndex || f.Indices[p] >= colors->size()) continue;
+                            const PaletteColor c = (*colors)[f.Indices[p]];
+                            const std::size_t at = p * 4;
+                            rgba[at] = c.Red;
+                            rgba[at + 1] = c.Green;
+                            rgba[at + 2] = c.Blue;
+                            rgba[at + 3] = static_cast<std::uint8_t>(std::clamp((f.Alpha[p] * 255 + 15) / 31, 0, 255));
+                        }
+                        return WaterSprite{f.Width, f.Height, f.X, f.Y, std::move(rgba)};
+                    }
+                    if (const IffChunk* spr1Chunk = art->Find(ResourceType::Spr1, id)) {
+                        const Sprite spr1 = Sprite::Read(*art, *spr1Chunk);
+                        if (frameIdx < 0 || frameIdx >= static_cast<int>(spr1.Frames().size())) return std::nullopt;
+                        const IndexedFrame& f = spr1.Frames()[static_cast<std::size_t>(frameIdx)];
+                        if (f.Width <= 0 || f.Height <= 0 || static_cast<int>(f.Indices.size()) != f.Width * f.Height || f.Opaque.size() != f.Indices.size())
+                            return std::nullopt;
+                        const auto colors = PaletteFor(*art, spr1.PaletteId());
+                        if (!colors) return std::nullopt;
+                        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(f.Width) * static_cast<std::size_t>(f.Height) * 4);
+                        for (std::size_t p = 0; p < f.Indices.size(); p++) {
+                            if (!f.Opaque[p] || f.Indices[p] >= colors->size()) continue;
+                            const PaletteColor c = (*colors)[f.Indices[p]];
+                            const std::size_t at = p * 4;
+                            rgba[at] = c.Red;
+                            rgba[at + 1] = c.Green;
+                            rgba[at + 2] = c.Blue;
+                            rgba[at + 3] = 255;
+                        }
+                        return WaterSprite{f.Width, f.Height, f.BoundsLeft, f.BoundsTop, std::move(rgba)};
+                    }
+                    return std::nullopt;
+                };
+
+                const auto baseArt = ReadWaterSprite(spriteId, frameIndex);
+                if (!baseArt) {
+                    if (zoom == 1) missingResources.Add("water:" + std::to_string(spriteId) + ":frame:" + std::to_string(frameIndex));
+                    return -1;
+                }
+                const WaterSprite& loaded = *baseArt;
+                std::vector<std::uint8_t> bytes = loaded.Rgba;
+                if (pattern == 65534) {
+                    const auto SmoothStepPond = [](float e0, float e1, float v) {
+                        const float t = std::clamp((v - e0) / (e1 - e0), 0.f, 1.f);
+                        return t * t * (3.f - 2.f * t);
+                    };
+                    for (int p = 0; p < loaded.Width * loaded.Height; p++) {
+                        const auto at = static_cast<std::size_t>(p) * 4;
+                        const std::uint8_t a = bytes[at + 3];
+                        if (a == 0) continue;
+                        const float r = bytes[at];
+                        const float g = bytes[at + 1];
+                        const float b = bytes[at + 2];
+                        if (b >= r - 2.f) continue;
+                        const float waterLike = 1.f - SmoothStepPond(16.f, 26.f, g - b);
+                        const float warmLand = SmoothStepPond(4.f, 16.f, r - b);
+                        const float grassFrac = (1.f - waterLike) * warmLand * SmoothStepPond(-6.f, 22.f, g - r);
+                        if (grassFrac <= 0.005f) continue;
+                        const float pondAlpha = (1.f - grassFrac) * (static_cast<float>(a) / 255.f);
+                        const int newA = static_cast<int>(std::nearbyint(pondAlpha * 255.f));
+                        if (newA < 4) {
+                            bytes[at] = 0;
+                            bytes[at + 1] = 0;
+                            bytes[at + 2] = 0;
+                            bytes[at + 3] = 0;
+                            continue;
+                        }
+                        const float keep = std::max(0.14f, 1.f - grassFrac);
+                        const float sr = std::clamp((r - 68.f * grassFrac) / keep, 96.f, 172.f);
+                        float sg = std::clamp((g - 102.f * grassFrac) / keep, 82.f, 150.f);
+                        const float sb = std::clamp((b - 42.f * grassFrac) / keep, 48.f, 96.f);
+                        if (sg > sr - 4.f) sg = sr - 4.f;
+                        bytes[at] = static_cast<std::uint8_t>(std::nearbyint(sr));
+                        bytes[at + 1] = static_cast<std::uint8_t>(std::nearbyint(sg));
+                        bytes[at + 2] = static_cast<std::uint8_t>(std::nearbyint(sb));
+                        bytes[at + 3] = static_cast<std::uint8_t>(std::min(255, newA));
+                    }
+                }
+                if (pattern == 65535 && cornerMask != 0) {
+                    for (int cornerIndex = 0; cornerIndex < 4; cornerIndex++) {
+                        if ((cornerMask & (1 << cornerIndex)) == 0) continue;
+                        const auto cornerSpriteId = static_cast<std::uint16_t>(0x430 + zoom * 4 + cornerIndex);
+                        const auto cornerArt = ReadWaterSprite(cornerSpriteId, 0);
+                        if (!cornerArt) continue;
+                        const int dx = cornerArt->OffsetX - loaded.OffsetX;
+                        const int dy = cornerArt->OffsetY - loaded.OffsetY;
+                        for (int cy = 0; cy < cornerArt->Height; cy++)
+                            for (int cx = 0; cx < cornerArt->Width; cx++) {
+                                const auto srcAt = static_cast<std::size_t>((cy * cornerArt->Width + cx) * 4);
+                                const int alpha = cornerArt->Rgba[srcAt + 3];
+                                if (alpha == 0) continue;
+                                const int bx = cx + dx;
+                                const int by = cy + dy;
+                                if (bx < 0 || bx >= loaded.Width || by < 0 || by >= loaded.Height) continue;
+                                const auto dstAt = static_cast<std::size_t>((by * loaded.Width + bx) * 4);
+                                bytes[dstAt] = static_cast<std::uint8_t>((cornerArt->Rgba[srcAt] * alpha + bytes[dstAt] * (255 - alpha) + 127) / 255);
+                                bytes[dstAt + 1] = static_cast<std::uint8_t>((cornerArt->Rgba[srcAt + 1] * alpha + bytes[dstAt + 1] * (255 - alpha) + 127) / 255);
+                                bytes[dstAt + 2] = static_cast<std::uint8_t>((cornerArt->Rgba[srcAt + 2] * alpha + bytes[dstAt + 2] * (255 - alpha) + 127) / 255);
+                                bytes[dstAt + 3] = static_cast<std::uint8_t>(std::max<int>(bytes[dstAt + 3], alpha));
+                            }
+                    }
+                }
+                const auto IsOutsideDiamond = [&](int px, int py) {
+                    const double hw = loaded.Width * 0.5;
+                    const double hh = loaded.Height * 0.5;
+                    return std::fabs(px + 0.5 - hw) / hw + std::fabs(py + 0.5 - hh) / hh > 1.0;
+                };
+                const auto IsAtDiamondBoundary = [&](int px, int py) {
+                    const double hw = loaded.Width * 0.5;
+                    const double hh = loaded.Height * 0.5;
+                    return std::fabs(px + 0.5 - hw) / hw + std::fabs(py + 0.5 - hh) / hh > 0.94;
+                };
+                int firstOpaqueRow = -1;
+                int lastOpaqueRow = -1;
+                for (int py = 0; py < loaded.Height; py++) {
+                    const int rowStart = py * loaded.Width;
+                    int firstX = -1;
+                    int lastX = -1;
+                    for (int px = 0; px < loaded.Width; px++) {
+                        if (bytes[static_cast<std::size_t>((rowStart + px) * 4 + 3)] == 0) continue;
+                        if (firstX < 0) firstX = px;
+                        lastX = px;
+                    }
+                    if (firstX < 0) continue;
+                    if (firstOpaqueRow < 0) firstOpaqueRow = py;
+                    lastOpaqueRow = py;
+                    if (IsAtDiamondBoundary(firstX - 1, py)) {
+                        const auto leftAt = static_cast<std::size_t>((rowStart + firstX) * 4);
+                        const std::uint8_t leftA = bytes[leftAt + 3];
+                        for (int px = 0; px < firstX; px++) {
+                            if (!IsOutsideDiamond(px, py)) continue;
+                            const auto dst = static_cast<std::size_t>((rowStart + px) * 4);
+                            bytes[dst] = bytes[leftAt];
+                            bytes[dst + 1] = bytes[leftAt + 1];
+                            bytes[dst + 2] = bytes[leftAt + 2];
+                            bytes[dst + 3] = leftA;
+                        }
+                    }
+                    if (IsAtDiamondBoundary(lastX + 1, py)) {
+                        const auto rightAt = static_cast<std::size_t>((rowStart + lastX) * 4);
+                        const std::uint8_t rightA = bytes[rightAt + 3];
+                        for (int px = lastX + 1; px < loaded.Width; px++) {
+                            if (!IsOutsideDiamond(px, py)) continue;
+                            const auto dst = static_cast<std::size_t>((rowStart + px) * 4);
+                            bytes[dst] = bytes[rightAt];
+                            bytes[dst + 1] = bytes[rightAt + 1];
+                            bytes[dst + 2] = bytes[rightAt + 2];
+                            bytes[dst + 3] = rightA;
+                        }
+                    }
+                }
+                if (firstOpaqueRow > 0)
+                    for (int py = 0; py < firstOpaqueRow; py++)
+                        for (int px = 0; px < loaded.Width; px++) {
+                            if (!IsOutsideDiamond(px, py)) continue;
+                            const auto src = static_cast<std::size_t>((firstOpaqueRow * loaded.Width + px) * 4);
+                            if (bytes[src + 3] == 0) continue;
+                            const auto dst = static_cast<std::size_t>((py * loaded.Width + px) * 4);
+                            bytes[dst] = bytes[src];
+                            bytes[dst + 1] = bytes[src + 1];
+                            bytes[dst + 2] = bytes[src + 2];
+                            bytes[dst + 3] = bytes[src + 3];
+                        }
+                if (lastOpaqueRow >= 0 && lastOpaqueRow < loaded.Height - 1)
+                    for (int py = lastOpaqueRow + 1; py < loaded.Height; py++)
+                        for (int px = 0; px < loaded.Width; px++) {
+                            if (!IsOutsideDiamond(px, py)) continue;
+                            const auto src = static_cast<std::size_t>((lastOpaqueRow * loaded.Width + px) * 4);
+                            if (bytes[src + 3] == 0) continue;
+                            const auto dst = static_cast<std::size_t>((py * loaded.Width + px) * 4);
+                            bytes[dst] = bytes[src];
+                            bytes[dst + 1] = bytes[src + 1];
+                            bytes[dst + 2] = bytes[src + 2];
+                            bytes[dst + 3] = bytes[src + 3];
+                        }
+                char hex[16];
+                std::snprintf(hex, sizeof hex, "%04x", mediumSprite);
+                char maskHex[16];
+                std::snprintf(maskHex, sizeof maskHex, "%x", cornerMask);
+                const std::string suffix = cornerMask == 0 ? "" : std::string("-c") + maskHex;
+                const std::string waterName = zoom == 1 ? std::string("water-") + hex + suffix + ".rgba"
+                                                        : std::string("water-") + hex + suffix + "-z" + std::to_string(zoom) + ".rgba";
+                files.Set(waterName, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
+                const int waterResult = static_cast<int>(textures.size());
+                textures.push_back(Texture{waterName, loaded.Width, loaded.Height, "rgba"});
+                waterTextures.Add(key, waterResult);
+                return waterResult;
+            };
+            for (const int floorLevel : EntityTransform::DrawnLevels(viewLevel, buriedBasement)) {
+                const std::vector<std::uint16_t> floors = ReadFloors(lot, floorLevel);
+                const std::optional<LotArray> floorWalls = ReadWalls(lot, floorLevel);
+                std::shared_ptr<RoomMap> floorRooms;
+                world.LotRoomMaps.TryGetValue(floorLevel, floorRooms);
+                const float levelOffset = EntityTransform::StoryBase(floorLevel) * 40;
+                const auto Corner = [&](float cornerX, float cornerY, float u, float v, std::uint16_t pattern, float lift) -> Vertex {
+                    const float elevation = Elevation(cornerX, cornerY) + levelOffset + lift;
+                    const auto point = camera.Project(cornerX, cornerY, elevation);
+                    const float depth = floorLevel == 1 && pattern != 65535 && lift == 0
+                                            ? 1.f
+                                            : camera.Depth(cornerX, cornerY, elevation / 40) + (pattern < 65534 ? SceneDepth::FloorBias : 0.f);
+                    Base::Vector2 rotatedUv = camera.TexturePoint(u, v);
+                    if (pattern >= 9 && pattern <= 11) {
+                        rotatedUv = camera.Orientation() % 2 == 0 ? Base::Vector2{u, v} : Base::Vector2{1 - v, 1 - u};
+                    } else if (pattern >= 65534) {
+                        switch (camera.Orientation()) {
+                            case 0: rotatedUv = {u, v}; break;
+                            case 1: rotatedUv = {1 - v, u}; break;
+                            case 2: rotatedUv = {1 - u, 1 - v}; break;
+                            default: rotatedUv = {v, 1 - u}; break;
+                        }
+                    }
+                    return Vertex{point.X, point.Y - (floorLevel != 1 ? 0.5f : 0.f), depth, rotatedUv.X, rotatedUv.Y, 0, 1, 0};
+                };
+                struct FloorCorner {
+                    int Dx, Dy;
+                    float U, V;
+                };
+                const auto EmitFloor = [&](int tileX, int tileY, std::uint16_t pattern, int half, const std::vector<FloorCorner>& corners,
+                                           std::optional<int> room) {
+                    if (!HasFloorArtwork(pattern)) return;
+                    if (floorLevel == 1 && foundation && foundation->IsSteps(tileX, tileY)) return;
+                    int texture;
+                    int nearTexture;
+                    int farTexture;
+                    std::optional<WaterSurface> water;
+                    if (pattern == 65534 || pattern == 65535) {
+                        static const std::array<std::pair<int, int>, 8> neighbourOffsets{
+                            {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}};
+                        int adjacency = 0;
+                        for (std::size_t i = 0; i < neighbourOffsets.size(); i++) {
+                            const auto offset = camera.SourceVector(static_cast<float>(neighbourOffsets[i].first), static_cast<float>(neighbourOffsets[i].second));
+                            int nx = tileX + static_cast<int>(std::nearbyint(offset.X));
+                            int ny = tileY + static_cast<int>(std::nearbyint(offset.Y));
+                            if (pattern == 65534 && lotSize > 2) {
+                                nx = std::clamp(nx, 1, lotSize - 2);
+                                ny = std::clamp(ny, 1, lotSize - 2);
+                            }
+                            if (nx >= 0 && nx < Size && ny >= 0 && ny < Size && floors[static_cast<std::size_t>(nx * Size + ny)] == pattern)
+                                adjacency |= 1 << i;
+                        }
+                        const int variant = ((adjacency & 1) != 0 ? 1 : 0) | ((adjacency & 64) != 0 ? 2 : 0) | ((adjacency & 16) != 0 ? 4 : 0) |
+                                            ((adjacency & 4) != 0 ? 8 : 0);
+                        const auto sprite = static_cast<std::uint16_t>((pattern == 65535 ? 0x410 : 0x800) + variant);
+                        std::vector<std::uint16_t> cornerSprites;
+                        int cornerMask = 0;
+                        if (pattern == 65535) {
+                            static const int pairs[4] = {65, 80, 20, 5};
+                            static const int diagonals[4] = {128, 32, 8, 2};
+                            for (int i = 0; i < 4; i++) {
+                                if ((adjacency & pairs[i]) == pairs[i] && (adjacency & diagonals[i]) == 0) {
+                                    cornerSprites.push_back(static_cast<std::uint16_t>(0x434 + i));
+                                    cornerMask |= 1 << i;
+                                }
+                            }
+                        }
+                        water = WaterSurface{adjacency, sprite, std::move(cornerSprites)};
+                        texture = WaterTexture(pattern, variant, cornerMask, 1);
+                        if (texture < 0) return;
+                        nearTexture = WaterTexture(pattern, variant, cornerMask, 2);
+                        farTexture = WaterTexture(pattern, variant, cornerMask, 0);
+                    } else {
+                        texture = FloorTexture(pattern, 1);
+                        if (texture < 0) return;
+                        nearTexture = FloorTexture(pattern, 2);
+                        farTexture = FloorTexture(pattern, 0);
+                    }
+                    const LotFoundation* storyFoundation = StoryFoundation(floorLevel);
+                    const float lift = storyFoundation != nullptr ? storyFoundation->HalfLift(tileX, tileY, half) : 0.f;
+                    std::vector<Vertex> vertices;
+                    vertices.reserve(corners.size());
+                    for (const FloorCorner& c : corners) vertices.push_back(Corner(static_cast<float>(tileX + c.Dx), static_cast<float>(tileY + c.Dy), c.U, c.V, pattern, lift));
+                    const float depth = camera.DepthOrder(static_cast<float>(tileX) + 0.5f, static_cast<float>(tileY) + 0.5f);
+                    Mesh mesh;
+                    mesh.Texture = texture;
+                    mesh.ObjectID = 0;
+                    mesh.Depth = depth;
+                    mesh.Vertices = vertices;
+                    mesh.Level = floorLevel;
+                    mesh.Room = room;
+                    mesh.Unlit = true;
+                    mesh.Floor = FloorSurface{tileX, tileY, pattern, half, floorLevel, std::move(water)};
+                    if (nearTexture >= 0) mesh.NearTexture = nearTexture;
+                    if (farTexture >= 0) mesh.FarTexture = farTexture;
+                    mesh.Layer = 0;
+                    if (floorLevel == 1 && lift > 0) mesh.Raised = true;
+                    meshes.push_back(std::move(mesh));
+                    for (const Vertex& vertex : vertices) meshVertices.emplace_back(vertex, tileX, tileY);
+                };
+                for (int y = 0; y < lotSize; y++)
+                    for (int x = 0; x < lotSize; x++) {
+                        if (!IsInThumbnailLot(x, y)) continue;
+                        const FloorCorner c0{0, 0, 0.5f, 0.f};
+                        const FloorCorner c1{1, 0, 1.f, 0.5f};
+                        const FloorCorner c2{1, 1, 0.5f, 1.f};
+                        const FloorCorner c3{0, 1, 0.f, 0.5f};
+                        const int wallDiag = floorWalls && x < floorWalls->Rows() && y < floorWalls->Width() ? floorWalls->Element(x, y)[0] & 0x30 : 0;
+                        const auto roomAtPosition = [&](int worldX, int worldY) -> std::optional<int> {
+                            return floorRooms ? std::optional<int>(floorRooms->RoomAtPosition(worldX, worldY)) : std::nullopt;
+                        };
+                        if (wallDiag == 0x20) {
+                            const auto wallTile = floorWalls->Element(x, y);
+                            const std::uint16_t basePattern = floors[static_cast<std::size_t>(x * Size + y)] == 255 ? std::uint16_t{0} : floors[static_cast<std::size_t>(x * Size + y)];
+                            const std::uint16_t diagA = WallStyle0(wallTile);
+                            const std::uint16_t diagB = WallPattern(wallTile, 4);
+                            const std::uint16_t pat1 = diagA == 0 && diagB == 0 ? basePattern : diagB;
+                            const std::uint16_t pat2 = diagA == 0 && diagB == 0 ? basePattern : diagA;
+                            EmitFloor(x, y, pat1, 1, {c0, c1, c2}, roomAtPosition(x * 16 + 12, y * 16 + 4));
+                            EmitFloor(x, y, pat2, 2, {c2, c3, c0}, roomAtPosition(x * 16 + 4, y * 16 + 12));
+                        } else if (wallDiag == 0x10) {
+                            const auto wallTile = floorWalls->Element(x, y);
+                            const std::uint16_t basePattern = floors[static_cast<std::size_t>(x * Size + y)] == 255 ? std::uint16_t{0} : floors[static_cast<std::size_t>(x * Size + y)];
+                            const std::uint16_t diagA = WallStyle0(wallTile);
+                            const std::uint16_t diagB = WallPattern(wallTile, 4);
+                            const std::uint16_t pat3 = diagA == 0 && diagB == 0 ? basePattern : diagA;
+                            const std::uint16_t pat4 = diagA == 0 && diagB == 0 ? basePattern : diagB;
+                            EmitFloor(x, y, pat3, 3, {c0, c1, c3}, roomAtPosition(x * 16 + 4, y * 16 + 4));
+                            EmitFloor(x, y, pat4, 4, {c1, c2, c3}, roomAtPosition(x * 16 + 12, y * 16 + 12));
+                        } else {
+                            const std::uint16_t pattern = floors[static_cast<std::size_t>(x * Size + y)];
+                            EmitFloor(x, y, pattern, 0, {c0, c1, c2, c2, c3, c0},
+                                      floorRooms ? std::optional<int>(floorRooms->RoomAt(x, y)) : std::nullopt);
+                        }
+                    }
+            }
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
