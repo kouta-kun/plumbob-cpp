@@ -23,6 +23,9 @@
 #include "SimsSimulation/SceneExporter.hpp"
 #include "SimsEngine/Simulation/FanSeasons.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
+#include "SimsSimulation/BitmapCodec.hpp"
+#include "SimsSimulation/ObjectCatalog.hpp"
+#include "SimsSimulation/SimPortrait.hpp"
 #include <numbers>
 #include <unordered_map>
 #include <unordered_set>
@@ -2757,6 +2760,446 @@ SceneExporter::BuildResult SceneExporter::Build(
             }
         }
     };
+    const auto EmitRuntimeSlotSprites = [&](XObject& owner, const std::optional<Base::Vector3>& attachmentAnchor = std::nullopt) {
+        constexpr int FliesSpriteId = 508;
+        const auto source = world.GlobalSprites;
+        if (!source || owner.RuntimeSlots.empty()) return;
+        const std::uint32_t guid = static_cast<std::uint32_t>(owner.TypeRecord ? owner.TypeRecord->Key : 0);
+        (void)guid;
+        const Base::Vector3 origin = attachmentAnchor ? *attachmentAnchor : self->ObjectPosition(owner);
+        const float tileX = origin.X;
+        const float tileY = origin.Y;
+        const float altitude = origin.Z;
+        const bool contained = !attachmentAnchor && IsHierarchyContained(&owner);
+        int effectiveLevel;
+        if (owner.Position.Height >= 1) {
+            effectiveLevel = owner.Position.Height;
+        } else {
+            XObject* parentOwner = ContainmentParent(world, owner);
+            if (parentOwner == nullptr && owner[ObjectData::ContainerId] != 0) parentOwner = world.ObjectById(owner[ObjectData::ContainerId]);
+            effectiveLevel = parentOwner != nullptr && parentOwner->Position.Height >= 1 ? parentOwner->Position.Height : 1;
+        }
+        const auto point = camera.Project(tileX, tileY, altitude * 40);
+        const RoomMap* roomMap = RoomMapAt(effectiveLevel);
+        const std::optional<int> room = house == 99 ? std::nullopt : ResolveSubtileRoom(roomMap, tileX, tileY, &owner);
+        for (std::size_t slotIndex = 0; slotIndex < owner.RuntimeSlots.size(); slotIndex++) {
+            const auto& slot = owner.RuntimeSlots[slotIndex];
+            if (slot->ReadWord(0x10) == 0) continue;
+            if (auto* person = dynamic_cast<XPerson*>(&owner)) {
+                const bool isSelectedPerson = (person->Flags & 2u) != 0 || world[SimulationGlobal::SelectedPersonID] == person->Id;
+                if (slot->ReadWord(0x38) == 0 && !isSelectedPerson) continue;
+            }
+            const int spriteId = slot->ReadWord(0x14);
+            const float rawSlotX = std::bit_cast<float>(static_cast<std::int32_t>(slot->ReadWord(0x00)));
+            const float rawSlotY = std::bit_cast<float>(static_cast<std::int32_t>(slot->ReadWord(0x04)));
+            const float rawSlotZ = std::bit_cast<float>(static_cast<std::int32_t>(slot->ReadWord(0x08)));
+            const float slotX = std::isfinite(rawSlotX) ? rawSlotX : 0.f;
+            const float slotY = std::isfinite(rawSlotY) ? rawSlotY : 0.f;
+            const float slotZ = std::isfinite(rawSlotZ) ? rawSlotZ : 0.f;
+            const auto [rotSlotX, rotSlotY] =
+                attachmentAnchor ? std::pair<float, float>{slotX, slotY} : RotateCardinalOffset(owner[ObjectData::Direction], slotX, slotY);
+            const auto slotPoint = rotSlotX == 0.f && rotSlotY == 0.f ? point : camera.Project(tileX + rotSlotX / 16.f, tileY + rotSlotY / 16.f, altitude * 40.f);
+
+            const auto EmitSprite = [&](int resourceId, int frameIndex, const std::string& kind, float depthLayer = 0.f,
+                                        std::optional<int> nearFrameIndex = std::nullopt) -> bool {
+                if (resourceId <= 0 || resourceId > 0xffff) return false;
+                const auto* chunk = source->Find(ResourceType::Spr1, static_cast<std::uint16_t>(resourceId));
+                const std::string slotPrefix = "runtime-slot:" + std::to_string(owner.Id) + ":" + kind + ":" + std::to_string(resourceId);
+                if (chunk == nullptr) {
+                    missingResources.Add(slotPrefix + ":chunk-absent");
+                    return false;
+                }
+                std::shared_ptr<const Sprite> art;
+                try {
+                    art = CachedSprite(*source, *chunk);
+                } catch (const SimsEngine::Formats::ResourceFormatException&) {
+                    missingResources.Add(slotPrefix + ":read");
+                    return false;
+                }
+                const auto& artFrames = art->Frames();
+                if (frameIndex < 0 || frameIndex >= static_cast<int>(artFrames.size())) {
+                    missingResources.Add(slotPrefix + ":frame:" + std::to_string(frameIndex) + ":frames:" + std::to_string(artFrames.size()));
+                    return false;
+                }
+                const IndexedFrame& frame = artFrames[static_cast<std::size_t>(frameIndex)];
+                if (!FrameHasPixels(frame.Width, frame.Height)) return false;
+                const bool isWorldSprite = resourceId == FliesSpriteId;
+                const auto UploadRuntimeSlotFrame = [&](const IndexedFrame& targetFrame, int targetFrameIndex) -> int {
+                    const SpriteKey key{0u, resourceId, targetFrameIndex};
+                    int cachedTexture = 0;
+                    if (spriteTextures.TryGetValue(key, cachedTexture)) return cachedTexture;
+                    const auto palette = PaletteFor(*source, art->PaletteId());
+                    if (!palette) {
+                        missingResources.Add(slotPrefix + ":palette:" + std::to_string(art->PaletteId()));
+                        return -1;
+                    }
+                    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(targetFrame.Width) * static_cast<std::size_t>(targetFrame.Height) * 4);
+                    for (int pixel = 0; pixel < targetFrame.Width * targetFrame.Height; pixel++) {
+                        if (!targetFrame.Opaque[static_cast<std::size_t>(pixel)]) continue;
+                        const auto& color = (*palette)[targetFrame.Indices[static_cast<std::size_t>(pixel)]];
+                        const std::size_t at = static_cast<std::size_t>(pixel) * 4;
+                        rgba[at] = color.Red;
+                        rgba[at + 1] = color.Green;
+                        rgba[at + 2] = color.Blue;
+                        rgba[at + 3] = isWorldSprite ? ((color.Red | color.Green | color.Blue) == 0 ? 255 : 120) : 255;
+                    }
+                    const std::string name = "runtime-slot-" + std::to_string(resourceId) + "-" + std::to_string(targetFrameIndex) + ".rgba";
+                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(rgba)));
+                    const int uploaded = static_cast<int>(textures.size());
+                    textures.push_back(Texture{name, targetFrame.Width, targetFrame.Height, "rgba"});
+                    spriteTextures.Set(key, uploaded);
+                    return uploaded;
+                };
+                const auto UploadRuntimeSlotDepth = [&](const IndexedFrame& targetFrame, int targetFrameIndex, int targetScale) -> int {
+                    const SpriteKey key{0u, resourceId, targetFrameIndex};
+                    int cachedDepth = 0;
+                    if (spriteDepthTextures.TryGetValue(key, cachedDepth)) return cachedDepth;
+                    std::vector<std::uint8_t> depthBytes(static_cast<std::size_t>(targetFrame.Width) * static_cast<std::size_t>(targetFrame.Height));
+                    const int rowShift = targetScale == 3 ? 1 : 0;
+                    for (int row = 0; row < targetFrame.Height; row++) {
+                        const auto rowDepth = static_cast<std::uint8_t>(std::clamp(194 - ((targetFrame.Height - 1 - row) >> rowShift), 1, 254));
+                        const int rowOffset = row * targetFrame.Width;
+                        for (int col = 0; col < targetFrame.Width; col++) {
+                            const int pixel = rowOffset + col;
+                            depthBytes[static_cast<std::size_t>(pixel)] = targetFrame.Opaque[static_cast<std::size_t>(pixel)] ? rowDepth : 255;
+                        }
+                    }
+                    const std::string depthName = "runtime-slot-depth-" + std::to_string(resourceId) + "-" + std::to_string(targetFrameIndex) + ".depth8";
+                    files.Set(depthName, std::make_shared<const std::vector<std::uint8_t>>(std::move(depthBytes)));
+                    const int uploaded = static_cast<int>(textures.size());
+                    textures.push_back(Texture{depthName, targetFrame.Width, targetFrame.Height, "depth8"});
+                    spriteDepthTextures.Set(key, uploaded);
+                    return uploaded;
+                };
+                const int texture = UploadRuntimeSlotFrame(frame, frameIndex);
+                if (texture < 0) return false;
+                std::optional<int> depthTexture;
+                if (isWorldSprite) depthTexture = UploadRuntimeSlotDepth(frame, frameIndex, 2);
+                const auto [x, y] = RuntimeSlotSpritePosition(slotPoint.X, slotPoint.Y, slotZ, frame.Height, frame.BoundsLeft, frame.BoundsTop);
+                const auto ZoomRuntimeSlotImage = [&](std::optional<int> zoomFrameIndex, int zoomScale, float zoomFactor) -> std::optional<ZoomImage> {
+                    if (!zoomFrameIndex || *zoomFrameIndex < 0 || *zoomFrameIndex >= static_cast<int>(artFrames.size())) return std::nullopt;
+                    const int idx = *zoomFrameIndex;
+                    const IndexedFrame& zoomFrame = artFrames[static_cast<std::size_t>(idx)];
+                    if (!FrameHasPixels(zoomFrame.Width, zoomFrame.Height)) return std::nullopt;
+                    const int zoomTexture = UploadRuntimeSlotFrame(zoomFrame, idx);
+                    if (zoomTexture < 0) return std::nullopt;
+                    std::optional<int> zoomDepth;
+                    if (isWorldSprite) zoomDepth = UploadRuntimeSlotDepth(zoomFrame, idx, zoomScale);
+                    const auto [zx, zy] = RuntimeSlotSpritePosition(slotPoint.X * zoomFactor, slotPoint.Y * zoomFactor, slotZ, zoomFrame.Height,
+                                                                    zoomFrame.BoundsLeft, zoomFrame.BoundsTop, zoomScale);
+                    return ZoomImage{zoomTexture, static_cast<float>(zx) / zoomFactor - static_cast<float>(x), static_cast<float>(zy) / zoomFactor - static_cast<float>(y),
+                                     static_cast<float>(zoomFrame.Width) / zoomFactor, static_cast<float>(zoomFrame.Height) / zoomFactor, zoomDepth};
+                };
+                const auto nearImage = ZoomRuntimeSlotImage(nearFrameIndex, 3, 2.f);
+                if (isWorldSprite) {
+                    const Base::Vector3 slotOffset(rotSlotX, rotSlotY, slotZ);
+                    const auto spriteDepth = SpriteDepth(camera, origin, slotOffset);
+                    const float sortDepth = camera.DepthOrder(tileX + rotSlotX / 16.f, tileY + rotSlotY / 16.f) + 0.001f * (altitude + slotZ / 5.f) +
+                                            (contained ? 0.02f : 0.01f) + static_cast<float>(slotIndex) * 0.0001f + depthLayer;
+                    SceneSprite emitted;
+                    emitted.Texture = texture;
+                    emitted.X = static_cast<float>(x);
+                    emitted.Y = static_cast<float>(y);
+                    emitted.Width = frame.Width;
+                    emitted.Height = frame.Height;
+                    emitted.ObjectID = owner.Id;
+                    emitted.Depth = sortDepth;
+                    emitted.Layer = 1;
+                    emitted.DepthTexture = depthTexture;
+                    emitted.DepthNear = spriteDepth.first;
+                    emitted.DepthFar = spriteDepth.second;
+                    emitted.Level = EntityTransform::SliceLevel(effectiveLevel, viewLevel);
+                    emitted.Room = room;
+                    emitted.Near = nearImage;
+                    emitted.HideAtFarZoom = true;
+                    sprites.push_back(std::move(emitted));
+                } else {
+                    const float objectDepth = camera.DepthOrder(tileX, tileY);
+                    SceneSprite emitted;
+                    emitted.Texture = texture;
+                    emitted.X = static_cast<float>(x);
+                    emitted.Y = static_cast<float>(y);
+                    emitted.Width = frame.Width;
+                    emitted.Height = frame.Height;
+                    emitted.ObjectID = owner.Id;
+                    emitted.Depth = objectDepth + 1.5f + static_cast<float>(slotIndex) * 0.0001f + depthLayer;
+                    emitted.Layer = 1;
+                    emitted.Level = EntityTransform::SliceLevel(effectiveLevel, viewLevel);
+                    emitted.Near = nearImage;
+                    emitted.HideAtFarZoom = true;
+                    sprites.push_back(std::move(emitted));
+                }
+                return true;
+            };
+
+            std::optional<bool> productSpeechBuffersAvailable;
+            using SpeechImage = std::tuple<int, int, int>;  // (Texture, Width, Height)
+            const auto LoadSelectorSpeechImage = [&](std::uint32_t selectorGuid, const ObjectEntry& selector, bool isPerson, int scale,
+                                                     bool recordMissing) -> std::optional<SpeechImage> {
+                const int bitmapId = isPerson ? (scale == 2 ? 2005 : 2006) : selector.Definition[ObjdField::CatalogStringsId] + (scale == 2 ? 2000 : 4000);
+                if (bitmapId <= 0 || bitmapId > 0xffff) return std::nullopt;
+                const std::tuple<std::uint32_t, int> textureKey{selectorGuid, bitmapId};
+                {
+                    std::tuple<int, int, int> cachedImage;
+                    if (speechImageTextures.TryGetValue(textureKey, cachedImage)) return cachedImage;
+                }
+                const auto* bitmap = selector.File->Find(ResourceType::Parse("BMP_"), static_cast<std::uint16_t>(bitmapId));
+                int width = 0, height = 0;
+                Base::Bytes rgba;
+                bool generated = false;
+                const int iconSize = scale == 2 ? 16 : 32;
+                std::vector<AvatarSceneGeometry::PosedHeadMesh> headMeshes;
+                XPerson* speechPerson = nullptr;
+                if (bitmap == nullptr && isPerson) {
+                    for (XObject* candidate : world.WalkOrder) {
+                        auto* candidatePerson = dynamic_cast<XPerson*>(candidate);
+                        if (candidatePerson != nullptr && static_cast<std::uint32_t>(candidatePerson->TypeRecord ? candidatePerson->TypeRecord->Key : 0) == selectorGuid) {
+                            speechPerson = candidatePerson;
+                            break;
+                        }
+                    }
+                }
+                std::optional<ObjectCatalog::Image> generatedIcon;
+                if (bitmap == nullptr && !isPerson) {
+                    if (!productSpeechBuffersAvailable) productSpeechBuffersAvailable = HasProductSpeechBuffers(gameRoot);
+                    if (*productSpeechBuffersAvailable) generatedIcon = ObjectCatalog::GenerateProductSpeechIcon(selector, iconSize);
+                }
+                if (generatedIcon) {
+                    std::tie(width, height, rgba) = *generatedIcon;
+                    generated = true;
+                } else if (bitmap == nullptr && isPerson && speechPerson != nullptr &&
+                           !(headMeshes = avatarGeometry.BuildHeadMeshes(speechPerson, speechPerson->Position.Height, camera.Orientation(),
+                                                                         [&](float ex, float ey) { return AvatarElevation(ex, ey, speechPerson->Position.Height); }, camera))
+                                .empty()) {
+                    std::tie(width, height, rgba) = SimPortrait::SpeechIcon(headMeshes, iconSize);
+                    KeySpeechBitmapTransparency(width, height, rgba, true);
+                    generated = true;
+                } else if (bitmap != nullptr) {
+                    try {
+                        auto decoded = BitmapCodec::Read(bitmap->Data().ToArray());
+                        width = decoded.Width;
+                        height = decoded.Height;
+                        rgba = std::move(decoded.Rgba);
+                    } catch (const Base::InvalidDataException&) {
+                        if (recordMissing)
+                            missingResources.Add("runtime-slot:" + std::to_string(owner.Id) + ":speech-image:" + Hex8(selectorGuid) + ":bmp:" + std::to_string(bitmapId) + ":read");
+                        return std::nullopt;
+                    }
+                    KeySpeechBitmapTransparency(width, height, rgba, isPerson);
+                } else {
+                    if (recordMissing)
+                        missingResources.Add("runtime-slot:" + std::to_string(owner.Id) + ":speech-image:" + Hex8(selectorGuid) + ":bmp:" + std::to_string(bitmapId) + ":chunk-absent");
+                    return std::nullopt;
+                }
+                if (!FrameHasPixels(width, height)) return std::nullopt;
+                const std::string name = "runtime-slot-speech-" + Hex8(selectorGuid) + "-" + std::to_string(bitmapId) + (generated ? "-generated" : "") + ".rgba";
+                files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(rgba)));
+                const int texture = static_cast<int>(textures.size());
+                textures.push_back(Texture{name, width, height, "rgba"});
+                const SpeechImage image{texture, width, height};
+                speechImageTextures.Set(textureKey, image);
+                return image;
+            };
+
+            const auto EmitSelectorSpeechImage = [&](const ObjectRuntimeSlot& runtimeSlot, int depthSlotIndex) {
+                if (!runtimeSlot.SelectorTypeKey) return;
+                const std::uint32_t selectorGuid = static_cast<std::uint32_t>(*runtimeSlot.SelectorTypeKey);
+                const auto selector = registry.Find(selectorGuid);
+                if (!selector) return;
+                const bool isPerson = selector->Definition[ObjdField::Type] == 2;
+                const auto image = LoadSelectorSpeechImage(selectorGuid, *selector, isPerson, 2, true);
+                if (!image) return;
+                const auto [imageTexture, imageWidth, imageHeight] = *image;
+                const auto [x, y] = RuntimeSlotSpeechImagePosition(slotPoint.X, slotPoint.Y, slotZ, imageWidth, imageHeight);
+                std::optional<ZoomImage> nearImage;
+                if (const auto nearSpeech = LoadSelectorSpeechImage(selectorGuid, *selector, isPerson, 3, false)) {
+                    const auto [nearTexture, nearWidth, nearHeight] = *nearSpeech;
+                    const auto [nearX, nearY] = RuntimeSlotSpeechImagePosition(slotPoint.X * 2.f, slotPoint.Y * 2.f, slotZ, nearWidth, nearHeight, 3);
+                    nearImage = ZoomImage{nearTexture, static_cast<float>(nearX) / 2.f - static_cast<float>(x), static_cast<float>(nearY) / 2.f - static_cast<float>(y),
+                                          static_cast<float>(nearWidth) / 2.f, static_cast<float>(nearHeight) / 2.f, std::nullopt};
+                }
+                const float objectDepth = camera.DepthOrder(tileX, tileY);
+                SceneSprite emitted;
+                emitted.Texture = imageTexture;
+                emitted.X = static_cast<float>(x);
+                emitted.Y = static_cast<float>(y);
+                emitted.Width = imageWidth;
+                emitted.Height = imageHeight;
+                emitted.ObjectID = owner.Id;
+                emitted.Depth = objectDepth + 1.5f + static_cast<float>(depthSlotIndex) * 0.0001f + 0.00002f;
+                emitted.Layer = 1;
+                emitted.Level = EntityTransform::SliceLevel(effectiveLevel, viewLevel);
+                emitted.Near = nearImage;
+                emitted.HideAtFarZoom = true;
+                sprites.push_back(std::move(emitted));
+            };
+
+            EmitSprite(slot->ReadWord(0x2c), RuntimeSlotOverlayFrame(2), "balloon", 0.f, RuntimeSlotOverlayFrame(3));
+            if (spriteId >= 0)
+                EmitSprite(spriteId, RuntimeSlotSpriteFrame(2, slot->ReadWord(0x20)), "sprite", 0.00002f, RuntimeSlotSpriteFrame(3, slot->ReadWord(0x20)));
+            else
+                EmitSelectorSpeechImage(*slot, static_cast<int>(slotIndex));
+            EmitSprite(slot->ReadWord(0x30), RuntimeSlotOverlayFrame(2), "label", 0.00004f, RuntimeSlotOverlayFrame(3));
+        }
+    };
+
+    Lap("meshes");
+    const auto EmitDynamicWorldObject = [&](XObject& item, XPerson* carrier) {
+        if (carrier != nullptr) {
+            if (!avatarParts.ContainsKey(carrier->Id)) return;
+            // SlotHierNumber 2 is reserved for 3D head attachments/plumbbobs; 2D props use 1/5 (hand), 3 (pelvis), 4 (head).
+            const int slotHier = item[ObjectData::SlotHierNumber];
+            bool hasRegistration;
+            switch (slotHier) {
+                case 1: case 5: hasRegistration = avatarGeometry.HandPosition(carrier).has_value(); break;
+                case 3: hasRegistration = avatarGeometry.PelvisPosition(carrier).has_value(); break;
+                case 4: hasRegistration = avatarGeometry.HeadAttachmentPosition(carrier).has_value(); break;
+                default: hasRegistration = false; break;
+            }
+            if (!hasRegistration) return;
+        } else {
+            if (Hidden(item.Position.Height)) return;
+            if (item.Position.X < 0 || item.Position.Y < 0) return;
+        }
+        if (item[ObjectData::Hidden] != 0) return;
+        if (carrier == nullptr && world.OffLotTransit.IsApproachingVehicleMember(item.Id)) return;
+        if (item.Definition.at(static_cast<std::size_t>(ObjdField::SubIndex)) < 0 && item.Definition.at(static_cast<std::size_t>(ObjdField::MasterId)) != 0) return;
+        const std::uint32_t guid = static_cast<std::uint32_t>(item.TypeRecord ? item.TypeRecord->Key : 0);
+        bool lowered = false;
+        if (wallMode == "down" || wallMode == "cutaway") {
+            lowered = animating ? !Hidden(item.Position.Height) &&
+                                      IsWallObjectLowered(item.Position.Height, item.Position.X >> 4, item.Position.Y >> 4,
+                                                          static_cast<std::uint16_t>(item[ObjectData::Flags]), static_cast<std::uint16_t>(item[ObjectData::FlagField2]),
+                                                          item[ObjectData::WallPlacementFlags], item[ObjectData::Direction], world.ChangedCodeTypeGuids.Contains(guid))
+                                : wallObjectIds.Contains(item.Id);
+        }
+        if (guid == 2179383033u) return;  // Pedestrian portal (no visible artwork).
+        const auto entry = registry.Find(guid);
+        if (!entry) return;
+        if (lotThumbnail) {
+            if (lowered) return;
+            XObject* rootObj = &item;
+            for (int guard = 0; guard < 8; guard++) {
+                XObject* parentObj = ContainmentParent(world, *rootObj);
+                if (parentObj == nullptr && (*rootObj)[ObjectData::ContainerId] != 0) parentObj = world.ObjectById((*rootObj)[ObjectData::ContainerId]);
+                if (parentObj == nullptr || parentObj == rootObj) break;
+                if (dynamic_cast<XPerson*>(parentObj) != nullptr) return;
+                rootObj = parentObj;
+            }
+            const int rtx = rootObj->Position.X >> 4;
+            const int rty = rootObj->Position.Y >> 4;
+            const bool wallMounted = (*rootObj)[ObjectData::WallPlacementFlags] != 0 || ((*rootObj)[ObjectData::FlagField2] & 0xc000) != 0 ||
+                                     entry->Definition[ObjdField::WallStyle] != 0;
+            if (!IsObjectTileInThumbnailLot(rtx, rty, wallMounted)) return;
+        }
+        const int itemLevel = item.Position.Height >= 1 ? item.Position.Height : (carrier != nullptr ? carrier->Position.Height : 1);
+        const bool isFireFlame = SceneLighting::FireKind(item) == SceneLighting::FireLightKind::Flame;
+        const auto EqualsIgnoreCase = [](const std::optional<std::string>& a, const char* b) {
+            if (!a) return false;
+            const std::string_view left = *a, right = b;
+            if (left.size() != right.size()) return false;
+            for (std::size_t i = 0; i < left.size(); i++)
+                if (std::tolower(static_cast<unsigned char>(left[i])) != std::tolower(static_cast<unsigned char>(right[i]))) return false;
+            return true;
+        };
+        const bool staticDynamicShadow = carrier != nullptr || EqualsIgnoreCase(entry->SemiGlobal, "CarGlobals") || EqualsIgnoreCase(entry->SemiGlobal, "DragonGlobals");
+        if (!lowered && carrier == nullptr && nextObjectPositions) {
+            const std::tuple<int, int, int> posTuple{item.Position.X, item.Position.Y, item.Position.Height};
+            if (animating && prevObjectPositions != nullptr) {
+                std::tuple<int, int, int> lastPos;
+                if (prevObjectPositions->TryGetValue(item.Id, lastPos) && lastPos != posTuple) dynamicShadowIds.Add(item.Id);
+            }
+            nextObjectPositions->Set(item.Id, posTuple);
+        }
+        const bool isDynamicShadow = !isFireFlame && (staticDynamicShadow || dynamicShadowIds.Contains(item.Id));
+        EmitObject(*entry, guid, item.Id, static_cast<float>(item.Position.X) / 16.f, static_cast<float>(item.Position.Y) / 16.f, itemLevel, item[ObjectData::Direction],
+                   item[ObjectData::Graphic], &item.DynamicSpriteFlags, &item, isDynamicShadow, lotThumbnail || isDynamicShadow || isFireFlame, std::nullopt, lowered);
+        if (!lowered && !lotThumbnail) EmitRuntimeSlotSprites(item);
+    };
+
+    if (useSubTickCache) {
+        sprites.insert(sprites.end(), kept.CachedNonCarriedObjectSprites->begin(), kept.CachedNonCarriedObjectSprites->end());
+        for (XObject* item : world.WalkOrder) {
+            if (dynamic_cast<XPerson*>(item) != nullptr) continue;
+            if ((*item)[ObjectData::ContainerId] == 0 && (*item)[ObjectData::ParentId] == 0) continue;
+            XObject* carrierObject = ContainmentParent(world, *item);
+            if (carrierObject == nullptr && (*item)[ObjectData::ContainerId] != 0) carrierObject = world.ObjectById((*item)[ObjectData::ContainerId]);
+            auto* carrier = dynamic_cast<XPerson*>(carrierObject);
+            const std::uint32_t itemGuid = static_cast<std::uint32_t>(item->TypeRecord ? item->TypeRecord->Key : 0);
+            if (carrier != nullptr && (itemGuid == 0 || !avatarGeometry.HasHandPropMesh(itemGuid))) EmitDynamicWorldObject(*item, carrier);
+        }
+    } else {
+        std::vector<std::pair<XObject*, XPerson*>> carriedObjects;
+        for (XObject* item : world.WalkOrder) {
+            if (dynamic_cast<XPerson*>(item) != nullptr) continue;
+            XObject* carrierObject = ContainmentParent(world, *item);
+            if (carrierObject == nullptr && (*item)[ObjectData::ContainerId] != 0) carrierObject = world.ObjectById((*item)[ObjectData::ContainerId]);
+            auto* carrier = dynamic_cast<XPerson*>(carrierObject);
+            if (carrier != nullptr) {
+                const std::uint32_t itemGuid = static_cast<std::uint32_t>(item->TypeRecord ? item->TypeRecord->Key : 0);
+                if (itemGuid == 0 || !avatarGeometry.HasHandPropMesh(itemGuid)) carriedObjects.emplace_back(item, carrier);
+                continue;
+            }
+            EmitDynamicWorldObject(*item, nullptr);
+        }
+        if (!hasLiveObjects) {
+            for (const auto& door : savedDoors) {
+                if (animating && world.ObjectById(door.Id) != nullptr) continue;
+                if (!IsObjectTileInThumbnailLot(door.TileX, door.TileY, true)) continue;
+                if ((wallMode == "down" || wallMode == "cutaway") &&
+                    IsWallObjectLowered(door.Level, door.TileX, door.TileY, door.Flags1, door.Flags2 != 0 ? door.Flags2 : 0xc000, door.WallPlacement, door.Direction, true))
+                    continue;
+                EmitObject(*door.Entry, door.Guid, door.Id, door.X, door.Y, door.Level, door.Direction, door.Graphic, &door.DynamicSpriteFlags, nullptr, false, lotThumbnail,
+                           Base::Vector3(door.X, door.Y,
+                                         EntityTransform::StoryBase(door.Level) +
+                                             (ClampedElevation(door.X + 0.5f, door.Y + 0.5f) + Lift(door.X, door.Y, door.Level) +
+                                              WallMountExtra(door.Flags2 != 0 ? door.Flags2 : 0xc000, door.WallPlacement, door.Direction, door.X, door.Y, door.Level)) / 40));
+            }
+        }
+        if (animating && directAnimation) kept.CachedNonCarriedObjectSprites = sprites;
+        for (const auto& [item, carrier] : carriedObjects) EmitDynamicWorldObject(*item, carrier);
+    }
+    const float transitAlpha = animating ? subTickAlpha : 0.f;
+    if (!lotThumbnail) {
+        for (const auto& appVeh : world.OffLotTransit.ApproachingVehicles()) {
+            if (Hidden(appVeh->Level)) continue;
+            XObject* leadObj = world.ObjectById(appVeh->LeadId);
+            if (leadObj == nullptr) continue;
+            const auto interpLead = appVeh->InterpolatedLead(transitAlpha);
+            for (XObject* member : world.MultiTileMembers(leadObj)) {
+                if ((*member)[ObjectData::Hidden] != 0) continue;
+                if (member->Definition.at(static_cast<std::size_t>(ObjdField::SubIndex)) < 0 && member->Definition.at(static_cast<std::size_t>(ObjdField::MasterId)) != 0) continue;
+                const std::uint32_t mGuid = static_cast<std::uint32_t>(member->TypeRecord ? member->TypeRecord->Key : 0);
+                const auto mEntry = registry.Find(mGuid);
+                if (!mEntry) continue;
+                const auto memberOffset = appVeh->MemberOffsets.GetValueOrDefault(member->Id);
+                const float mx = interpLead.X + memberOffset.Dx;
+                const float my = interpLead.Y + memberOffset.Dy;
+                const float mz = EntityTransform::StoryBase(appVeh->Level) + ClampedElevation(mx + 0.5f, my + 0.5f) / 40.f;
+                if (mx < 1.f || my < 1.f || mx > static_cast<float>(lotSize) - 1.f || my > static_cast<float>(lotSize) - 1.f) nonInteractiveIds.Add(member->Id);
+                EmitObject(*mEntry, mGuid, member->Id, mx, my, appVeh->Level, (*member)[ObjectData::Direction], (*member)[ObjectData::Graphic], &member->DynamicSpriteFlags,
+                           member, true, true, Base::Vector3(mx, my, mz));
+            }
+        }
+        for (const auto& depVeh : world.OffLotTransit.DepartingVehicles()) {
+            if (Hidden(depVeh->Level)) continue;
+            const auto interpLead = depVeh->InterpolatedLead(transitAlpha);
+            nonInteractiveIds.Add(depVeh->SyntheticObjectId);
+            for (const auto& part : depVeh->Parts) {
+                const auto pEntry = registry.Find(part.Guid);
+                if (!pEntry) continue;
+                const float mx = interpLead.X + part.RelTileX;
+                const float my = interpLead.Y + part.RelTileY;
+                const float mz = EntityTransform::StoryBase(depVeh->Level) + ClampedElevation(mx + 0.5f, my + 0.5f) / 40.f;
+                EmitObject(*pEntry, part.Guid, depVeh->SyntheticObjectId, mx, my, depVeh->Level, part.Direction, part.Graphic, &part.DynamicSpriteFlags, nullptr, true, true,
+                           Base::Vector3(mx, my, mz));
+            }
+        }
+    }
+    Lap("items");
+    std::vector<CensorRect> censorRects;
+    std::vector<SkillMeterRecord> skillMeters;
+    std::map<std::int16_t, std::tuple<float, float, int>> personBasePoints;
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
