@@ -520,6 +520,10 @@ public:
     void RestoreExecutionLocation(const ExecutionLocationState& state);
     std::optional<std::string> CurrentExecutionLocation() const;
     void SetCurrentExecutionLocation(const std::optional<std::string>& value);
+    // error.Data["executionLocation"]: where the last error that left a tree or thread was raised.
+    std::optional<std::string> FaultExecutionLocation;
+    // error.Data["tickingObject"]
+    std::optional<std::int16_t> FaultTickingObject;
     bool DisplayRefreshRequested = false;
     IFamilyBudget* FamilyBudget = nullptr;
     INeighborhoodFamilies* NeighborhoodFamilies = nullptr;

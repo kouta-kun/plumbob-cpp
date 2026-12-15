@@ -25,6 +25,9 @@ public:
         SimulationWorld& world, XObject* owner,
         const std::function<std::shared_ptr<const ITreeTable>(std::int16_t)>& resolveCodeOwner);
 
+    // `stack.GetType().DeclaringType == typeof(TreeRunner)`
+    static bool IsRunnerStack(const TreeStack& stack) { return dynamic_cast<const Runner*>(&stack) != nullptr; }
+
 private:
     static const Base::HashSet<std::uint16_t> PersonPrimitives;
 

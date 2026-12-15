@@ -10,6 +10,8 @@ namespace SimsEngine::Simulation {
 
 class DialogWords {
 public:
+    // Pet adoption choice starts at -1 so a random breed is selected unless chosen via dialog.
+    DialogWords() { words_[0x100 >> 1] = -1; }
     std::int16_t& operator[](int offset) { return words_.at(static_cast<std::size_t>(offset >> 1)); }
     std::int16_t operator[](int offset) const { return words_.at(static_cast<std::size_t>(offset >> 1)); }
 

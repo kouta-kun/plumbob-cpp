@@ -11,7 +11,8 @@ public:
 
 private:
     static constexpr int PetBreedDialogIndex = 0x100;
-    static std::int16_t CreateNeighborFromTemplate(const TreeContext& context, SimulationWorld& world, Content::ObjectRegistry& registry,
+    static std::int16_t CreateNeighborFromTemplate(const TreeContext& context, SimulationWorld& world,
+                                                   const std::shared_ptr<Content::ObjectRegistry>& registry,
                                                    XObject* me, StackFrame& frame, int mode, std::int16_t colorLocal,
                                                    std::int16_t age, std::int16_t gender);
     static XObject* CreateFromTemplate(SimulationWorld& world, int mode);

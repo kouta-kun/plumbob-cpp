@@ -644,7 +644,7 @@ struct GenericSimsCallChooserCandidate {
     int PersonRecordIndex = 0;
     std::optional<std::int16_t> LivePersonId;
     std::optional<std::string> NeighborName;
-    std::vector<std::int16_t>* PersonData = nullptr;  // nullable; the record's own array
+    std::optional<std::vector<std::int16_t>> PersonData;  // a copy of the record
     std::optional<std::string> CatalogName;
     std::string TypeName;
 };

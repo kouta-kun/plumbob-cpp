@@ -7,6 +7,7 @@
 #include "SimsEngine/Simulation/ObjectPosition.hpp"
 #include "SimsEngine/Simulation/SimulationFwd.hpp"
 #include "SimsEngine/Simulation/TreeStack.hpp"
+#include "SimsEngine/World/LotSupport.hpp"
 
 namespace SimsEngine::Simulation {
 
@@ -172,8 +173,8 @@ private:
 
 public:
     static PrimitiveResult Continue(SimulationWorld& world, XObject* me, StackFrame& frame, TreeStack* stack);
-    static void ShowWalkSkill(SimulationWorld& world, XPerson* person, const AvatarAnimationClip& clip, float routeFrame,
-                              int sampleCount);
+    static void ShowWalkSkill(SimulationWorld& world, XPerson* person,
+                              const std::shared_ptr<const AvatarAnimationClip>& clip, float routeFrame, int sampleCount);
     static std::shared_ptr<const AvatarAnimationClip> ResolveWalkAnimation(SimulationWorld& world, XPerson* person,
                                                                            int standardIndex);
     static std::int16_t DirectionalWalkAnimation(std::int16_t direction);
@@ -192,8 +193,8 @@ private:
                                                                     std::optional<int> lastSegmentOverride = std::nullopt);
 
 public:
-    static int FTileIntegerCoordinate(float coordinate) { return static_cast<int>(coordinate + 0.5f); }
-    static int TickRootIntegerCoordinate(float coordinate) { return static_cast<int>(coordinate); }
+    static int FTileIntegerCoordinate(float coordinate) { return World::LotSupport::ToInt32(coordinate + 0.5f); }
+    static int TickRootIntegerCoordinate(float coordinate) { return World::LotSupport::ToInt32(coordinate); }
     static void TickStandingStartRootInterpolation(SimulationWorld& world, XPerson* person);
     static StepOffset StandingAdjustLocalStepFtiles(const AvatarAnimationClip& clip, float bodyScale = 1.0f);
     static RootPoint TurnRootTarget(float targetX, float targetY, float facingAngle, float localStepFtilesX,
@@ -309,7 +310,7 @@ private:
         XPerson* Person = nullptr;
         XObject* Anchor = nullptr;
         TreeStack* Stack = nullptr;
-        const World::RoomMap* Map = nullptr;
+        std::shared_ptr<const World::RoomMap> Map;
         TilePoint StartTile;
         int StartPointX = 0;
         int StartPointY = 0;
@@ -339,9 +340,9 @@ public:
         std::uint16_t Room = 0;
     };
     struct RouteWallRects {
-        const World::RoomMap* Map = nullptr;
+        std::shared_ptr<const World::RoomMap> Map;
         int MapRevision = 0;
-        const World::LotFoundation* Foundation = nullptr;
+        std::shared_ptr<const World::LotFoundation> Foundation;
         int FoundationRevision = 0;
         std::vector<RouteCostRect> Rects;
     };
@@ -349,7 +350,8 @@ public:
 private:
     static void AddClampedRouteCostRect(std::vector<RouteCostRect>& rects, const World::RoomMap& map, int minX, int minY,
                                         int maxX, int maxY, int cost, std::uint16_t room, int inflateX, int inflateY);
-    static std::vector<RouteCostRect> StaticRouteCostRects(SimulationWorld& world, const World::RoomMap& map, int level);
+    static std::vector<RouteCostRect> StaticRouteCostRects(SimulationWorld& world,
+                                                           const std::shared_ptr<const World::RoomMap>& map, int level);
     static std::unique_ptr<FloorPartition> TryBuildFloorPartition(
         SimulationWorld& world, XPerson* person, XObject* anchor, bool allowCrossRoom = true,
         TreeStack* stack = nullptr, std::optional<TilePoint> startTileOverride = std::nullopt,
