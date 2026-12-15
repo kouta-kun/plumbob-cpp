@@ -37,6 +37,10 @@ file(GLOB_RECURSE SIMS_ENGINE_SOURCES CONFIGURE_DEPENDS SimsEngine/*.cpp)
 add_library(sims_engine STATIC ${SIMS_ENGINE_SOURCES})
 target_link_libraries(sims_engine PUBLIC plumbob_base)
 
+file(GLOB_RECURSE SIMS_SIMULATION_SOURCES CONFIGURE_DEPENDS SimsSimulation/*.cpp)
+add_library(sims_simulation STATIC ${SIMS_SIMULATION_SOURCES})
+target_link_libraries(sims_simulation PUBLIC sims_engine)
+
 add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
     tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp)
 target_link_libraries(sims_dump PRIVATE sims_engine)

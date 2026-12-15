@@ -34,4 +34,13 @@ Bytes ReadAllBytes(const std::string& path);
 void WriteAllBytes(const std::string& path, ByteSpan bytes);
 std::string GetFullPath(const std::string& path);
 
+// File.Move(from, to, overwrite), File.Delete (a missing file is not an error), Directory.CreateDirectory,
+// Directory.Delete(path, recursive) (throws if missing).
+void MoveFile(const std::string& from, const std::string& to, bool overwrite);
+void DeleteFile(const std::string& path);
+void CreateDirectory(const std::string& path);
+void DeleteDirectory(const std::string& path, bool recursive);
+// Guid.NewGuid().ToString("N"): 32 lowercase hex digits.
+std::string NewGuidN();
+
 }  // namespace Base

@@ -110,3 +110,50 @@ std::string GetFullPath(const std::string& path) {
 }
 
 }  // namespace Base
+
+#include <filesystem>
+#include <random>
+
+#include "Base/Exceptions.hpp"
+
+namespace Base {
+
+void MoveFile(const std::string& from, const std::string& to, bool overwrite) {
+    std::error_code error;
+    if (!overwrite && std::filesystem::exists(to)) throw IOException("The file already exists: " + to);
+    std::filesystem::rename(from, to, error);
+    if (error) throw IOException("Could not move " + from + ": " + error.message());
+}
+
+void DeleteFile(const std::string& path) {
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    if (error) throw IOException("Could not delete " + path + ": " + error.message());
+}
+
+void CreateDirectory(const std::string& path) {
+    std::error_code error;
+    std::filesystem::create_directories(path, error);
+    if (error) throw IOException("Could not create " + path + ": " + error.message());
+}
+
+void DeleteDirectory(const std::string& path, bool recursive) {
+    std::error_code error;
+    if (!std::filesystem::is_directory(path, error)) throw IOException("Directory not found: " + path);
+    if (recursive) std::filesystem::remove_all(path, error);
+    else std::filesystem::remove(path, error);
+    if (error) throw IOException("Could not delete " + path + ": " + error.message());
+}
+
+std::string NewGuidN() {
+    static thread_local std::mt19937_64 generator{std::random_device{}()};
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out;
+    for (int i = 0; i < 2; i++) {
+        const std::uint64_t part = generator();
+        for (int shift = 60; shift >= 0; shift -= 4) out += digits[(part >> shift) & 0xf];
+    }
+    return out;
+}
+
+}  // namespace Base
