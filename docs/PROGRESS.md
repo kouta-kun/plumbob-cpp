@@ -60,6 +60,13 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   (`SceneExporter.CutawayAndAnimation.cpp`: CutawayMatrix, CutawayProbeRoom, EdgeOwner, DynamicSpriteVisible, TerrainType,
   HeightAtArray, ElevationAt, ComputeCutawayMask, ApplyWallpaperCutawayRaise). Oracle mode `cutaway <game>` (every house, 344,426
   lines: array hashes, 40 random masks per level and orientation, probe rooms) identical; compare.sh runs it with a game.
+- [x] InMemorySessionAssets (`InMemorySessionAssets.cpp`, test in SimsSimulationSmallTests) and the exporter caches
+  (`ExporterCache.hpp`, `SceneExporter.LotBuilder.cpp`: CachedGroup/Sprite/DepthSprite, TrimTransientCaches, lowered-junction and
+  architecture depth bytes) plus the sprite part helpers in `SceneExporter.WallsAndGhosts.cpp` (ReadDgrpPart, GetPartRgbaBytes,
+  GetPartDepthBytes, PaletteFor, SoftenBakedRim, SplitVerticalWallTexture). Oracle mode `spriteparts <game>` (3,288 lines) identical.
+  **Pitfall**: the caches key on the `IffFile` address (C# keeps the key object alive, so it can never be reused); a file that is
+  freed and replaced at the same address would hit stale entries. Files owned by registries live all session, but code that
+  creates temporary IffFiles (tests, oracle) must keep them alive.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

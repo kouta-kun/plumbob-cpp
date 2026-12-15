@@ -22,6 +22,8 @@
 #include "Base/Json.hpp"
 #include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsEngine/Formats/DrawGroup.hpp"
+#include "SimsEngine/Formats/Palette.hpp"
+#include "SimsEngine/Formats/Sprite.hpp"
 #include "SimsEngine/Formats/IffFile.hpp"
 #include "SimsEngine/Formats/LotArray.hpp"
 #include "SimsEngine/Simulation/ObjectPosition.hpp"
@@ -29,6 +31,7 @@
 #include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
 #include "SimsEngine/World/RoofGrid.hpp"
+#include "SimsSimulation/ExporterCache.hpp"
 #include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/SceneLighting.hpp"
 
@@ -403,6 +406,79 @@ struct SceneExporter {
     static void ApplyWallpaperCutawayRaise(Mask& mask, const SimsEngine::Formats::LotArray& viewLevelWalls,
                                            const SimsEngine::World::RoomMap& rooms, const LotCamera& camera, int lotSize,
                                            int wtX, int wtY);
+
+    // ---- SceneExporter.LotBuilder.cs tail: caches and depth textures ----
+    using ByteArray = std::shared_ptr<const std::vector<std::uint8_t>>;
+    using FileMap = Base::Dictionary<std::string, ByteArray>;
+    using FileId = std::tuple<const SimsEngine::Formats::IffFile*, std::uint16_t>;
+    static inline ConcurrentCache<FileId, SimsEngine::Formats::DrawGroup> groupCache;
+    static inline ConcurrentCache<FileId, SimsEngine::Formats::DepthSprite> depthSpriteCache;
+    static inline ConcurrentCache<FileId, SimsEngine::Formats::Sprite> spriteCache;
+    // (file, palette id, sprite key, frame)
+    static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, int, int, int>, std::vector<std::uint8_t>>
+        partRgbaBytesCache;
+    static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, int, int>, std::vector<std::uint8_t>>
+        partDepthBytesCache;
+    struct FloorShadowBytes {
+        int Width = 0, Height = 0;
+        std::optional<std::vector<std::uint8_t>> Bytes;
+    };
+    static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, int, int, int>, FloorShadowBytes>
+        floorShadowBytesCache;
+    static inline ConcurrentCache<std::tuple<int, int, int>, std::vector<std::uint8_t>> archDepthBytesCache;
+    static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, int, int, bool>, std::vector<std::uint8_t>>
+        loweredJunctionDepthBytesCache;
+    struct WallRgbaBytes {
+        int Width = 0, Height = 0;
+        std::vector<std::uint8_t> Bytes;
+    };
+    static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, std::uint16_t, const SimsEngine::Formats::IffFile*,
+                                             std::uint16_t, int, int, bool>,
+                                  WallRgbaBytes>
+        wallRgbaBytesCache;
+    static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, int>,
+                                  std::shared_ptr<const std::vector<SimsEngine::Formats::PaletteColor>>>
+        objectPaletteCache;
+    static std::shared_ptr<const SimsEngine::Formats::DrawGroup> CachedGroup(const SimsEngine::Formats::IffFile& file,
+                                                                             const SimsEngine::Formats::IffChunk& chunk);
+    static std::shared_ptr<const SimsEngine::Formats::DepthSprite> CachedDepthSprite(const SimsEngine::Formats::IffFile& file,
+                                                                                     const SimsEngine::Formats::IffChunk& chunk);
+    static std::shared_ptr<const SimsEngine::Formats::Sprite> CachedSprite(const SimsEngine::Formats::IffFile& file,
+                                                                           const SimsEngine::Formats::IffChunk& chunk);
+    static void TrimTransientCaches();
+    static ByteArray ResolveLoweredJunctionDepthBytes(const SimsEngine::Formats::IffFile& wallArtwork, int zoom, int frame,
+                                                      bool loweredSheet, const SimsEngine::Formats::IndexedFrame& artFrame,
+                                                      const SimsEngine::Formats::IndexedFrame& maskFrame);
+    using WallDepthKey = std::tuple<int, int, int>;
+    using WallDepthTextures = Base::Dictionary<WallDepthKey, int, TupleHash>;
+    static int ResolveArchitectureDepthTexture(int configuration, int width, int height, std::vector<Texture>& textures,
+                                               FileMap& files, WallDepthTextures& wallDepthTextures);
+
+    // ---- SceneExporter.WallsAndGhosts.cs: sprite parts and wall texture bytes ----
+    static bool IsFenceStyle(std::uint16_t style) { return style == 2 || style == 12 || style == 13 || style == 14; }
+    static void SoftenBakedRim(std::vector<std::uint8_t>& rgba, int width, int height);
+    static std::shared_ptr<const std::vector<SimsEngine::Formats::PaletteColor>> PaletteFor(
+        const SimsEngine::Formats::IffFile& file, int paletteId);
+    struct DgrpPart {
+        const SimsEngine::Formats::DepthFrame* Frame = nullptr;
+        const SimsEngine::Formats::IndexedFrame* Legacy = nullptr;
+        int Width = 0, Height = 0, PaletteId = -1;
+        // keeps the cached sprite alive while Frame/Legacy point into it
+        std::shared_ptr<const void> Owner;
+    };
+    static DgrpPart ReadDgrpPart(const SimsEngine::Formats::IffFile& file, const SimsEngine::Formats::DrawGroupSprite& part,
+                                 std::int16_t objectId, Base::HashSet<std::string>* missingResources);
+    static ByteArray GetPartRgbaBytes(const SimsEngine::Formats::IffFile& file, const SimsEngine::Formats::DrawGroupSprite& part,
+                                      const SimsEngine::Formats::DepthFrame* frame,
+                                      const SimsEngine::Formats::IndexedFrame* legacy, int width, int height, int paletteId);
+    static ByteArray GetPartDepthBytes(const SimsEngine::Formats::IffFile& file, const SimsEngine::Formats::DrawGroupSprite& part,
+                                       const SimsEngine::Formats::DepthFrame& frame);
+    static ByteArray ReadGeneratedOrStoredTextureBytes(const FileMap& files, const std::string& directory,
+                                                       const std::string& fileName);
+    using SplitKey = std::tuple<int, int>;
+    using SplitTextures = Base::Dictionary<SplitKey, int, TupleHash>;
+    static int SplitVerticalWallTexture(int leftTexture, int rightTexture, std::vector<Texture>& textures, FileMap& files,
+                                        SplitTextures& splitTextures, const std::string& directory = "");
 
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);

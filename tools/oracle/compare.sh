@@ -40,6 +40,7 @@ if [[ -n "$game" ]]; then
   check content content "$game"
   check world world "$game"
   check cutaway cutaway "$game"
+  check spriteparts spriteparts "$game"
   check roofs roofs "$game"
   check sim sim "$game"
   check anim anim "$game"

@@ -50,6 +50,7 @@ void DumpSound(const std::string& game, const std::string& sessionDirectory, con
 void DumpCoverage(const std::string& root);
 void DumpWorld(const std::string& root);
 void DumpCutaway(const std::string& root);
+void DumpSpriteParts(const std::string& root);
 // sim_dump.cpp
 void DumpSim(const std::string& game);
 // anim_dump.cpp
@@ -740,6 +741,8 @@ int main(int argc, char** argv) {
         DumpSound(argv[2], argv[3], argv[4]);
     } else if (argc >= 3 && std::string(argv[1]) == "roofs") {
         DumpCoverage(argv[2]);
+    } else if (argc >= 3 && std::string(argv[1]) == "spriteparts") {
+        DumpSpriteParts(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "cutaway") {
         DumpCutaway(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "world") {
