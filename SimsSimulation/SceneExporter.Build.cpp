@@ -29,6 +29,38 @@ using namespace SimsEngine::Simulation;
 using namespace SimsEngine::World;
 using SimsEngine::Content::ObjectEntry;
 
+namespace {
+
+// The C# `world.HeadSeekGeometryResolver` closure keeps the exporter's locals alive after Build returns: the simulation
+// calls it on later ticks. Everything that closure (BuildAvatar, ObjectPosition and what they call) touches lives here,
+// on the heap, owned by the resolver that Build installs.
+struct HeadSeekClosure {
+    SimulationWorld* world = nullptr;
+    std::optional<SimsSimulation::LotCamera> camera;
+    int lotSize = 0;
+    int viewLevel = 0;
+    int cameraOrientation = 0;
+    bool animating = false;
+    bool allowPlumbbob = true;
+    float subTickAlpha = 0;
+    std::int64_t updates = 0;
+    std::vector<float> heights;
+    float baseHeight = 0;
+    std::shared_ptr<LotFoundation> foundation;
+    std::shared_ptr<LotFoundation> upperFoundation;
+    std::function<bool(int)> Hidden;
+    std::function<const LotFoundation*(int)> StoryFoundation;
+    std::function<float(float, float)> Elevation;
+    std::function<float(float, float)> ClampedElevation;
+    std::function<float(float, float, int)> Lift;
+    std::function<float(float, float, int)> AvatarElevation;
+    std::function<float(int, int, int, float, float, int)> WallMountExtra;
+    Base::HashSet<int> nonInteractiveIds;
+    Base::HashSet<std::string> missingResources;
+};
+
+}  // namespace
+
 SceneExporter::BuildResult SceneExporter::Build(
     const std::shared_ptr<const IffFile>& lotShared, SimulationWorld& world, const SimsEngine::Content::ObjectRegistry& registry,
     const std::string& gameRoot, const std::string& directory, std::int16_t house, std::int64_t revision, int viewLevel,
@@ -57,6 +89,17 @@ SceneExporter::BuildResult SceneExporter::Build(
     // SIMI global 23 defines the active lot size, while saved ARRY layers retain a fixed 64-cell
     // storage stride.
     const int lotSize = world.Globals.size() > 23 && world.Globals[23] > 0 && world.Globals[23] <= Size ? world.Globals[23] : Size;
+    const auto st = std::make_shared<HeadSeekClosure>();
+    HeadSeekClosure* const self = st.get();
+    self->world = &world;
+    self->lotSize = lotSize;
+    self->viewLevel = viewLevel;
+    self->cameraOrientation = cameraOrientation;
+    self->animating = animating;
+    self->allowPlumbbob = options.AllowPlumbbob;
+    self->subTickAlpha = options.SubTickAlpha;
+    self->updates = updates;
+    self->camera.emplace(cameraOrientation, lotSize, lotSize);
     std::vector<bool> thumbnailMask, thumbnailUnmasked;  // empty unless lotThumbnail
     if (lotThumbnail) {
         thumbnailMask.assign(Size * Size, false);
@@ -108,9 +151,10 @@ SceneExporter::BuildResult SceneExporter::Build(
     const auto fanGround = animating || lotThumbnail ? nullptr : FanSeasonsGround::For(&world, &registry, house, externalSeasonsPresented);
     const bool viewingBasement = LotGeometry::IsBasement(viewLevel);
     const bool buriedBasement = !viewingBasement && !lotThumbnail && LotTiles::HasBasement(lot);
-    const auto Hidden = [&](int level) {
+    self->Hidden = [viewLevel, viewingBasement, buriedBasement](int level) {
         return EntityTransform::LevelHidden(level, viewLevel) || (LotGeometry::IsBasement(level) && !viewingBasement && !buriedBasement);
     };
+    const auto& Hidden = self->Hidden;
     std::optional<Base::HashSet<std::tuple<int, int>, TupleHash>> stairwells;
     if (buriedBasement && world.LotTileFlags) {
         const auto& stairwellTiles = *world.LotTileFlags;
@@ -153,12 +197,15 @@ SceneExporter::BuildResult SceneExporter::Build(
         return std::monostate{};
     const std::shared_ptr<Kept> keptOwner = animating || cutawayDeltaOnly ? retain->KeptState : std::make_shared<Kept>();
     Kept& kept = *keptOwner;
-    std::vector<float> heights = animating ? kept.Heights : prevStatic != nullptr ? prevStatic->Heights : ReadHeights(lot);
-    const float baseHeight = animating ? kept.BaseHeight : prevStatic != nullptr ? prevStatic->BaseHeight : heights[0];
-    std::shared_ptr<LotFoundation> foundation =
+    self->heights = animating ? kept.Heights : prevStatic != nullptr ? prevStatic->Heights : ReadHeights(lot);
+    std::vector<float>& heights = self->heights;
+    self->baseHeight = animating ? kept.BaseHeight : prevStatic != nullptr ? prevStatic->BaseHeight : heights[0];
+    const float& baseHeight = self->baseHeight;
+    self->foundation =
         animating ? kept.Foundation : prevStatic != nullptr ? prevStatic->Foundation : std::make_shared<LotFoundation>(LotFoundation::Read(lot));
+    std::shared_ptr<LotFoundation>& foundation = self->foundation;
     if (viewingBasement || (foundation && !foundation->Any())) foundation = nullptr;
-    std::shared_ptr<LotFoundation> upperFoundation;
+    std::shared_ptr<LotFoundation>& upperFoundation = self->upperFoundation;
     if (animating) {
         upperFoundation = kept.UpperFoundation;
     } else if (prevStatic != nullptr) {
@@ -167,15 +214,16 @@ SceneExporter::BuildResult SceneExporter::Build(
         auto upper = UpperFoundation(foundation.get(), lot, world);
         upperFoundation = upper.SameAsGround ? foundation : upper.Value ? std::make_shared<LotFoundation>(std::move(*upper.Value)) : nullptr;
     }
-    const auto StoryFoundation = [&](int level) -> const LotFoundation* {
-        return LotGeometry::IsBasement(level) ? nullptr : level >= 2 ? upperFoundation.get() : foundation.get();
+    self->StoryFoundation = [self](int level) -> const LotFoundation* {
+        return LotGeometry::IsBasement(level) ? nullptr : level >= 2 ? self->upperFoundation.get() : self->foundation.get();
     };
+    const auto& StoryFoundation = self->StoryFoundation;
     const RoomMap* rooms = nullptr;
     {
         std::shared_ptr<RoomMap> roomMap;
         if (world.LotRoomMaps.TryGetValue(viewLevel, roomMap)) rooms = roomMap.get();
     }
-    const LotCamera camera(cameraOrientation, lotSize, lotSize);
+    const LotCamera& camera = *self->camera;
     const auto stamp = LightingStamp(world);
     std::optional<SceneLighting::State> baseLighting;
     const Kept* lightingCacheSource = animating ? &kept : prevStatic;
@@ -216,15 +264,17 @@ SceneExporter::BuildResult SceneExporter::Build(
     };
 
     const auto HeightAt = [&](int x, int y) { return HeightAtArray(heights, x, y); };
-    const auto Elevation = [&](float x, float y) { return ElevationAt(heights, baseHeight, x, y); };
-    const auto ClampedElevation = [&](float x, float y) {
-        return Elevation(std::clamp(x, 1.f, std::max(1.f, static_cast<float>(lotSize) - 1.001f)),
-                         std::clamp(y, 1.f, std::max(1.f, static_cast<float>(lotSize) - 1.001f)));
+    self->Elevation = [self](float x, float y) { return ElevationAt(self->heights, self->baseHeight, x, y); };
+    const auto& Elevation = self->Elevation;
+    self->ClampedElevation = [self](float x, float y) {
+        return self->Elevation(std::clamp(x, 1.f, std::max(1.f, static_cast<float>(self->lotSize) - 1.001f)),
+                               std::clamp(y, 1.f, std::max(1.f, static_cast<float>(self->lotSize) - 1.001f)));
     };
-    const auto Lift = [&](float x, float y, int level = 1) {
-        const LotFoundation* story = StoryFoundation(level);
+        self->Lift = [self](float x, float y, int level) {
+        const LotFoundation* story = self->StoryFoundation(level);
         return story != nullptr ? story->PointLift(x, y) : 0.f;
     };
+    [[maybe_unused]] const auto Lift = [self](float x, float y, int level = 1) { return self->Lift(x, y, level); };
     const auto TileTop = [&](int x, int y, int level = 1) {
         const LotFoundation* story = StoryFoundation(level);
         return story != nullptr ? story->TileTopLift(x, y) : 0.f;
@@ -242,14 +292,16 @@ SceneExporter::BuildResult SceneExporter::Build(
         if (found == roofCellLifts.end()) found = roofCellLifts.emplace(&grid, FoundationRoofCellLift(foundation.get(), grid)).first;
         return found->second ? (*found->second)[static_cast<std::size_t>(row * grid.Size() + column)] : 0.f;
     };
-    const auto AvatarElevation = [&](float x, float y, int level) { return ClampedElevation(x, y) + Lift(x, y, level); };
-    const auto WallMountExtra = [&](int flags2, int placement, int direction, float x, float y, int level) -> float {
-        const LotFoundation* mounted = StoryFoundation(level);
+    self->AvatarElevation = [self](float x, float y, int level) { return self->ClampedElevation(x, y) + self->Lift(x, y, level); };
+    const auto& AvatarElevation = self->AvatarElevation;
+    self->WallMountExtra = [self](int flags2, int placement, int direction, float x, float y, int level) -> float {
+        const LotFoundation* mounted = self->StoryFoundation(level);
         if (mounted == nullptr || (flags2 & 0xc000) == 0) return 0.f;
         return std::max(0.f, mounted->WallObjectLift(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), direction, placement) -
-                                 Lift(x, y, level));
+                                 self->Lift(x, y, level));
     };
-    Base::HashSet<int> nonInteractiveIds;
+    const auto& WallMountExtra = self->WallMountExtra;
+    Base::HashSet<int>& nonInteractiveIds = self->nonInteractiveIds;
 
     std::vector<TerrainVertex> terrain;                       // animating: unused (the C# null)
     std::vector<std::tuple<Vertex, int, int>> meshVertices;   // animating: unused
@@ -264,7 +316,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     FileMap files;
     std::vector<Mesh> meshes;
     std::vector<SceneSprite> sprites;
-    Base::HashSet<std::string> missingResources;
+    Base::HashSet<std::string>& missingResources = self->missingResources;
     std::shared_ptr<const IffFile> floorArtwork;
     if (animating && kept.HasFloorArtwork) {
         floorArtwork = kept.FloorArtwork;
