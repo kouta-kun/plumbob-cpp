@@ -53,6 +53,7 @@ void DumpCutaway(const std::string& root);
 void DumpSpriteParts(const std::string& root);
 void DumpVoxel(const std::string& root);
 void DumpShelter(const std::string& game);
+void DumpLotScene(const std::string& game, const std::string& work);
 // sim_dump.cpp
 void DumpSim(const std::string& game);
 // anim_dump.cpp
@@ -745,6 +746,8 @@ int main(int argc, char** argv) {
         DumpSound(argv[2], argv[3], argv[4]);
     } else if (argc >= 3 && std::string(argv[1]) == "roofs") {
         DumpCoverage(argv[2]);
+    } else if (argc >= 4 && std::string(argv[1]) == "lotscene") {
+        DumpLotScene(argv[2], argv[3]);
     } else if (argc >= 3 && std::string(argv[1]) == "shelter") {
         DumpShelter(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "voxel") {

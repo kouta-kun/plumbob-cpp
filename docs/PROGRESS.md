@@ -118,10 +118,10 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] SceneExporter.Build (`SceneExporter.Build.cpp`, `SceneExporter.JsonPayload.cpp`; C# LotBuilder.cs `Build`): ported as ONE function
   with the C# local functions as `[&]` lambdas in the same order, in 16 sections, plus `Export`/`Animation`/`AnimationDirect`/`CutawayDelta`
   and `BuildJsonScene`/`AnimatedJsonPayload` (wire format). State the C# `HeadSeekGeometryResolver` closure keeps after return lives in
-  `HeadSeekClosure` (heap, shared_ptr capture). Compiles and links strictly; NO oracle yet (needs the `lotscene` mode: every house, several
-  views, `lotThumbnail: true`, compare scene JSON and file hashes). Known deviations to check there: Kept.ShiftedSprites reuse not ported
-  (values identical); SIMS_NATIVE_TRACE_SPRITE_GUID trace abbreviated; Parallel.For/ForEach loops are serial; `missingResources` sorted
-  ordinally (C# `Order()` is culture-aware); `foundation_dump` oracle updated for the tuple MeshVertexList.
+  `HeadSeekClosure` (heap, shared_ptr capture). `lotscene` oracle mode (every house x 6 views: down twice with state reuse, cutaway, up, walls, lotThumbnail; scene JSON
+  digest + every written file digest) is IDENTICAL to C# (486 scenes, ~1.1M files). Not covered yet: Animation/AnimationDirect/CutawayDelta
+  and sprite-modifier plugins. Set SIMS_LOTSCENE_FULL=<house> to print one house's full JSON. Known deviations to check there: Kept.ShiftedSprites reuse not ported
+  (values identical); SIMS_NATIVE_TRACE_SPRITE_GUID trace abbreviated; Parallel.For/ForEach loops are serial; `missingResources` uses `Base::CompareCulture` (Base/Culture.hpp: ASCII approximation of the ICU culture order, matched C# on all 81 houses); `foundation_dump` oracle updated for the tuple MeshVertexList.
 
 ## Pending (in order)
 - [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, SimPortrait,

@@ -43,6 +43,7 @@ if [[ -n "$game" ]]; then
   check spriteparts spriteparts "$game"
   check voxel voxel "$game"
   check shelter shelter "$game"
+  check lotscene lotscene "$game" "$out/lotwork"
   check roofs roofs "$game"
   check sim sim "$game"
   check anim anim "$game"

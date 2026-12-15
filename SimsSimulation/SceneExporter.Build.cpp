@@ -29,6 +29,7 @@
 #include "SimsSimulation/EntityTransform.hpp"
 #include "SimsSimulation/FanSeasonsGround.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
+#include "Base/Culture.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 #include "SimsEngine/Simulation/FanSeasons.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
@@ -4274,7 +4275,7 @@ SceneExporter::BuildResult SceneExporter::Build(
         {
             std::vector<std::string> sortedMissing;
             for (const auto& name : missingResources) sortedMissing.push_back(name);
-            std::sort(sortedMissing.begin(), sortedMissing.end());
+            std::stable_sort(sortedMissing.begin(), sortedMissing.end(), [](const std::string& a, const std::string& b) { return Base::CompareCulture(a, b) < 0; });
             payload.MissingResources = std::move(sortedMissing);
         }
         payload.Textures = std::move(animatedTextures);
@@ -4864,7 +4865,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     {
         std::vector<std::string> sortedMissing;
         for (const auto& name : missingResources) sortedMissing.push_back(name);
-        std::sort(sortedMissing.begin(), sortedMissing.end());
+        std::stable_sort(sortedMissing.begin(), sortedMissing.end(), [](const std::string& a, const std::string& b) { return Base::CompareCulture(a, b) < 0; });
         exported->MissingResources = std::move(sortedMissing);
     }
     exported->OverheadMap = overheadMap;
