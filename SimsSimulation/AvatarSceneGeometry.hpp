@@ -74,6 +74,28 @@ public:
     static std::shared_ptr<AvatarSceneGeometry> For(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
 
     bool HasHandPropMesh(std::uint32_t guid);
+
+    // The optional parameters of the C# Build, in their order.
+    struct BuildOptions {
+        std::vector<PosedHeadMesh>* HeadMeshes = nullptr;
+        std::optional<Base::Vector3> AttachmentRoot;
+        std::optional<float> InheritedRootDirection;
+        int HeadIndicatorKind = 0;
+        float SubTickAlpha = 0.f;
+        std::int64_t Updates = 0;
+        const SimsEngine::Simulation::ISimulationCareerHost* CareerHost = nullptr;
+        const std::vector<std::uint32_t>* HeldPropGuids = nullptr;
+        bool PoseOnly = false;
+        VertexArena* Arena = nullptr;
+    };
+    std::vector<Part> Build(SimsEngine::Simulation::XPerson* person, int level, int cameraOrientation,
+                            const std::function<float(float, float)>& elevation, const LotCamera& camera, const BuildOptions& options);
+    std::vector<Part> Build(SimsEngine::Simulation::XPerson* person, int level, int cameraOrientation,
+                            const std::function<float(float, float)>& elevation, const LotCamera& camera) {
+        return Build(person, level, cameraOrientation, elevation, camera, BuildOptions{});
+    }
+    std::vector<PosedHeadMesh> BuildHeadMeshes(SimsEngine::Simulation::XPerson* person, int level, int cameraOrientation,
+                                               const std::function<float(float, float)>& elevation, const LotCamera& camera);
     EffectiveParts ResolveEffectivePartsForTest(SimsEngine::Simulation::XPerson* person,
                                                 const SimsEngine::Simulation::ISimulationCareerHost* careerHost = nullptr);
     std::optional<std::string> ResolveSimCategorySuit(SimsEngine::Simulation::XPerson* person, char categoryPrefix, int bodyStringIndex);
