@@ -94,11 +94,11 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   need a `Kept`, so `lotscene` covers them.
 - [x] PlacementGhost / WallPaintGhost from a written scene file (`SceneExporter.SceneGhosts.cpp`). `scene` oracle now also runs 120 generated scene files
   through both (incl. missing-property exceptions): 6,745 lines identical.
-- [~] AvatarSceneGeometry in slices (`AvatarSceneGeometry.hpp/.cpp`, `Base::Sha1` with test). Slice 1 compiled, no oracle yet (the oracle needs `Build`):
-  construction/caches, ResolveAnimation, fallbacks, ReadMesh/ReadTexture, PlumbobColor, head indicator, skate and hand-prop parts + metadata
-  parsing, Find/NormalizeAppearance. Left: head/body strings + head seek + anchors + strides (slice 2), PrepareRootTransform + outfit templates (3),
-  ResolveEffectiveParts (4), Build (5).
-  `RoofFootprintOutline` has no oracle check yet.
+- [x] AvatarSceneGeometry (`AvatarSceneGeometry.hpp`, `.cpp`, `.Poses.cpp`, `.Outfits.cpp`, `.Parts.cpp`, `.Build.cpp`; `Base::Sha1` with test):
+  ResolveEffectiveParts, Build/BuildHeadMeshes, anchors, strides, skates/hand props/plumbob. New oracle mode
+  `avatar <game>` (every Sim of every house x 18 outfits, Build in 4 views with plumbob, head meshes, censor/state hashes, anchor/strides):
+  4,129 lines identical. Not covered: skate/hand-prop metadata files (absent from the game folder; only their error path runs).
+  Caveat: per-person state and the registry instance table are keyed by address (C# weak tables); keep worlds/registries alive.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,
   CapturedGroupObject and the plugin sprite-modifier types), which live in LotBuilder/SpriteModifiers. Port those

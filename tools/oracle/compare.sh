@@ -46,6 +46,7 @@ if [[ -n "$game" ]]; then
   check roofs roofs "$game"
   check sim sim "$game"
   check anim anim "$game"
+  check avatar avatar "$game"
   # Each side decodes into its own directory; the C# run also writes the list of names both use.
   dotnet "$oracle" sound "$game" "$out/session-csharp" "$out/sound.names" >"$out/sound.csharp"
   "$build/sims_dump" sound "$game" "$out/session-cpp" "$out/sound.names" >"$out/sound.cpp"

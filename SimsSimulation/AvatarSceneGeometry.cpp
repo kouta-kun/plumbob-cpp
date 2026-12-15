@@ -90,10 +90,6 @@ bool ContainsIgnoreCase(const std::string& text, const std::string& part) {
     return Base::ToUpperInvariant(text).find(Base::ToUpperInvariant(part)) != std::string::npos;
 }
 
-std::shared_ptr<const Base::Bytes> ShareBytes(const Base::ReadOnlyMemory& memory) {
-    return std::make_shared<const Base::Bytes>(memory.ToArray());
-}
-
 std::uint8_t ClampByte(float value) {
     const int rounded = static_cast<int>(std::nearbyint(value));
     return static_cast<std::uint8_t>(std::clamp(rounded, 0, 255));

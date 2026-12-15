@@ -25,6 +25,7 @@ else if (args[0] == "voxel") VoxelDump.Run(output, args[1]);
 else if (args[0] == "shelter") ShelterDump.Run(output, args[1]);
 else if (args[0] == "scene") SceneDump.Run(output);
 else if (args[0] == "anim") AnimDump.Run(output, args[1]);
+else if (args[0] == "avatar") AvatarDump.Run(output, args[1]);
 else if (args[0] == "sim") SimDump.Run(output, args[1]);
 else if (args[0] == "content") ContentDump.Run(output, args[1]);
 else if (args[0] == "lots") LotDump.Run(output, args[1], openLazy);
