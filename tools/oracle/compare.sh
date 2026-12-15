@@ -33,6 +33,7 @@ check sort sort
 check leaf leaf
 check scene scene
 check foundations foundations
+check roofs-images roofs-images
 if [[ -n "$game" ]]; then
   check game game "$game"
   check lots lots "$game"

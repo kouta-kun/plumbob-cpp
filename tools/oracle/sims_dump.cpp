@@ -57,6 +57,8 @@ void DumpAnim(const std::string& game);
 void DumpScene();
 // foundation_dump.cpp
 void DumpFoundations();
+// roof_dump.cpp
+void DumpRoofImages();
 void DumpSort();
 void DumpLeaf();
 
@@ -743,6 +745,8 @@ int main(int argc, char** argv) {
         DumpLeaf();
     } else if (argc >= 2 && std::string(argv[1]) == "sort") {
         DumpSort();
+    } else if (argc >= 2 && std::string(argv[1]) == "roofs-images") {
+        DumpRoofImages();
     } else if (argc >= 2 && std::string(argv[1]) == "foundations") {
         DumpFoundations();
     } else if (argc >= 2 && std::string(argv[1]) == "scene") {

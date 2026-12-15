@@ -23,6 +23,7 @@
 #include "SimsEngine/Formats/DrawGroup.hpp"
 #include "SimsEngine/Formats/IffFile.hpp"
 #include "SimsEngine/World/LotFoundation.hpp"
+#include "SimsEngine/World/LotRoofPlan.hpp"
 #include "SimsEngine/World/RoofGrid.hpp"
 #include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/SceneLighting.hpp"
@@ -286,6 +287,64 @@ struct SceneExporter {
                                 const std::function<std::optional<int>(int, int)>& roomAtPosition,
                                 const std::function<bool(int, int)>& include, const std::function<bool(int, int, int)>& walled,
                                 std::vector<Mesh>& meshes, std::vector<MeshVertex>& meshVertices);
+    // ---- SceneExporter.Roofs.cs ----
+    static std::vector<std::uint8_t> RoofStories(const SimsEngine::Formats::IffFile& lot, int lotSize, int stories);
+    struct FlatWallFace {
+        int Width = 0;
+        int Height = 0;
+        std::vector<std::uint8_t> Bytes;
+        float StoryFraction = 0;
+        std::vector<int> Feet;
+    };
+    static std::optional<FlatWallFace> FlattenWallFace(const std::vector<std::uint8_t>& rgba, int width, int height,
+                                                       std::optional<bool> descending);
+    static constexpr float NearPixelsPerHeight = 80.0f;
+    static constexpr float SeamlessMatch = 0.65f;
+    static std::vector<std::uint8_t> SeamlessSiding(const std::vector<std::uint8_t>& rgba, int width, int rows);
+    static std::pair<int, std::vector<std::uint8_t>> SlantSiding(const std::vector<std::uint8_t>& siding, int width, int rows,
+                                                                 const std::vector<int>& feet, bool descending);
+    static constexpr std::array<float, 4> RoofEdgeTint{0.82f, 0.82f, 0.82f, 1.0f};
+    static constexpr std::array<float, 4> RoofSelectedTint{0.55f, 0.85f, 1.0f, 0.4f};
+    static constexpr std::array<float, 4> RoofErasingTint{1.0f, 0.2f, 0.15f, 0.35f};
+    static constexpr std::array<float, 4> RoofErasingGhostTint{1.0f, 0.55f, 0.5f, 0.6f};
+    static constexpr std::array<float, 4> RoofGhostTint{1.0f, 1.0f, 1.0f, 0.6f};
+    static constexpr std::array<float, 4> RoofGhostWashTint{0.55f, 0.8f, 1.0f, 0.42f};
+    static constexpr std::array<float, 4> RoofOutlineTint{1.0f, 1.0f, 1.0f, 0.95f};
+    static constexpr std::array<float, 4> RoofRefusedOutlineTint{1.0f, 0.35f, 0.3f, 0.95f};
+    static constexpr float RoofOutlineWidth = 0.07f;
+    struct OutlineVertex {
+        Base::Vector3 Position;
+        float U = 0;
+        float V = 0;
+    };
+    static std::vector<OutlineVertex> RoofFootprintOutline(const SimsEngine::World::DrawnRoof& roof, float altitude);
+    static constexpr float RoofMarkBias = 0.0008f;
+    static constexpr float RoofGhostBias = 0.02f;
+    static constexpr const char* RoofSelectionTexture = "roof-selection.rgba";
+    static constexpr const char* RoofShadeTexture = "roof-shade.rgba";
+    static constexpr int RoofShadeRows = 64;
+    static constexpr float RoofShadeDarkest = 0.5f;
+    static constexpr float RoofShadeBias = 0.0002f;
+    static float RoofShadeV(float occlusion);
+    static std::vector<std::uint8_t> RoofShadeBytes();
+    static constexpr float RoofBoardShade = 0.55f;
+    static constexpr std::uint16_t RoofBoardPattern = 1;
+    static constexpr int RoofBoardRows = 19;
+    struct Rgb {
+        float R = 0, G = 0, B = 0;
+    };
+    static std::optional<Rgb> AverageBmpColor(const std::vector<std::uint8_t>& bmp);
+    static void TintRoofBoard(std::vector<std::uint8_t>& band, Rgb roof);
+    static std::optional<std::vector<std::uint8_t>> RoofBoardBand(const std::vector<std::uint8_t>& rgba, int width, int height);
+    struct FlatImage {
+        int Width = 0;
+        int Height = 0;
+        std::vector<std::uint8_t> Bytes;
+    };
+    static std::optional<FlatImage> FlattenWallObject(const std::vector<std::uint8_t>& rgba, int width, int height);
+    static std::pair<std::vector<std::uint8_t>, int> ComposeDormerFront(const std::vector<std::uint8_t>& siding, int width,
+                                                                        int height, const FlatImage& window, int sill);
+
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);
 };
