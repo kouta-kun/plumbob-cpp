@@ -3200,6 +3200,178 @@ SceneExporter::BuildResult SceneExporter::Build(
     std::vector<CensorRect> censorRects;
     std::vector<SkillMeterRecord> skillMeters;
     std::map<std::int16_t, std::tuple<float, float, int>> personBasePoints;
+    if (!lotThumbnail) {
+        for (XObject* walkEntry : world.WalkOrder) {
+            auto* person = dynamic_cast<XPerson*>(walkEntry);
+            if (person == nullptr) continue;
+            if (world.OffLotTransit.IsHiddenVehiclePassenger(person->Id)) continue;
+            const bool visibleOnStairs = person->Position.Height == LotGeometry::OffsetLevel(viewLevel, 1) && (*person)[PersonData::WalkingUpStairs] != 0;
+            if (person->Position.X < 0 || person->Position.Y < 0 || person->Position.Height < 1 || (Hidden(person->Position.Height) && !visibleOnStairs) ||
+                (*person)[ObjectData::Hidden] != 0)
+                continue;
+            if (hideInteriorPeople && IsPersonHiddenBehindClosedRoof(world, *person)) continue;
+            const int personLevel = person->Position.Height;
+            const Base::Vector3 avatarRoot = avatarGeometry.RootPosition(person);
+            const Base::Vector3 avatarAnchor = avatarGeometry.PelvisPosition(person).value_or(avatarRoot);
+            const float tileX = avatarAnchor.X;
+            const float tileY = avatarAnchor.Y;
+            const float rootTileX = static_cast<float>(person->Position.X) / 16.f;
+            const float rootTileY = static_cast<float>(person->Position.Y) / 16.f;
+            const float rootAlt = EntityTransform::StoryBase(personLevel) + (Elevation(rootTileX + 0.5f, rootTileY + 0.5f) + Lift(rootTileX, rootTileY, personLevel)) / 40.f;
+            const auto basePt = camera.Project(rootTileX, rootTileY, rootAlt * 40.f);
+            personBasePoints[person->Id] = {basePt.X, basePt.Y, EntityTransform::SliceLevel(personLevel, viewLevel)};
+            if (!person->RuntimeSlots.empty() && person->RuntimeSlots[0]->ReadWord(0x10) != 0 && person->RuntimeSlots[0]->ReadWord(0x14) >= 800 &&
+                person->RuntimeSlots[0]->ReadWord(0x14) <= 829) {
+                const int meterSpriteId = person->RuntimeSlots[0]->ReadWord(0x14);
+                const Base::Vector3 headAnchor = avatarGeometry.HeadAttachmentPosition(person).value_or(avatarRoot);
+                const auto headPt = camera.Project(headAnchor.X, headAnchor.Y, headAnchor.Z * 40.f);
+                SkillMeterRecord meter;
+                meter.ObjectID = person->Id;
+                meter.SpriteId = meterSpriteId;
+                meter.ProgressTenths = (meterSpriteId - 800) % 10;
+                meter.X = headPt.X;
+                meter.Y = headPt.Y;
+                meter.Level = EntityTransform::SliceLevel(personLevel, viewLevel);
+                skillMeters.push_back(meter);
+            }
+            const RoomMap* personRooms = RoomMapAt(personLevel);
+            HeadSeekClosure::PartList personParts;
+            avatarParts.TryGetValue(person->Id, personParts);
+            const std::vector<AvatarSceneGeometry::Part> noParts;
+            const std::vector<AvatarSceneGeometry::Part>& parts = personParts ? *personParts : noParts;
+            const bool isGhostOrLivingGhost = ((*person)[PersonData::IsGhost] & 1) != 0 || ((*person)[PersonData::IsLivingGhost] & 1) != 0;
+            const int displayFlags = (*person)[PersonData::RenderDisplayFlags];
+            std::optional<std::vector<float>> avatarTint;
+            if (isGhostOrLivingGhost) avatarTint = std::vector<float>{17.f / 255.f, 1.f, 241.f / 255.f, 128.f / 255.f};
+            else if ((displayFlags & 2) != 0) avatarTint = std::vector<float>{17.f / 255.f, 1.f, 128.f / 255.f, 128.f / 255.f};
+            else if ((displayFlags & 1) != 0) avatarTint = std::vector<float>{248.f / 255.f, 248.f / 255.f, 1.f, 128.f / 255.f};
+            std::optional<ZoomImage> avatarShadow, avatarShadowNear, avatarShadowFar;
+            if (house != 99 && !parts.empty() && (*person)[PersonData::Sitting] == 0 && !person->AnimatorPoolTile && ((*person)[ObjectData::Flags] & 4) == 0 &&
+                !isGhostOrLivingGhost) {
+                const float groundAltitude = EntityTransform::StoryBase(personLevel) + AvatarElevation(tileX, tileY, personLevel) / 40.f;
+                const int personShadowLight = TileSpriteLightByte(ResolveSubtileRoom(personRooms, tileX, tileY, person));
+                const float shadowScale = (*person)[PersonData::Gender] >= 2 || PersonAgeCategory::IsChild(person) ? 0.78f : 1.f;
+                const auto ScaleAvatarShadow = [shadowScale](std::optional<ZoomImage> z) -> std::optional<ZoomImage> {
+                    if (!z || shadowScale == 1.f) return z;
+                    ZoomImage scaled = *z;
+                    scaled.X = z->X + z->Width * (1.f - shadowScale) * 0.5f;
+                    scaled.Y = z->Y + z->Height * (1.f - shadowScale) * 0.5f;
+                    scaled.Width = z->Width * shadowScale;
+                    scaled.Height = z->Height * shadowScale;
+                    return scaled;
+                };
+                avatarShadow = ScaleAvatarShadow(FloorShadowAtFn(0, 75, personShadowLight, 2, tileX, tileY, groundAltitude));
+                avatarShadowNear = ScaleAvatarShadow(FloorShadowAtFn(0, 75, personShadowLight, 3, tileX, tileY, groundAltitude));
+                avatarShadowFar = ScaleAvatarShadow(FloorShadowAtFn(0, 75, personShadowLight, 1, tileX, tileY, groundAltitude));
+            }
+            int partIndex = 0;
+            for (const auto& part : parts) {
+                std::tuple<std::string, std::string, std::string> cachedName;
+                const auto nameKey = std::make_tuple(person->Id, partIndex);
+                if (!kept.AvatarTextureNames.TryGetValue(nameKey, cachedName) || std::get<0>(cachedName) != part.TextureHash || std::get<1>(cachedName) != part.Encoding) {
+                    cachedName = {part.TextureHash, part.Encoding,
+                                  "avatar-" + std::to_string(person->Id) + "-" + std::to_string(partIndex) + "-" + part.TextureHash + "." + part.Encoding};
+                    kept.AvatarTextureNames.Set(nameKey, cachedName);
+                }
+                const std::string& name = std::get<2>(cachedName);
+                int texture = 0;
+                if (!kept.AvatarTextures.TryGetValue(name, texture)) {
+                    files.Set(name, part.Texture);
+                    texture = static_cast<int>(textures.size());
+                    textures.push_back(Texture{name, part.Width, part.Height, part.Encoding});
+                    kept.AvatarTextures.Set(name, texture);
+                }
+                const bool applyTint = avatarTint && !part.IgnoreRoomLighting;
+                const std::optional<int> room = part.IgnoreRoomLighting || house == 99 || applyTint ? std::nullopt : ResolveSubtileRoom(personRooms, tileX, tileY, person);
+                Mesh mesh;
+                mesh.Texture = texture;
+                mesh.ObjectID = person->Id;
+                mesh.Depth = camera.DepthOrder(tileX, tileY);
+                if (part.Vertices) mesh.Vertices = *part.Vertices;
+                mesh.Level = EntityTransform::SliceLevel(personLevel, viewLevel);
+                mesh.Room = room;
+                if (partIndex == 0) {
+                    mesh.FloorShadow = avatarShadow;
+                    mesh.FloorShadowNear = avatarShadowNear;
+                    mesh.FloorShadowFar = avatarShadowFar;
+                }
+                if (applyTint) mesh.Tint = avatarTint;
+                if (part.IgnoreRoomLighting) mesh.Indicator = true;
+                meshes.push_back(std::move(mesh));
+                partIndex++;
+            }
+            if (const auto censor = avatarGeometry.Censor(person)) censorRects.push_back(CensorRect{censor->X, censor->Y, censor->Width, censor->Height, censor->Depth});
+            EmitRuntimeSlotSprites(*person, avatarGeometry.HeadAttachmentPosition(person).value_or(avatarRoot));
+        }
+        for (const auto& depPerson : world.OffLotTransit.DepartingPeople()) {
+            if (Hidden(depPerson->Level)) continue;
+            nonInteractiveIds.Add(depPerson->SyntheticObjectId);
+            const auto interpPos = depPerson->InterpolatedTile(transitAlpha);
+            const float depAlt = EntityTransform::StoryBase(depPerson->Level) + ClampedElevation(interpPos.X, interpPos.Y) / 40.f;
+            const Base::Vector3 depRoot(interpPos.X, interpPos.Y, depAlt);
+            std::vector<AvatarSceneGeometry::Part> depParts;
+            try {
+                AvatarSceneGeometry::BuildOptions depOptions;
+                depOptions.AttachmentRoot = depRoot;
+                depOptions.InheritedRootDirection = depPerson->RootDirection;
+                depOptions.HeadIndicatorKind = 0;
+                depOptions.SubTickAlpha = transitAlpha;
+                depOptions.Updates = updates;
+                depOptions.CareerHost = world.CareerHost;
+                depOptions.Arena = self->avatarVertexArena;
+                depParts = avatarGeometry.Build(depPerson->Person, depPerson->Level, cameraOrientation, ClampedElevation, camera, depOptions);
+            } catch (...) {
+                continue;
+            }
+            if (depParts.empty()) continue;
+            const Base::Vector3 depAnchor = avatarGeometry.PelvisPosition(depPerson->Person).value_or(depRoot);
+            const float depTileX = depAnchor.X;
+            const float depTileY = depAnchor.Y;
+            std::optional<ZoomImage> depShadow, depShadowNear, depShadowFar;
+            if (house != 99) {
+                const int shadowLight = TileSpriteLightByte(std::nullopt);
+                const float shadowScale = (*depPerson->Person)[PersonData::Gender] >= 2 || PersonAgeCategory::IsChild(depPerson->Person) ? 0.78f : 1.f;
+                const auto ScaleDepShadow = [shadowScale](std::optional<ZoomImage> z) -> std::optional<ZoomImage> {
+                    if (!z || shadowScale == 1.f) return z;
+                    ZoomImage scaled = *z;
+                    scaled.X = z->X + z->Width * (1.f - shadowScale) * 0.5f;
+                    scaled.Y = z->Y + z->Height * (1.f - shadowScale) * 0.5f;
+                    scaled.Width = z->Width * shadowScale;
+                    scaled.Height = z->Height * shadowScale;
+                    return scaled;
+                };
+                depShadow = ScaleDepShadow(FloorShadowAtFn(0, 75, shadowLight, 2, depTileX, depTileY, depAlt));
+                depShadowNear = ScaleDepShadow(FloorShadowAtFn(0, 75, shadowLight, 3, depTileX, depTileY, depAlt));
+                depShadowFar = ScaleDepShadow(FloorShadowAtFn(0, 75, shadowLight, 1, depTileX, depTileY, depAlt));
+            }
+            for (std::size_t pIdx = 0; pIdx < depParts.size(); pIdx++) {
+                const auto& part = depParts[pIdx];
+                const std::string name = "avatar-dep-" + std::to_string(depPerson->TransitId) + "-" + std::to_string(pIdx) + "-" + part.TextureHash + "." + part.Encoding;
+                int texture = 0;
+                if (!kept.AvatarTextures.TryGetValue(name, texture)) {
+                    files.Set(name, part.Texture);
+                    texture = static_cast<int>(textures.size());
+                    textures.push_back(Texture{name, part.Width, part.Height, part.Encoding});
+                    kept.AvatarTextures.Set(name, texture);
+                }
+                const std::optional<int> depRoom = part.IgnoreRoomLighting || house == 99 ? std::nullopt : std::optional<int>(RoomMap::NoRoom);
+                Mesh mesh;
+                mesh.Texture = texture;
+                mesh.ObjectID = depPerson->SyntheticObjectId;
+                mesh.Depth = camera.DepthOrder(depTileX, depTileY);
+                if (part.Vertices) mesh.Vertices = *part.Vertices;
+                mesh.Level = EntityTransform::SliceLevel(depPerson->Level, viewLevel);
+                mesh.Room = depRoom;
+                if (pIdx == 0) {
+                    mesh.FloorShadow = depShadow;
+                    mesh.FloorShadowNear = depShadowNear;
+                    mesh.FloorShadowFar = depShadowFar;
+                }
+                if (part.IgnoreRoomLighting) mesh.Indicator = true;
+                meshes.push_back(std::move(mesh));
+            }
+        }
+    }
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
