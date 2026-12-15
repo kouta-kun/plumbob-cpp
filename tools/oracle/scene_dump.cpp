@@ -7,6 +7,9 @@
 #include <string>
 #include <vector>
 
+#include <optional>
+#include <set>
+#include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
 using SimsSimulation::SceneExporter;
@@ -592,6 +595,77 @@ void DumpScene() {
             frame.NonInteractiveObjectIds = std::vector<int>{a, b};
         }
         Print(frame.ToJson());
+    }
+    // PlacementGhost / WallPaintGhost over generated scene files.
+    SimsSimulation::InMemorySessionAssets::EnableRoot("/oracle-mem");
+    const auto Zoom2 = [](const std::string& name) -> std::string {
+        if (!B()) return "";
+        std::string text = ",\"" + name + "\":{\"texture\":" + std::to_string(I(12)) + ",\"x\":1.5,\"y\":2,\"width\":3,\"height\":4";
+        if (B()) text += ",\"depthTexture\":" + std::to_string(I(12));
+        return text + "}";
+    };
+    const auto SceneText = [&](bool vertices) {
+        std::string sb = "{\"cameraOrientation\":" + std::to_string(I(4));
+        if (B()) {
+            const int a = 20 + I(40), b = 20 + I(40), c = 1 + I(3), d = 1 + I(3);
+            sb += ",\"lotWidth\":" + std::to_string(a) + ",\"lotHeight\":" + std::to_string(b) + ",\"viewLevel\":" + std::to_string(c) +
+                  ",\"stories\":" + std::to_string(d);
+        }
+        if (vertices) sb += ",\"terrainVertices\":[{\"x\":1.5,\"y\":2.5}]";
+        sb += ",\"textures\":[";
+        for (int t = 0; t < 12; t++)
+            sb += std::string(t > 0 ? "," : "") + "{\"file\":\"t" + std::to_string(t) + ".rgba\",\"width\":8,\"height\":" + std::to_string(8 + t) +
+                  ",\"encoding\":\"rgba\"}";
+        sb += "],\"sprites\":[";
+        const int count = 4 + I(6);
+        for (int s = 0; s < count; s++) {
+            sb += s > 0 ? "," : "";
+            sb += "{\"texture\":" + std::to_string(I(12));
+            sb += ",\"x\":" + std::to_string(I(200) - 100);
+            if (B()) sb += ".25";
+            sb += ",\"y\":" + std::to_string(I(200) - 100);
+            sb += ",\"width\":" + std::to_string(1 + I(50));
+            sb += ",\"height\":" + std::to_string(1 + I(50));
+            sb += ",\"objectID\":" + std::to_string(I(4));
+            sb += ",\"depth\":" + std::to_string(I(100)) + ".5";
+            if (B()) sb += ",\"depthTexture\":" + std::to_string(I(12));
+            sb += Zoom2("near");
+            sb += Zoom2("far");
+            if (I(3) == 0) {
+                const int x = I(3), y = I(3), level = 1 + I(2), direction = I(4);
+                sb += ",\"wall\":{\"x\":" + std::to_string(x) + ",\"y\":" + std::to_string(y) + ",\"level\":" + std::to_string(level) +
+                      ",\"direction\":" + std::to_string(direction) + "}";
+            }
+            sb += "}";
+        }
+        return sb + "]}";
+    };
+    const auto Store = [](const std::string& path, const std::string& text) {
+        SimsSimulation::InMemorySessionAssets::StoreFile(path, std::vector<std::uint8_t>(text.begin(), text.end()));
+    };
+    const auto Run = [](const std::function<std::optional<Base::Json>()>& action) -> std::string {
+        try {
+            const auto result = action();
+            return result ? result->ToString() : "null";
+        } catch (const std::exception&) {
+            return "throws";
+        }
+    };
+    Store("/oracle-mem/ref.json", "{\"terrainVertices\":[{\"x\":4,\"y\":6.25}]}");
+    for (int k = 0; k < 120; k++) {
+        Store("/oracle-mem/scene.json", SceneText(B()));
+        std::optional<std::string> reference;
+        if (B()) reference = "/oracle-mem/ref.json";
+        std::set<std::int16_t> ids;
+        ids.insert(static_cast<std::int16_t>(I(4)));
+        ids.insert(static_cast<std::int16_t>(I(4)));
+        std::printf("placement %s\n", Run([&] { return SceneExporter::PlacementGhost("/oracle-mem/scene.json", ids, reference); }).c_str());
+        std::set<std::tuple<int, int, int, int>> changed;
+        for (int c = 0; c < 3; c++) {
+            const int x = I(3), y = I(3), level = 1 + I(2), direction = I(4);
+            changed.emplace(x, y, level, direction);
+        }
+        std::printf("wallpaint %s\n", Run([&] { return SceneExporter::WallPaintGhost("/oracle-mem/scene.json", changed, reference); }).c_str());
     }
     std::string hex;
     for (const auto b : SceneExporter::JunctionFrames()) {

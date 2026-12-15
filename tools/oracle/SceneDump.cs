@@ -157,6 +157,46 @@ static class SceneDump
                 Enumerable.Range(0, I(2)).Select(_ => new SceneExporter.CensorRect(F(), F(), F(), F(), F())).ToArray(),
                 Feedback(), Meters(), B() ? Ovr() : null, B(), B() ? [I(9), I(9)] : null));
         }
+        // PlacementGhost / WallPaintGhost over generated scene files.
+        SimsSimulation.InMemorySessionAssets.EnableRoot("/oracle-mem");
+        string Zoom2(string name) => B() ? $",\"{name}\":{{\"texture\":{I(12)},\"x\":1.5,\"y\":2,\"width\":3,\"height\":4{(B() ? $",\"depthTexture\":{I(12)}" : "")}}}" : "";
+        string SceneText(bool vertices)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("{\"cameraOrientation\":" + I(4));
+            if (B()) sb.Append(",\"lotWidth\":" + (20 + I(40)) + ",\"lotHeight\":" + (20 + I(40)) + ",\"viewLevel\":" + (1 + I(3)) + ",\"stories\":" + (1 + I(3)));
+            if (vertices) sb.Append(",\"terrainVertices\":[{\"x\":1.5,\"y\":2.5}]");
+            sb.Append(",\"textures\":[");
+            for (var t = 0; t < 12; t++) sb.Append((t > 0 ? "," : "") + $"{{\"file\":\"t{t}.rgba\",\"width\":8,\"height\":{8 + t},\"encoding\":\"rgba\"}}");
+            sb.Append("],\"sprites\":[");
+            var count = 4 + I(6);
+            for (var s = 0; s < count; s++)
+            {
+                sb.Append(s > 0 ? "," : "");
+                sb.Append($"{{\"texture\":{I(12)},\"x\":{I(200) - 100}{(B() ? ".25" : "")},\"y\":{I(200) - 100},\"width\":{1 + I(50)},\"height\":{1 + I(50)},\"objectID\":{I(4)},\"depth\":{I(100)}.5");
+                if (B()) sb.Append($",\"depthTexture\":{I(12)}");
+                sb.Append(Zoom2("near") + Zoom2("far"));
+                if (I(3) == 0) sb.Append($",\"wall\":{{\"x\":{I(3)},\"y\":{I(3)},\"level\":{1 + I(2)},\"direction\":{I(4)}}}");
+                sb.Append("}");
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+        string Run(Func<object?> action)
+        {
+            try { return action() is System.Text.Json.Nodes.JsonNode node ? node.ToJsonString() : "null"; }
+            catch (Exception) { return "throws"; }
+        }
+        SimsSimulation.InMemorySessionAssets.StoreFile("/oracle-mem/ref.json", System.Text.Encoding.UTF8.GetBytes("{\"terrainVertices\":[{\"x\":4,\"y\":6.25}]}"));
+        for (var k = 0; k < 120; k++)
+        {
+            SimsSimulation.InMemorySessionAssets.StoreFile("/oracle-mem/scene.json", System.Text.Encoding.UTF8.GetBytes(SceneText(B())));
+            var reference = B() ? "/oracle-mem/ref.json" : null;
+            var ids = new HashSet<short> { (short)I(4), (short)I(4) };
+            o.WriteLine("placement " + Run(() => SceneExporter.PlacementGhost("/oracle-mem/scene.json", ids, reference)));
+            var changed = new HashSet<(int X, int Y, int Level, int Direction)> { (I(3), I(3), 1 + I(2), I(4)), (I(3), I(3), 1 + I(2), I(4)), (I(3), I(3), 1 + I(2), I(4)) };
+            o.WriteLine("wallpaint " + Run(() => SceneExporter.WallPaintGhost("/oracle-mem/scene.json", changed, reference)));
+        }
         o.WriteLine($"frames {Convert.ToHexString(SceneExporter.JunctionFrames.ToArray())}");
     }
 }

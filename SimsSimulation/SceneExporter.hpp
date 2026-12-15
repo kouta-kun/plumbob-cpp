@@ -764,6 +764,15 @@ struct SceneExporter {
     static LightingStampResult LightingStamp(SimsEngine::Simulation::SimulationWorld& world);
     static bool IsPersonHiddenBehindClosedRoof(SimsEngine::Simulation::SimulationWorld& world, SimsEngine::Simulation::XPerson& person);
 
+    // ---- SceneExporter.cs: ghosts cut out of an already written scene file ----
+    static std::optional<Base::Json> PlacementGhost(const std::string& scenePath, std::int16_t objectId,
+                                                    const std::optional<std::string>& referenceScenePath = std::nullopt);
+    static std::optional<Base::Json> PlacementGhost(const std::string& scenePath, const std::set<std::int16_t>& objectIds,
+                                                    const std::optional<std::string>& referenceScenePath = std::nullopt);
+    static std::optional<Base::Json> WallPaintGhost(const std::string& scenePath,
+                                                    const std::set<std::tuple<int, int, int, int>>& changedWalls,
+                                                    const std::optional<std::string>& referenceScenePath = std::nullopt);
+
     // ---- SceneExporter.WallsAndGhosts.cs: placement and cursor ghosts ----
     static void WriteGhostAssetFiles(const std::string& directory, Kept& kept, const FileMap& files);
     static std::optional<int> ResolveGhostSubtileRoom(const SimsEngine::World::RoomMap* roomMap, Base::Vector3 origin,

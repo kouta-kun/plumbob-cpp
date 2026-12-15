@@ -92,6 +92,8 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] Ghosts (`SceneExporter.Ghosts.cpp`): WriteGhostAssetFiles, ResolveGhostSubtileRoom, AppendDgrpGhostSprites, FinalizeGhostObject, TryBuildPlacementGhost,
   TryBuildCursorGhost, TryBuildWallPaintGhost (local functions as lambdas; argument-order side effects sequenced). Compiled, no oracle of their own: they
   need a `Kept`, so `lotscene` covers them.
+- [x] PlacementGhost / WallPaintGhost from a written scene file (`SceneExporter.SceneGhosts.cpp`). `scene` oracle now also runs 120 generated scene files
+  through both (incl. missing-property exceptions): 6,745 lines identical.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,
