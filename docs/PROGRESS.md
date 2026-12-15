@@ -32,6 +32,12 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   is sequential instead of Parallel.For. New oracle mode `anim` (169k lines: every clip, table and walk) identical.
 
 ## Notes for the next task
+- Scale check (read, not started): AvatarSceneGeometry (2.5k) and the 11k-line SceneExporter are one tangle: scene
+  records (Mesh, SceneSprite, ZoomImage...) are serialised by System.Text.Json with attribute rules
+  (WhenWritingNull/Default, camelCase, JsonPropertyName) and edited as JsonNode/JsonElement, so each record needs a
+  hand-written `ToJson` in the C# member order, and the C# JsonNode edits map to Base::Json. AvatarSceneGeometry also
+  needs FanSeasons/FanRainwear, SceneExporter.Vertex/VertexArena, PresentationCharacter and SHA-1. Plan: port
+  SceneExporter.cs records + Vertex/VertexArena first, then AvatarSceneGeometry in three slices (~800 lines each).
 - Next: AvatarSceneGeometry (2.5k lines, the big one in the avatar group), then SimPortrait, HouseholdAppearance(+Preview),
   SimOutfits and SimAppearanceTransitionService. `AvatarAnimations::GetSharedIndex` / `ReadCatalog` are ready for them.
 - OutfitMesh is only used by the outfit authoring tool; port it with OutfitAuthor, not now.
