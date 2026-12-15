@@ -27,6 +27,7 @@
 #include "SimsEngine/Formats/MeshFile.hpp"
 #include "SimsEngine/Simulation/FanRainwear.hpp"
 #include "SimsEngine/Simulation/PersonAgeCategory.hpp"
+#include "SimsEngine/Simulation/SimulationCareerHost.hpp"
 #include "SimsEngine/Simulation/WorldEntities.hpp"
 #include "SimsSimulation/AvatarAnimations.hpp"
 #include "SimsSimulation/LotCamera.hpp"
@@ -39,6 +40,10 @@ public:
     using Vertex = SceneExporter::Vertex;
     using VertexArena = SceneExporter::VertexArena;
     using VertexBuffer = std::shared_ptr<std::vector<Vertex>>;
+    using Pair = std::pair<std::string, std::string>;
+    struct EffectiveParts {
+        Pair Body, LeftHand, RightHand, Head;
+    };
 
     struct Part {
         std::shared_ptr<const Base::Bytes> Texture;
@@ -69,6 +74,8 @@ public:
     static std::shared_ptr<AvatarSceneGeometry> For(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
 
     bool HasHandPropMesh(std::uint32_t guid);
+    EffectiveParts ResolveEffectivePartsForTest(SimsEngine::Simulation::XPerson* person,
+                                                const SimsEngine::Simulation::ISimulationCareerHost* careerHost = nullptr);
     std::optional<std::string> ResolveSimCategorySuit(SimsEngine::Simulation::XPerson* person, char categoryPrefix, int bodyStringIndex);
     std::optional<Base::Vector3> HeadPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadPosition); }
     std::optional<Base::Vector3> HeadAttachmentPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadAttachmentPosition); }
@@ -230,10 +237,6 @@ private:
     static std::string NormalizeAppearance(const std::string& name);
 
     // Slice 2: person state accessors, body strings, head seek, poses, anchors and strides.
-    using Pair = std::pair<std::string, std::string>;
-    struct EffectiveParts {
-        Pair Body, LeftHand, RightHand, Head;
-    };
     std::optional<std::vector<std::string>> ReadBodyStrings(SimsEngine::Simulation::XPerson* person);
     Base::Dictionary<std::string, std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> BuildTextureStemMap();
     void CacheHeadSeekRegistrations(SimsEngine::Simulation::XPerson* person, const SimsEngine::Character::PoseList& pose,
@@ -245,7 +248,9 @@ private:
     std::optional<std::pair<float, float>> LocomotionStridesCore(SimsEngine::Simulation::XPerson* person, const std::string& animationName);
     const SimsEngine::Formats::Skeleton& SelectSkeleton(const AppearanceSource& body, const std::unordered_set<std::string>& requiredBones,
                                                         SimsEngine::Simulation::XPerson* person);
-    EffectiveParts ResolveEffectiveParts(SimsEngine::Simulation::XPerson* person, const std::vector<Pair>& parts);
+    EffectiveParts ResolveEffectiveParts(SimsEngine::Simulation::XPerson* person, const std::vector<Pair>& parts,
+                                         const SimsEngine::Simulation::ISimulationCareerHost* careerHost = nullptr);
+    bool FanSeasonsInstalled();
 
     // Slice 3: root transform, category suits and special outfit templates.
     struct RootTransform {
@@ -276,7 +281,7 @@ private:
     Base::Dictionary<std::string, std::shared_ptr<const SimsEngine::Formats::Mesh>, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> meshes_;
     std::map<std::pair<const SimsEngine::Content::CharacterSearchPath*, std::string>, std::shared_ptr<const SimsEngine::Formats::Mesh>> meshesByName_;
     Base::Dictionary<std::string, TexturePointer, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> textureCache_;
-    std::optional<Base::Dictionary<std::string, std::string>> textureStemByLower_;
+    std::optional<Base::Dictionary<std::string, std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual>> textureStemByLower_;
     std::optional<bool> fanSeasonsInstalled_;
     std::shared_ptr<SimsEngine::Simulation::FanRainwear::Catalog> fanRainwearCatalog_;
     std::map<std::tuple<std::uint8_t, std::uint8_t, std::uint8_t>, std::pair<std::shared_ptr<const Base::Bytes>, std::string>> plumbobTextures_;
