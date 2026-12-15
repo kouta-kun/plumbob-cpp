@@ -5023,4 +5023,66 @@ SceneExporter::BuildResult SceneExporter::Build(
     return std::monostate{};
 }
 
+std::string SceneExporter::Export(const std::shared_ptr<const IffFile>& lotShared, SimulationWorld& world, const SimsEngine::Content::ObjectRegistry& registry,
+                                  const std::string& gameRoot, const std::string& directory, std::int16_t house, std::int64_t revision, int viewLevel,
+                                  std::string wallMode, int cameraOrientation, std::optional<std::pair<int, int>> cutawayTile, bool roofsVisible,
+                                  AnimationState* state, const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim,
+                                  int cutawayZoom, std::int64_t updates, const BuildOptions& options) {
+    BuildOptions exportOptions = options;
+    exportOptions.SubTickAlpha = 0.f;
+    exportOptions.DirectAnimation = false;
+    auto result = Build(lotShared, world, registry, gameRoot, directory, house, revision, viewLevel, std::move(wallMode), cameraOrientation, cutawayTile,
+                        roofsVisible, state, false, 0, updates, cutawayRooms, cutawaySim, cutawayZoom, exportOptions);
+    return std::get<std::string>(std::move(result));
+}
+
+SceneExporter::BuildResult SceneExporter::Animation(const std::shared_ptr<const IffFile>& lotShared, SimulationWorld& world, const SimsEngine::Content::ObjectRegistry& registry,
+                                                    const std::string& gameRoot, const std::string& directory, std::int16_t house, std::int64_t revision,
+                                                    AnimationState& state, std::int64_t sequence, std::int64_t updates, int viewLevel, std::string wallMode,
+                                                    int cameraOrientation, std::optional<std::pair<int, int>> cutawayTile, bool roofsVisible,
+                                                    const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim,
+                                                    int cutawayZoom, const BuildOptions& options) {
+    if (!state.KeptState || state.Revision != revision) return std::monostate{};
+    BuildOptions animationOptions = options;
+    animationOptions.DirectAnimation = false;
+    animationOptions.SpriteModifier = state.KeptState->SpriteModifier;
+    animationOptions.CachedSpriteVariant = state.KeptState->SpriteVariant;
+    return Build(lotShared, world, registry, gameRoot, directory, house, revision, viewLevel, std::move(wallMode), cameraOrientation, cutawayTile, roofsVisible,
+                 &state, true, sequence, updates, cutawayRooms, cutawaySim, cutawayZoom, animationOptions);
+}
+
+std::shared_ptr<SceneExporter::DirectAnimationFrame> SceneExporter::AnimationDirect(
+    const std::shared_ptr<const IffFile>& lotShared, SimulationWorld& world, const SimsEngine::Content::ObjectRegistry& registry, const std::string& gameRoot,
+    const std::string& directory, std::int16_t house, std::int64_t revision, AnimationState& state, std::int64_t sequence, std::int64_t updates, int viewLevel,
+    std::string wallMode, int cameraOrientation, std::optional<std::pair<int, int>> cutawayTile, bool roofsVisible,
+    const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, const BuildOptions& options) {
+    if (!state.KeptState || state.Revision != revision) return nullptr;
+    BuildOptions animationOptions = options;
+    animationOptions.DirectAnimation = true;
+    animationOptions.SpriteModifier = state.KeptState->SpriteModifier;
+    animationOptions.CachedSpriteVariant = state.KeptState->SpriteVariant;
+    auto result = Build(lotShared, world, registry, gameRoot, directory, house, revision, viewLevel, std::move(wallMode), cameraOrientation, cutawayTile,
+                        roofsVisible, &state, true, sequence, updates, cutawayRooms, cutawaySim, cutawayZoom, animationOptions);
+    return std::get<std::shared_ptr<DirectAnimationFrame>>(std::move(result));
+}
+
+std::optional<std::string> SceneExporter::CutawayDelta(const std::shared_ptr<const IffFile>& lotShared, SimulationWorld& world, const SimsEngine::Content::ObjectRegistry& registry,
+                                                        const std::string& gameRoot, const std::string& directory, std::int16_t house, std::int64_t revision,
+                                                        AnimationState& state, int viewLevel, std::string wallMode, int cameraOrientation,
+                                                        std::optional<std::pair<int, int>> cutawayTile, const std::vector<std::uint16_t>* cutawayRooms,
+                                                        std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, std::int64_t updates,
+                                                        const BuildOptions& options) {
+    if (!(wallMode == "cutaway" && state.KeptState && state.KeptState->Exported && state.Revision == revision - 1 &&
+          InMemorySessionAssets::IsInMemoryPath(directory)))
+        return std::nullopt;
+    BuildOptions deltaOptions = options;
+    deltaOptions.CutawayDeltaOnly = true;
+    deltaOptions.SubTickAlpha = 0.f;
+    deltaOptions.DirectAnimation = false;
+    auto result = Build(lotShared, world, registry, gameRoot, directory, house, revision, viewLevel, std::move(wallMode), cameraOrientation, cutawayTile, false,
+                        &state, false, 0, updates, cutawayRooms, cutawaySim, cutawayZoom, deltaOptions);
+    if (auto* path = std::get_if<std::string>(&result)) return std::move(*path);
+    return std::nullopt;
+}
+
 }  // namespace SimsSimulation

@@ -974,6 +974,34 @@ struct SceneExporter {
                              std::int64_t sequence, std::int64_t updates, const std::vector<std::uint16_t>* cutawayRooms,
                              std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, const BuildOptions& options);
 
+    // The thin wrappers of SceneExporter.CutawayAndAnimation.cs; the options carry the C# defaults for what they leave out.
+    // Export: the written scene path (state may be null).
+    static std::string Export(const std::shared_ptr<const SimsEngine::Formats::IffFile>& lotShared, SimsEngine::Simulation::SimulationWorld& world,
+                              const SimsEngine::Content::ObjectRegistry& registry, const std::string& gameRoot, const std::string& directory,
+                              std::int16_t house, std::int64_t revision, int viewLevel, std::string wallMode, int cameraOrientation,
+                              std::optional<std::pair<int, int>> cutawayTile, bool roofsVisible, AnimationState* state,
+                              const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom,
+                              std::int64_t updates, const BuildOptions& options);
+    // Animation: the AnimatedJsonPayload as JSON, or null (monostate) when the state does not match the revision.
+    static BuildResult Animation(const std::shared_ptr<const SimsEngine::Formats::IffFile>& lotShared, SimsEngine::Simulation::SimulationWorld& world,
+                                 const SimsEngine::Content::ObjectRegistry& registry, const std::string& gameRoot, const std::string& directory,
+                                 std::int16_t house, std::int64_t revision, AnimationState& state, std::int64_t sequence, std::int64_t updates,
+                                 int viewLevel, std::string wallMode, int cameraOrientation, std::optional<std::pair<int, int>> cutawayTile,
+                                 bool roofsVisible, const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim,
+                                 int cutawayZoom, const BuildOptions& options);
+    static std::shared_ptr<DirectAnimationFrame> AnimationDirect(
+        const std::shared_ptr<const SimsEngine::Formats::IffFile>& lotShared, SimsEngine::Simulation::SimulationWorld& world,
+        const SimsEngine::Content::ObjectRegistry& registry, const std::string& gameRoot, const std::string& directory, std::int16_t house,
+        std::int64_t revision, AnimationState& state, std::int64_t sequence, std::int64_t updates, int viewLevel, std::string wallMode,
+        int cameraOrientation, std::optional<std::pair<int, int>> cutawayTile, bool roofsVisible, const std::vector<std::uint16_t>* cutawayRooms,
+        std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, const BuildOptions& options);
+    static std::optional<std::string> CutawayDelta(
+        const std::shared_ptr<const SimsEngine::Formats::IffFile>& lotShared, SimsEngine::Simulation::SimulationWorld& world,
+        const SimsEngine::Content::ObjectRegistry& registry, const std::string& gameRoot, const std::string& directory, std::int16_t house,
+        std::int64_t revision, AnimationState& state, int viewLevel, std::string wallMode, int cameraOrientation,
+        std::optional<std::pair<int, int>> cutawayTile, const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim,
+        int cutawayZoom, std::int64_t updates, const BuildOptions& options);
+
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);
 };

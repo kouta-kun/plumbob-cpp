@@ -54,7 +54,7 @@ void DumpFoundations() {
         const int orientation = round % 4;
         const SimsSimulation::LotCamera camera(orientation, 24, 24);
         std::vector<SceneExporter::Mesh> meshes;
-        std::vector<SceneExporter::MeshVertex> vertices;
+        SceneExporter::MeshVertexList vertices;
         const int salt = round;
         SceneExporter::FoundationTop top;
         top.Texture = 7;
@@ -80,8 +80,8 @@ void DumpFoundations() {
         for (const auto& mesh : meshes) std::printf("%s\n", mesh.ToJson().ToString().c_str());
         std::uint64_t hash = 14695981039346656037ULL;
         for (const auto& v : vertices)
-            for (const float f : {v.Value.X, v.Value.Y, v.Value.Z, v.Value.U, v.Value.V, v.Value.Nx, v.Value.Ny, v.Value.Nz,
-                                  static_cast<float>(v.TileX), static_cast<float>(v.TileY)})
+            for (const float f : {std::get<0>(v).X, std::get<0>(v).Y, std::get<0>(v).Z, std::get<0>(v).U, std::get<0>(v).V, std::get<0>(v).Nx,
+                                  std::get<0>(v).Ny, std::get<0>(v).Nz, static_cast<float>(std::get<1>(v)), static_cast<float>(std::get<2>(v))})
                 hash = (hash ^ Bits(f)) * 1099511628211ULL;
         std::printf("hash %016llx\n", static_cast<unsigned long long>(hash));
         std::printf("lift %08x\n", Bits(SceneExporter::FoundationAreaLift(&foundation, 3, 3, 18 + round % 3, 18)));

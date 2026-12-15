@@ -115,10 +115,18 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - Leaf C# files with no dependencies can be compiled into the oracle (`<Compile Include>` in `oracle.csproj`), which
   makes a differential test cheap.
 
+- [x] SceneExporter.Build (`SceneExporter.Build.cpp`, `SceneExporter.JsonPayload.cpp`; C# LotBuilder.cs `Build`): ported as ONE function
+  with the C# local functions as `[&]` lambdas in the same order, in 16 sections, plus `Export`/`Animation`/`AnimationDirect`/`CutawayDelta`
+  and `BuildJsonScene`/`AnimatedJsonPayload` (wire format). State the C# `HeadSeekGeometryResolver` closure keeps after return lives in
+  `HeadSeekClosure` (heap, shared_ptr capture). Compiles and links strictly; NO oracle yet (needs the `lotscene` mode: every house, several
+  views, `lotThumbnail: true`, compare scene JSON and file hashes). Known deviations to check there: Kept.ShiftedSprites reuse not ported
+  (values identical); SIMS_NATIVE_TRACE_SPRITE_GUID trace abbreviated; Parallel.For/ForEach loops are serial; `missingResources` sorted
+  ordinally (C# `Order()` is culture-aware); `foundation_dump` oracle updated for the tuple MeshVertexList.
+
 ## Pending (in order)
 - [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, SimPortrait,
   HouseholdAppearance(+Preview), SimOutfits, SimAppearanceTransitionService).
-- [ ] SimsSimulation: scene exporters (SceneExporter.* 8 files, FanSeasonsGround, FloorArtworkChecks).
+- [ ] SimsSimulation: `lotscene` oracle for Build, FloorArtworkChecks.
 - [ ] SimsSimulation: catalog pages and PanelImages, ObjectCatalog.
 - [ ] SimsSimulation: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility).
 - [ ] SimsSimulation: profile/neighborhood/bootstrap (ProfileBootstrap, NeighborhoodEdits, NeighborhoodExport,
