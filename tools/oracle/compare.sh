@@ -34,5 +34,16 @@ if [[ -n "$game" ]]; then
   check lots lots "$game"
   check content content "$game"
   check world world "$game"
+  # Each side decodes into its own directory; the C# run also writes the list of names both use.
+  dotnet "$oracle" sound "$game" "$out/session-csharp" "$out/sound.names" >"$out/sound.csharp"
+  "$build/sims_dump" sound "$game" "$out/session-cpp" "$out/sound.names" >"$out/sound.cpp"
+  if cmp -s "$out/sound.csharp" "$out/sound.cpp"; then
+    echo "sound: identical ($(wc -l <"$out/sound.cpp") lines)"
+  else
+    echo "sound: DIFFERENT, see $out/sound.{csharp,cpp}"
+    diff "$out/sound.csharp" "$out/sound.cpp" | head -10 | cut -c1-200 || true
+    status=1
+  fi
+  rm -rf "$out/session-csharp" "$out/session-cpp"
 fi
 exit $status

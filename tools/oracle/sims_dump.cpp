@@ -44,6 +44,8 @@
 
 using namespace SimsEngine::Formats;
 
+// sound_dump.cpp
+void DumpSound(const std::string& game, const std::string& sessionDirectory, const std::string& namesPath);
 // world_dump.cpp
 void DumpWorld(const std::string& root);
 
@@ -720,6 +722,8 @@ int main(int argc, char** argv) {
         DumpGame(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "lots") {
         DumpLots(argv[2]);
+    } else if (argc >= 5 && std::string(argv[1]) == "sound") {
+        DumpSound(argv[2], argv[3], argv[4]);
     } else if (argc >= 3 && std::string(argv[1]) == "world") {
         DumpWorld(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "content") {

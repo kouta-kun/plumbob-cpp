@@ -78,6 +78,9 @@ public:
     SoundBank(const SoundBank&) = delete;
     SoundBank& operator=(const SoundBank&) = delete;
 
+    // For the comparison with the C#, which swaps its private Random for a seeded one.
+    void Reseed(std::int32_t seed) { random_ = Random(seed); }
+
     bool IsDemographicVoxEvent(const std::string& name);
     std::optional<std::string> GetKilledTrackSymbol(const std::string& name);
     std::optional<SoundResolution> Resolve(const std::string& name,
