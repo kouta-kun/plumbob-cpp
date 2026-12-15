@@ -1,0 +1,39 @@
+# C++ port progress
+
+Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-15.
+Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PLUGINS.md`. Rules: `PORTING.md`.
+
+## How to verify
+- Build and test: `cmake -S . -B build -G Ninja && ninja -C build && ctest --test-dir build`
+  (set `SIMS_GAME_DIR` to the game folder to include the game-data tests).
+- Differential check against the C#: `tools/oracle/compare.sh` (modes text, game, lots, content, world, roofs,
+  sound, sim). `SIM_TICKS=n`, `SIM_HOUSE`, `SIM_TRACE`, `SIM_PROBE` tune the `sim` mode.
+- Game folder: `/srv/files/Games/The Sims Legacy Collection` (read-only; run under `bwrap --dev-bind / / --ro-bind`).
+- Rules from the user: work sequentially, no subagents unless asked; commit locally only, never push.
+
+## Completed
+- [x] Phase 0: CMake, Base library (collections with .NET order, text, numbers, paths, files), test setup.
+- [x] Phase 1: SimsEngine (formats, content, world, SimAntics VM, routing, save/load, menus, wardrobe).
+  Verified byte-identical to the C# in all oracle modes, including `sim` (every saved house, 200 and 1500
+  ticks) and under ASan/UBSan. Bug found by it: swapped `FootprintBounds` fields.
+- [x] Plugin API headers `SimsPluginApi/PluginApi.hpp` (version 6) and `docs/PLUGINS.md`.
+- [x] `Base::Json` (System.Text.Json-compatible parser/writer) with tests.
+- [x] SimsSimulation leaf classes: AtomicSaveCommitter, AutonomyHost, AvatarCoordinates, BitmapCodec,
+  DirectPackOverlay, EntityTransform, FamilyBudget, LotCamera, MenuTextSources, NeighborhoodFamilies,
+  Neighborhoods, SceneDepth, SceneLighting, SimCareerCatalog, TerrainColors, TravelFilter.
+
+## Pending (in order)
+- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, AvatarAnimations, OutfitMesh, SpriteArt, SimPortrait,
+  HouseholdAppearance(+Preview), SimOutfits, SimAppearanceTransitionService).
+- [ ] SimsSimulation: scene exporters (SceneExporter.* 8 files, FanSeasonsGround, FloorArtworkChecks).
+- [ ] SimsSimulation: catalog pages and PanelImages, ObjectCatalog.
+- [ ] SimsSimulation: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility).
+- [ ] SimsSimulation: profile/neighborhood/bootstrap (ProfileBootstrap, NeighborhoodEdits, NeighborhoodExport,
+  WorldBootstrap, InMemorySessionAssets, RuntimeAdapters).
+- [ ] SimsSimulation: the server (SimulationServer partials, ServingEntry, InputWaiter, FrontendAudioServer).
+- [ ] Gate for phase 2: `serve-replay` oracle mode; JSON responses match the C# server.
+- [ ] Content authoring and audit tools (ObjectAuthor, AnimationAuthor, OutfitAuthor, sweeper, census, TSO tools).
+- [ ] Port the C# tests that are still missing (cpp has ~40 test files vs 202 in C#).
+- [ ] Clang and ASan/UBSan runs after the simulation layer lands.
+- [ ] Phase 3: SimsSDL client (platform, input, audio, SDL_GPU renderer, UI, live controller). Give the user a
+  Linux build as soon as anything is visible.
