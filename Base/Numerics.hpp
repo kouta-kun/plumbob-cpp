@@ -40,6 +40,7 @@ struct Quaternion {
 inline Vector2 operator+(Vector2 a, Vector2 b) { return {a.X + b.X, a.Y + b.Y}; }
 inline Vector2 operator-(Vector2 a, Vector2 b) { return {a.X - b.X, a.Y - b.Y}; }
 inline Vector2 operator*(Vector2 a, float s) { return {a.X * s, a.Y * s}; }
+inline Vector2 operator*(float s, Vector2 a) { return a * s; }
 inline float Dot(Vector2 a, Vector2 b) { return a.X * b.X + a.Y * b.Y; }
 inline float LengthSquared(Vector2 a) { return Dot(a, a); }
 inline float Length(Vector2 a) { return std::sqrt(LengthSquared(a)); }

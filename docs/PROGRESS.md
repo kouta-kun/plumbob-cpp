@@ -46,7 +46,10 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   Still to do in SceneExporter.cs: PlacementGhost/WallPaintGhost (JsonNode edits, InMemorySessionAssets), speech buffers
   (FarArchive), the shelter cache (needs Stories/ReadFloors/ReadWalls from other partials), ExportedLotScene,
   CutawaySceneDelta, DirectAnimationMesh/Frame records.
-- Next: the other SceneExporter partials, in the order of what they need (Foundations 335, Roofs 319, Scenery 406,
+- [x] SceneExporter.Foundations (`SceneExporter.Foundations.cpp`; EmitFoundations, soil texture, lifts, `Stories`). Oracle mode
+  `foundations` (24 random foundations x 4 camera orientations, ~1.1k lines) identical. `UpperFoundation` returns a
+  `SameAsGround` flag because the C# returns the same object when nothing overhangs; it is not covered by the oracle yet.
+- Next: the other SceneExporter partials, in the order of what they need (Roofs 319, Scenery 406,
   SpriteModifiers 246, VoxelHull 701, ThumbnailAo 650, CutawayAndAnimation 885, WallsAndGhosts 1538, LotBuilder 4869),
   then AvatarSceneGeometry (2.5k lines, the big one in the avatar group), then SimPortrait, HouseholdAppearance(+Preview),
   SimOutfits and SimAppearanceTransitionService. `AvatarAnimations::GetSharedIndex` / `ReadCatalog` are ready for them.

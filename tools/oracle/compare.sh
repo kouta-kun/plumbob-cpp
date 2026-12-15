@@ -32,6 +32,7 @@ check text text
 check sort sort
 check leaf leaf
 check scene scene
+check foundations foundations
 if [[ -n "$game" ]]; then
   check game game "$game"
   check lots lots "$game"

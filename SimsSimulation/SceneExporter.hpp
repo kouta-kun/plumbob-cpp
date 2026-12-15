@@ -22,8 +22,14 @@
 #include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsEngine/Formats/DrawGroup.hpp"
 #include "SimsEngine/Formats/IffFile.hpp"
+#include "SimsEngine/World/LotFoundation.hpp"
+#include "SimsEngine/World/RoofGrid.hpp"
 #include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/SceneLighting.hpp"
+
+namespace SimsEngine::Simulation {
+class SimulationWorld;
+}
 
 namespace SimsSimulation {
 
@@ -241,6 +247,47 @@ struct SceneExporter {
     static float EvaluateFloorShadowShade(std::span<const int> lookupTypes, float u, float v);
     static std::vector<std::pair<int, int>> CutawayRectangle(const LotCamera& camera, int sourceX, int sourceY, int lotSize);
     static int CutawayStoryPixels(int zoom);
+
+    // ---- SceneExporter.Foundations.cs ----
+    static constexpr std::uint16_t FoundationTopPattern = 13;
+    static constexpr int BlockedFloorRoom = 0x10000;
+    struct FoundationTop {
+        int Texture = 0;
+        std::optional<int> Near;
+        std::optional<int> Far;
+    };
+    struct FoundationSide {
+        int Texture = 0;
+        float HeightMeters = 0;
+    };
+    // The vertex of a mesh and the tile it came from.
+    struct MeshVertex {
+        Vertex Value;
+        int TileX = 0;
+        int TileY = 0;
+    };
+    static float FoundationAreaLift(const SimsEngine::World::LotFoundation* foundation, int left, int top, int right, int bottom);
+    static std::vector<std::uint8_t> StairwellSoil(float shade);
+    // The C# returns the ground foundation itself when nothing overhangs; SameAsGround says so.
+    struct UpperFoundationResult {
+        std::optional<SimsEngine::World::LotFoundation> Value;
+        bool SameAsGround = false;
+    };
+    static UpperFoundationResult UpperFoundation(const SimsEngine::World::LotFoundation* foundation, const SimsEngine::Formats::IffFile& lot,
+                                                 SimsEngine::Simulation::SimulationWorld& world);
+    static std::optional<std::vector<float>> OverhangLift(const SimsEngine::World::LotFoundation* ground,
+                                                          const UpperFoundationResult& upper, int viewLevel, int lotSize);
+    static std::optional<std::vector<float>> FoundationRoofCellLift(const SimsEngine::World::LotFoundation* foundation,
+                                                                    const SimsEngine::World::RoofGrid& grid);
+    static void EmitFoundations(const SimsEngine::World::LotFoundation& foundation, const LotCamera& camera, int lotSize,
+                                const std::function<float(float, float)>& ground, const FoundationTop& top,
+                                const std::function<std::optional<FoundationSide>(std::uint16_t, bool)>& side,
+                                const std::function<std::optional<int>(int, int)>& room,
+                                const std::function<std::optional<int>(int, int)>& roomAtPosition,
+                                const std::function<bool(int, int)>& include, const std::function<bool(int, int, int)>& walled,
+                                std::vector<Mesh>& meshes, std::vector<MeshVertex>& meshVertices);
+    // BuiltStories of the lot and the world's objects.
+    static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);
 };
 
 }  // namespace SimsSimulation
