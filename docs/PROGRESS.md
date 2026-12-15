@@ -52,6 +52,10 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] SceneExporter.Roofs (`SceneExporter.Roofs.cpp`: siding/wall-face flattening, dormer composition, BMP average, board
   tinting, roof outline/shade tables). Oracle mode `roofs-images` (random pictures, 741 lines) identical.
   `RoofFootprintOutline` has no oracle check yet.
+- Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
+  CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,
+  CapturedGroupObject and the plugin sprite-modifier types), which live in LotBuilder/SpriteModifiers. Port those
+  shared sprite helpers first (read LotBuilder for their definitions), then Scenery, then the rest of LotBuilder.
 - Next: the other SceneExporter partials, in the order of what they need ( Scenery 406,
   SpriteModifiers 246, VoxelHull 701, ThumbnailAo 650, CutawayAndAnimation 885, WallsAndGhosts 1538, LotBuilder 4869),
   then AvatarSceneGeometry (2.5k lines, the big one in the avatar group), then SimPortrait, HouseholdAppearance(+Preview),
