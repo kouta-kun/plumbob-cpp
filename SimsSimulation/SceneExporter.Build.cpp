@@ -15,6 +15,13 @@
 #include "SimsEngine/Simulation/LotGeometry.hpp"
 #include "SimsEngine/World/LotRoof.hpp"
 #include "SimsEngine/World/LotRoofGrid.hpp"
+#include "SimsEngine/World/LotRoofCoverage.hpp"
+#include "SimsEngine/World/LotRoofPlan.hpp"
+#include "SimsEngine/World/RoofCellMesh.hpp"
+#include "SimsEngine/World/RoofFootprint.hpp"
+#include "SimsEngine/World/RoofShade.hpp"
+#include "SimsEngine/World/RoofShapeMesh.hpp"
+#include "Base/File.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
 #include "SimsEngine/World/LotTiles.hpp"
@@ -3369,6 +3376,607 @@ SceneExporter::BuildResult SceneExporter::Build(
                 }
                 if (part.IgnoreRoomLighting) mesh.Indicator = true;
                 meshes.push_back(std::move(mesh));
+            }
+        }
+    }
+    if (!animating && roofsVisible) {
+        const auto settings = LotRoof::Read(lot);
+        const auto styles = LotRoof::Styles(gameRoot);
+        const auto EqualsIgnoreCaseStr = [](const std::string& left, const std::string& right) {
+            if (left.size() != right.size()) return false;
+            for (std::size_t i = 0; i < left.size(); i++)
+                if (std::tolower(static_cast<unsigned char>(left[i])) != std::tolower(static_cast<unsigned char>(right[i]))) return false;
+            return true;
+        };
+        int styleIndex = -1;
+        for (std::size_t i = 0; i < styles.size(); i++) {
+            if (EqualsIgnoreCaseStr(styles[i], settings.Style())) {
+                styleIndex = static_cast<int>(i);
+                break;
+            }
+        }
+        if (styleIndex < 0 && !styles.empty()) styleIndex = 0;
+        const std::string selectedStyle = styleIndex >= 0 && styleIndex < static_cast<int>(styles.size()) ? styles[static_cast<std::size_t>(styleIndex)] : settings.Style();
+        const auto roofPath = LotRoof::MaterialPath(gameRoot, selectedStyle);
+        if (styleIndex < 0 || !roofPath) {
+            missingResources.Add("roof-material:" + settings.Style());
+        } else {
+            const std::vector<std::uint8_t> roofBytes = Base::ReadAllBytes(*roofPath);
+            if (roofBytes.size() < 54 || roofBytes[0] != 'B' || roofBytes[1] != 'M') throw Base::InvalidDataException("Roof material is not a BMP");
+            const auto ReadInt32 = [&](std::size_t at) {
+                return static_cast<std::int32_t>(static_cast<std::uint32_t>(roofBytes[at]) | (static_cast<std::uint32_t>(roofBytes[at + 1]) << 8) |
+                                                 (static_cast<std::uint32_t>(roofBytes[at + 2]) << 16) | (static_cast<std::uint32_t>(roofBytes[at + 3]) << 24));
+            };
+            const std::int32_t roofWidth = ReadInt32(18);
+            const std::int64_t roofHeight = std::llabs(static_cast<std::int64_t>(ReadInt32(22)));
+            if (roofWidth < 1 || roofWidth > 4096 || roofHeight < 1 || roofHeight > 4096) throw Base::InvalidDataException("Invalid roof texture dimensions");
+            const int texture = static_cast<int>(textures.size());
+            const std::string textureFile = "roof-" + std::to_string(styleIndex) + ".bmp";
+            files.Set(textureFile, std::make_shared<const std::vector<std::uint8_t>>(roofBytes));
+            textures.push_back(Texture{textureFile, roofWidth, static_cast<int>(roofHeight), "bmp"});
+            const std::string roofFileName = Base::Path::GetFileName(*roofPath);
+            RoofSurface material{"surface", static_cast<std::uint32_t>(styleIndex), settings.Pitch(), roofFileName};
+            const int totalStories = totalLotStories > 0 ? totalLotStories : Stories(lot, &world);
+            Base::Dictionary<int, RoofGrid> ownRoofGrids;
+            const Base::Dictionary<int, RoofGrid>* roofGridsPtr;
+            if (prebuiltRoofGrids) {
+                roofGridsPtr = &*prebuiltRoofGrids;
+            } else {
+                const RoofGrid* upperRoof = nullptr;
+                for (int buildLevel = totalStories; buildLevel >= 1; buildLevel--) {
+                    ownRoofGrids.Set(buildLevel, LotRoofGrid::Build(lot, buildLevel, world.WalkOrder, upperRoof));
+                    upperRoof = ownRoofGrids.Find(buildLevel);
+                }
+                roofGridsPtr = &ownRoofGrids;
+            }
+            const Base::Dictionary<int, RoofGrid>& roofGrids = *roofGridsPtr;
+            const auto roofPlan = LotRoofPlan::Read(lot);
+            RoofSurface gableMaterial{"gable", static_cast<std::uint32_t>(styleIndex), settings.Pitch(), roofFileName};
+            std::map<std::pair<std::uint16_t, bool>, int> gableTextures;
+            std::map<int, std::optional<LotArray>> roofWallArrays;
+            std::map<int, float> gableWallHeights;
+            std::map<int, std::vector<int>> gableFeet;
+            std::map<int, int> slantedSidings;
+            std::shared_ptr<const IffFile> gableWallArtwork;
+            std::optional<Base::Dictionary<std::uint16_t, std::string>> gableWallMap;
+            WallTextures ownGableWallTextures;
+            WallTextures& gableWallTextures = exportedWallTextures ? *exportedWallTextures : ownGableWallTextures;
+
+            struct PlacedVertex {
+                Base::Vector3 Position;
+                float U = 0, V = 0;
+            };
+            const auto EmitRoofTriangles = [&](const std::vector<PlacedVertex>& placed, std::vector<Vertex>& output, int level, float extraBias = 0.f,
+                                               bool flushWall = false) {
+                for (std::size_t index = 0; index + 2 < placed.size(); index += 3) {
+                    Base::Vector3 normal = Base::Cross(placed[index + 1].Position - placed[index].Position, placed[index + 2].Position - placed[index].Position);
+                    if (Base::LengthSquared(normal) > 0) normal = Base::Normalize(normal);
+                    else normal = Base::Vector3(0.f, 1.f, 0.f);
+                    normal = camera.CameraNormal(normal);
+                    for (int corner = 0; corner < 3; corner++) {
+                        const PlacedVertex& vertex = placed[index + static_cast<std::size_t>(corner)];
+                        const auto point = camera.Project(vertex.Position.X, vertex.Position.Z, vertex.Position.Y * 40);
+                        const float roofDepthBias = (flushWall ? -0.0002f : (level == totalStories ? 0.0045f : 0.0018f)) + extraBias;
+                        const float roofDepth = std::max(0.001f, camera.Depth(vertex.Position.X, vertex.Position.Z, vertex.Position.Y) - roofDepthBias);
+                        Vertex output1;
+                        output1.X = point.X;
+                        output1.Y = point.Y;
+                        output1.Z = roofDepth;
+                        output1.U = vertex.U;
+                        output1.V = vertex.V;
+                        output1.Nx = normal.X;
+                        output1.Ny = normal.Y;
+                        output1.Nz = normal.Z;
+                        output.push_back(output1);
+                        meshVertices.emplace_back(output1, std::clamp(static_cast<int>(vertex.Position.X), 0, lotSize - 1),
+                                                  std::clamp(static_cast<int>(vertex.Position.Z), 0, lotSize - 1));
+                    }
+                }
+            };
+            const auto LevelWallsFor = [&](int level) -> const std::optional<LotArray>& {
+                auto found = roofWallArrays.find(level);
+                if (found == roofWallArrays.end()) found = roofWallArrays.emplace(level, ReadWalls(lot, level)).first;
+                return found->second;
+            };
+            // counts.MaxBy(pair => pair.Value): the first maximum in insertion order.
+            const auto MostCommon = [](const Base::Dictionary<std::uint16_t, int>& counts) -> std::optional<std::uint16_t> {
+                std::optional<std::uint16_t> best;
+                int bestCount = 0;
+                for (const auto& [pattern, count] : counts) {
+                    if (!best || count > bestCount) {
+                        best = pattern;
+                        bestCount = count;
+                    }
+                }
+                return best;
+            };
+            const auto GablePattern = [&](int level, const RoofWallFace& face) -> std::optional<std::uint16_t> {
+                const auto& levelWalls = LevelWallsFor(level);
+                if (!levelWalls) return std::nullopt;
+                Base::Dictionary<std::uint16_t, int> counts;
+                for (int along = face.From; along < face.To; along++) {
+                    int outsideX, outsideY, insideX, insideY;
+                    if (face.OutwardX != 0) {
+                        outsideX = face.OutwardX > 0 ? face.Line : face.Line - 1;
+                        outsideY = along;
+                        insideX = face.OutwardX > 0 ? face.Line - 1 : face.Line;
+                        insideY = along;
+                    } else {
+                        outsideX = along;
+                        outsideY = face.OutwardY > 0 ? face.Line : face.Line - 1;
+                        insideX = along;
+                        insideY = face.OutwardY > 0 ? face.Line - 1 : face.Line;
+                    }
+                    if (outsideX < 0 || outsideY < 0 || insideX < 0 || insideY < 0 || std::max(outsideX, insideX) >= levelWalls->Rows() ||
+                        std::max(outsideY, insideY) >= levelWalls->Width())
+                        continue;
+                    const auto [ownerX, ownerY, side] = EdgeOwner(outsideX, outsideY, insideX, insideY);
+                    if (ownerX < 0 || (levelWalls->Element(ownerX, ownerY)[0] & (side == 0 ? 1 : 2)) == 0) continue;
+                    if (NormalizedWallStyle(side == 0 ? WallStyle0(levelWalls->Element(ownerX, ownerY)) : WallStyle1(levelWalls->Element(ownerX, ownerY))) != 1) continue;
+                    const int slot = insideX < outsideX ? 4 : insideX > outsideX ? 7 : insideY < outsideY ? 5 : 6;
+                    const std::uint16_t pattern = WallPattern(levelWalls->Element(outsideX, outsideY), slot);
+                    counts.Set(pattern, counts.GetValueOrDefault(pattern) + 1);
+                }
+                if (counts.Count() == 0) return std::nullopt;
+                return MostCommon(counts);
+            };
+            const auto ExteriorPattern = [&](int level) -> std::optional<std::uint16_t> {
+                const auto& levelWalls = LevelWallsFor(level);
+                std::shared_ptr<RoomMap> roomsForLevel;
+                if (!levelWalls || !world.LotRoomMaps.TryGetValue(level, roomsForLevel)) return std::nullopt;
+                const RoomMap& levelRooms = *roomsForLevel;
+                const auto Outside = [&](int x, int y) {
+                    if (!(x >= 0 && y >= 0 && x < levelRooms.Width && y < levelRooms.Height)) return false;
+                    const int room = levelRooms.RoomAt(x, y);
+                    return room == RoomMap::NoRoom || levelRooms.IsOutside(room);
+                };
+                Base::Dictionary<std::uint16_t, int> counts;
+                for (int x = 1; x < levelWalls->Rows(); x++) {
+                    for (int y = 1; y < levelWalls->Width(); y++) {
+                        const std::pair<int, int> others[2] = {{x - 1, y}, {x, y - 1}};
+                        for (const auto& [otherX, otherY] : others) {
+                            int outsideX = -1, outsideY = -1, insideX = -1, insideY = -1;
+                            if (Outside(x, y) && !Outside(otherX, otherY)) {
+                                outsideX = x; outsideY = y; insideX = otherX; insideY = otherY;
+                            } else if (Outside(otherX, otherY) && !Outside(x, y)) {
+                                outsideX = otherX; outsideY = otherY; insideX = x; insideY = y;
+                            }
+                            if (outsideX < 0) continue;
+                            const auto [ownerX, ownerY, side] = EdgeOwner(outsideX, outsideY, insideX, insideY);
+                            if (ownerX < 0 || (levelWalls->Element(ownerX, ownerY)[0] & (side == 0 ? 1 : 2)) == 0) continue;
+                            if (NormalizedWallStyle(side == 0 ? WallStyle0(levelWalls->Element(ownerX, ownerY)) : WallStyle1(levelWalls->Element(ownerX, ownerY))) != 1) continue;
+                            const int slot = insideX < outsideX ? 4 : insideX > outsideX ? 7 : insideY < outsideY ? 5 : 6;
+                            const std::uint16_t pattern = WallPattern(levelWalls->Element(outsideX, outsideY), slot);
+                            counts.Set(pattern, counts.GetValueOrDefault(pattern) + 1);
+                        }
+                    }
+                }
+                if (counts.Count() == 0) return std::nullopt;
+                return MostCommon(counts);
+            };
+            const auto EnsureGableArtwork = [&] {
+                if (!gableWallArtwork) gableWallArtwork = FloorCatalog::TryOpenCoreIff(gameRoot, "walls.iff");
+                if (!gableWallMap) gableWallMap = ReadLotMaterialMap(lot, WalmType);
+            };
+            const auto GableTexture = [&](std::uint16_t pattern, bool descending) -> int {
+                {
+                    const auto cached = gableTextures.find({pattern, descending});
+                    if (cached != gableTextures.end()) return cached->second;
+                }
+                int result = -1;
+                for (int attempt = 0; attempt < 4 && result < 0; attempt++) {
+                    const int face = attempt & 1;
+                    EnsureGableArtwork();
+                    const int art = ResolveWallTexture(gableWallArtwork.get(), gameRoot, *gableWallMap, DynamicWallEntries(gameRoot), pattern, WallStyleArt::Base(1), face,
+                                                       false, 2, textures, files, gableWallTextures, &missingResources);
+                    ByteArray rgba;
+                    if (art < 0 || !files.TryGetValue(textures[static_cast<std::size_t>(art)].File, rgba)) continue;
+                    const Texture& artTexture = textures[static_cast<std::size_t>(art)];
+                    const auto flat = FlattenWallFace(*rgba, artTexture.Width, artTexture.Height, attempt < 2 ? std::optional<bool>(descending) : std::nullopt);
+                    if (!flat) continue;
+                    const std::string name = "gable-" + std::to_string(pattern) + "-" + (descending ? "1" : "0") + ".rgba";
+                    auto siding = SeamlessSiding(flat->Bytes, flat->Width, flat->Height);
+                    const int sidingRows = static_cast<int>(siding.size()) / (flat->Width * 4);
+                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(siding)));
+                    result = static_cast<int>(textures.size());
+                    textures.push_back(Texture{name, flat->Width, sidingRows, "rgba"});
+                    if (attempt < 2) gableFeet[result] = flat->Feet;
+                    gableWallHeights[result] = static_cast<float>(sidingRows) / (EntityTransform::StoryHeight * NearPixelsPerHeight * static_cast<float>(flat->Width) / 64.f);
+                }
+                gableTextures[{pattern, descending}] = result;
+                return result;
+            };
+            const auto SlantedSiding = [&](int siding, bool descending) -> int {
+                {
+                    const auto cached = slantedSidings.find(siding);
+                    if (cached != slantedSidings.end()) return cached->second;
+                }
+                const Texture flat = textures[static_cast<std::size_t>(siding)];
+                int result = siding;
+                const auto feet = gableFeet.find(siding);
+                ByteArray sidingBytes;
+                if (flat.Width == 64 && feet != gableFeet.end() && files.TryGetValue(flat.File, sidingBytes)) {
+                    auto [across, slanted] = SlantSiding(*sidingBytes, flat.Width, flat.Height, feet->second, descending);
+                    std::string name = flat.File;
+                    const std::size_t at = name.find("gable-");
+                    if (at != std::string::npos) name.replace(at, 6, "gable-slant-");
+                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(slanted)));
+                    result = static_cast<int>(textures.size());
+                    textures.push_back(Texture{name, across, flat.Height, "rgba"});
+                }
+                slantedSidings[siding] = result;
+                return result;
+            };
+            const float trimDepth = Depth(roofPlan.Trim());
+            const auto selectedRoof = LotRoofPlan::Selection(lot);
+            const auto erasingRoofs = LotRoofPlan::Erasing(lot);
+            const auto ghostRoof = LotRoofPlan::Ghost(lot);
+            const auto EdgeDepth = [&](const DrawnRoof& roof) -> float {
+                if (!roof.Edge) return trimDepth;
+                if (*roof.Edge == RoofEdge::None) return 0.f;
+                return Depth(LotRoofPlan::DefaultTrim);
+            };
+            const auto EdgeColor = [&](const DrawnRoof& roof) -> RoofTrimColor {
+                if (roof.Edge && *roof.Edge == RoofEdge::White) return RoofTrimColor::White;
+                if (roof.Edge && *roof.Edge == RoofEdge::Matching) return RoofTrimColor::Matching;
+                return roofPlan.TrimColor();
+            };
+            std::optional<int> selectionFilm;
+            const auto SelectionFilm = [&]() -> int {
+                if (selectionFilm) return *selectionFilm;
+                files.Set(RoofSelectionTexture, std::make_shared<const std::vector<std::uint8_t>>(4 * 4 * 4, std::uint8_t{255}));
+                selectionFilm = static_cast<int>(textures.size());
+                textures.push_back(Texture{RoofSelectionTexture, 4, 4, "rgba"});
+                return *selectionFilm;
+            };
+            std::vector<std::pair<RoofTrimColor, int>> boardTextures;
+            const auto BoardTexture = [&](RoofTrimColor color) -> int {
+                for (const auto& known : boardTextures)
+                    if (known.first == color) return known.second;
+                boardTextures.emplace_back(color, -1);
+                std::size_t slot = boardTextures.size() - 1;
+                EnsureGableArtwork();
+                const int art = ResolveWallTexture(gableWallArtwork.get(), gameRoot, *gableWallMap, DynamicWallEntries(gameRoot), RoofBoardPattern, WallStyleArt::Base(1), 0,
+                                                   false, 2, textures, files, gableWallTextures, &missingResources);
+                ByteArray rgba;
+                if (art >= 0 && files.TryGetValue(textures[static_cast<std::size_t>(art)].File, rgba)) {
+                    const Texture artTexture = textures[static_cast<std::size_t>(art)];
+                    auto band = RoofBoardBand(*rgba, artTexture.Width, artTexture.Height);
+                    if (band) {
+                        const bool matching = color == RoofTrimColor::Matching;
+                        if (matching) {
+                            if (const auto roofColor = AverageBmpColor(roofBytes)) TintRoofBoard(*band, *roofColor);
+                        }
+                        const std::string name = matching ? "roof-board-" + std::to_string(styleIndex) + ".rgba" : std::string("roof-board-white.rgba");
+                        files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(*band)));
+                        boardTextures[slot].second = static_cast<int>(textures.size());
+                        textures.push_back(Texture{name, artTexture.Width, RoofBoardRows, "rgba"});
+                    }
+                }
+                return boardTextures[slot].second;
+            };
+            std::map<std::uint32_t, std::optional<FlatImage>> dormerWindowArt;
+            std::map<std::pair<int, std::uint32_t>, int> dormerTextures;
+            const auto DormerFrontTexture = [&](int siding, std::uint32_t window) -> int {
+                {
+                    const auto cached = dormerTextures.find({siding, window});
+                    if (cached != dormerTextures.end()) return cached->second;
+                }
+                auto art = dormerWindowArt.find(window);
+                if (art == dormerWindowArt.end()) {
+                    std::optional<FlatImage> flattened;
+                    if (const auto entry = registry.Find(window)) {
+                        if (const auto rendered = ObjectCatalog::RenderWallObject(*entry)) {
+                            const auto& [renderedWidth, renderedHeight, canvas] = *rendered;
+                            flattened = FlattenWallObject(canvas, renderedWidth, renderedHeight);
+                        }
+                    }
+                    art = dormerWindowArt.emplace(window, std::move(flattened)).first;
+                }
+                int result = siding;
+                ByteArray sidingBytes;
+                if (art->second && files.TryGetValue(textures[static_cast<std::size_t>(siding)].File, sidingBytes)) {
+                    const int width = textures[static_cast<std::size_t>(siding)].Width;
+                    const int height = textures[static_cast<std::size_t>(siding)].Height;
+                    const float pixelsPerUnit = static_cast<float>(height) / (EntityTransform::StoryHeight * gableWallHeights[siding]);
+                    auto [composed, composedHeight] = ComposeDormerFront(*sidingBytes, width, height, *art->second,
+                                                                         static_cast<int>(std::nearbyint(RoofShapeMesh::WindowSill * pixelsPerUnit)));
+                    const std::string name = "dormer-" + std::to_string(siding) + "-" + Hex8(window) + ".rgba";
+                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(composed)));
+                    result = static_cast<int>(textures.size());
+                    textures.push_back(Texture{name, width, composedHeight, "rgba"});
+                    gableWallHeights[result] = gableWallHeights[siding] * static_cast<float>(composedHeight) / static_cast<float>(height);
+                }
+                dormerTextures[{siding, window}] = result;
+                return result;
+            };
+            if (!prebuiltRoofCoverage) prebuiltRoofCoverage = LotRoofCoverage::Build(lot, totalStories, world.WalkOrder, &roofGrids);
+            const auto CoverageAt = [&](int level) -> LotRoofCoverage* {
+                std::shared_ptr<LotRoofCoverage> found;
+                return prebuiltRoofCoverage->TryGetValue(level, found) ? found.get() : nullptr;
+            };
+            struct RoofShapeEntry {
+                DrawnRoof Roof;
+                float Base = 0;
+                std::shared_ptr<const RoofShapeGeometry> Geometry;
+            };
+            std::map<int, std::vector<RoofShapeEntry>> shapesByLevel;
+            const auto LevelShapes = [&](int level) -> const std::vector<RoofShapeEntry>& {
+                const auto known = shapesByLevel.find(level);
+                if (known != shapesByLevel.end()) return known->second;
+                LotRoofCoverage* levelCoverage = CoverageAt(level);
+                std::vector<DrawnRoof> candidates;
+                if (levelCoverage != nullptr) {
+                    candidates = levelCoverage->Roofs();
+                } else {
+                    candidates = roofPlan.OnLevel(level);
+                    const auto autoRoofs = RoofFootprint::AutoRoofs(lot, level, world.WalkOrder, roofPlan.Auto());
+                    candidates.insert(candidates.end(), autoRoofs.begin(), autoRoofs.end());
+                }
+                std::vector<RoofShapeEntry> built;
+                for (const auto& roof : candidates) {
+                    if (!(roof.Right() <= lotSize && roof.Bottom() <= lotSize)) continue;
+                    const float dormerBase = roof.Shape == RoofShape::Dormer ? (levelCoverage != nullptr ? levelCoverage->DormerBase(roof, settings.Pitch()) : 0.f) : 0.f;
+                    RoofShapeEntry entry;
+                    entry.Roof = roof;
+                    entry.Base = dormerBase;
+                    entry.Geometry = levelCoverage != nullptr
+                                         ? std::make_shared<const RoofShapeGeometry>(levelCoverage->Shape(roof, settings.Pitch(), dormerBase, EdgeDepth(roof)))
+                                         : std::make_shared<const RoofShapeGeometry>(RoofShapeMesh::Build(roof, settings.Pitch(), dormerBase, EdgeDepth(roof)));
+                    built.push_back(std::move(entry));
+                }
+                return shapesByLevel.emplace(level, std::move(built)).first->second;
+            };
+            const auto Placed = [&](const DrawnRoof& roof, int level, const std::vector<RoofMeshVertex>& surface) {
+                const float altitude = static_cast<float>(level) * EntityTransform::StoryHeight +
+                                       (Elevation(static_cast<float>(roof.X), static_cast<float>(roof.Y)) + RoofLift(roof)) / 40;
+                std::vector<RoofMeshVertex> result = surface;
+                for (auto& vertex : result) vertex.Height = altitude + vertex.Height;
+                return result;
+            };
+            RoofShade shade(lotSize);
+            const int maxRoofLevel = std::min(LotGeometry::IsBasement(viewLevel) ? 0 : viewLevel, totalStories);
+            for (int level = 1; level <= maxRoofLevel; level++) {
+                for (const auto& shape : LevelShapes(level))
+                    if (!ghostRoof || !shape.Roof.SamePlace(*ghostRoof)) shade.AddSurface(Placed(shape.Roof, level, shape.Geometry->Surface));
+                if (level < maxRoofLevel) {
+                    if (const LotRoofCoverage* below = CoverageAt(level)) {
+                        for (int y = 0; y < lotSize; y++)
+                            for (int x = 0; x < lotSize; x++)
+                                if (below->UnderUpperFloor(x, y))
+                                    shade.AddBlock(x, y, static_cast<float>(level + 1) * EntityTransform::StoryHeight +
+                                                             (Elevation(static_cast<float>(x), static_cast<float>(y)) + TileTop(x, y)) / 40);
+                    }
+                }
+            }
+            int shadeTexture = -1;
+            const auto ShadeFilm = [&]() -> int {
+                if (shadeTexture >= 0) return shadeTexture;
+                files.Set(RoofShadeTexture, std::make_shared<const std::vector<std::uint8_t>>(RoofShadeBytes()));
+                shadeTexture = static_cast<int>(textures.size());
+                textures.push_back(Texture{RoofShadeTexture, 2, RoofShadeRows, "rgba"});
+                return shadeTexture;
+            };
+            const auto ToPlaced = [](const std::vector<RoofMeshVertex>& vertices, float altitude) {
+                std::vector<PlacedVertex> result;
+                result.reserve(vertices.size());
+                for (const auto& vertex : vertices) result.push_back({Base::Vector3(vertex.X, altitude + vertex.Height, vertex.Y), vertex.U, vertex.V});
+                return result;
+            };
+            const auto MakeRoofMesh = [&](int meshTexture, std::vector<Vertex> vertices, int level, const RoofSurface& roofSurface,
+                                          std::optional<std::vector<float>> tint = std::nullopt) {
+                Mesh mesh;
+                mesh.Texture = meshTexture;
+                mesh.ObjectID = 0;
+                mesh.Depth = 0;
+                mesh.Vertices = std::move(vertices);
+                mesh.Level = level;
+                mesh.Room = 0;
+                mesh.Unlit = false;
+                mesh.Layer = 2;
+                mesh.Roof = roofSurface;
+                mesh.Tint = std::move(tint);
+                meshes.push_back(std::move(mesh));
+            };
+            const auto TintOf = [](const std::array<float, 4>& tint) { return std::optional<std::vector<float>>(std::vector<float>(tint.begin(), tint.end())); };
+            for (int level = 1; level <= maxRoofLevel; level++) {
+                std::vector<Vertex> vertices;
+                std::vector<std::pair<int, std::vector<Vertex>>> gableVertices;
+                std::vector<Vertex> selectedVertices, erasingVertices, ghostWashVertices, outlineVertices, refusedOutlineVertices;
+                std::vector<std::pair<std::tuple<int, bool, bool>, std::vector<Vertex>>> ghostVertices;
+                const auto GhostList = [&](int ghostTexture, bool erasing, bool gable) -> std::vector<Vertex>& {
+                    const std::tuple<int, bool, bool> key{ghostTexture, erasing, gable};
+                    for (auto& known : ghostVertices)
+                        if (known.first == key) return known.second;
+                    ghostVertices.emplace_back(key, std::vector<Vertex>());
+                    return ghostVertices.back().second;
+                };
+                std::vector<Vertex> shadeVertices, edgeVertices;
+                std::vector<std::pair<RoofTrimColor, std::vector<Vertex>>> boardVertices;
+                const auto EmitTrim = [&](const std::vector<PlacedVertex>& all, float depth, RoofTrimColor color) {
+                    std::vector<PlacedVertex> edge, board;
+                    for (std::size_t index = 0; index + 2 < all.size(); index += 3) {
+                        const PlacedVertex* triangle = &all[index];
+                        if (std::max(triangle[0].V, std::max(triangle[1].V, triangle[2].V)) <= RoofShapeMesh::TrimShingleShare + 1e-4f) {
+                            for (int k = 0; k < 3; k++) edge.push_back({triangle[k].Position, triangle[k].U * 2.f, triangle[k].V * depth * 2.f});
+                        } else {
+                            for (int k = 0; k < 3; k++)
+                                board.push_back({triangle[k].Position, triangle[k].U,
+                                                 (triangle[k].V - RoofShapeMesh::TrimShingleShare) / (1.f - RoofShapeMesh::TrimShingleShare)});
+                        }
+                    }
+                    EmitRoofTriangles(edge, edgeVertices, level, -0.0002f);
+                    if (BoardTexture(color) >= 0) {
+                        std::vector<Vertex>* list = nullptr;
+                        for (auto& known : boardVertices)
+                            if (known.first == color) list = &known.second;
+                        if (list == nullptr) {
+                            boardVertices.emplace_back(color, std::vector<Vertex>());
+                            list = &boardVertices.back().second;
+                        }
+                        EmitRoofTriangles(board, *list, level, -0.0002f);
+                    }
+                };
+                if (roofPlan.Auto() == AutoRoofStyle::Classic) {
+                    const RoofGrid& grid = *roofGrids.Find(level);
+                    std::optional<std::vector<RoofMeshVertex>> classic;
+                    if (trimDepth > 0) classic.emplace();
+                    for (int row = 1; row < std::min(grid.Size() - 1, lotSize * 2); row++) {
+                        for (int column = 1; column < std::min(grid.Size() - 1, lotSize * 2); column++) {
+                            if (!grid.Has(row, column)) continue;
+                            // Sample base tile elevation so overhanging eaves do not warp with neighbor terrain.
+                            const float altitude = static_cast<float>(level) * EntityTransform::StoryHeight +
+                                                   (Elevation(static_cast<float>(column / 2), static_cast<float>(row / 2)) + RoofCellLift(grid, row, column)) / 40;
+                            const auto cell = RoofCellMesh::Build(grid, row, column, settings.Pitch());
+                            if (classic) {
+                                for (auto vertex : cell) {
+                                    vertex.Height = altitude + vertex.Height;
+                                    classic->push_back(vertex);
+                                }
+                            }
+                            EmitRoofTriangles(ToPlaced(cell, altitude), vertices, level);
+                        }
+                    }
+                    if (classic && !classic->empty()) {
+                        const auto trimmed = RoofShapeMesh::EaveTrim(*classic, trimDepth);
+                        std::vector<PlacedVertex> trimPlaced;
+                        for (const auto& vertex : trimmed) trimPlaced.push_back({Base::Vector3(vertex.X, vertex.Height, vertex.Y), vertex.U, vertex.V});
+                        EmitTrim(trimPlaced, trimDepth, roofPlan.TrimColor());
+                    }
+                }
+                LotRoofCoverage* levelCoverage = CoverageAt(level);
+                const auto& shapes = LevelShapes(level);
+                std::uint16_t levelPattern = 0;
+                if (const auto exterior = ExteriorPattern(level)) {
+                    levelPattern = *exterior;
+                } else {
+                    // GroupBy(pattern).MaxBy(group.Count()): groups in first-seen order, the first largest wins.
+                    std::vector<std::pair<std::uint16_t, int>> groups;
+                    for (const auto& shape : shapes) {
+                        for (const auto& face : shape.Geometry->Walls) {
+                            const auto pattern = GablePattern(level, face);
+                            if (!pattern) continue;
+                            auto found = std::find_if(groups.begin(), groups.end(), [&](const auto& group) { return group.first == *pattern; });
+                            if (found == groups.end()) groups.emplace_back(*pattern, 1);
+                            else found->second++;
+                        }
+                    }
+                    int bestCount = 0;
+                    for (const auto& group : groups) {
+                        if (group.second > bestCount) {
+                            bestCount = group.second;
+                            levelPattern = group.first;
+                        }
+                    }
+                }
+                for (const auto& shape : shapes) {
+                    const DrawnRoof& roof = shape.Roof;
+                    const float dormerBase = shape.Base;
+                    const RoofShapeGeometry& geometry = *shape.Geometry;
+                    const float altitude = static_cast<float>(level) * EntityTransform::StoryHeight +
+                                           (Elevation(static_cast<float>(roof.X), static_cast<float>(roof.Y)) + RoofLift(roof)) / 40;
+                    std::optional<bool> ghost;
+                    if (std::any_of(erasingRoofs.begin(), erasingRoofs.end(), [&](const DrawnRoof& erasing) { return roof.SamePlace(erasing); })) ghost = true;
+                    else if (ghostRoof && roof.SamePlace(*ghostRoof)) ghost = false;
+                    EmitRoofTriangles(ToPlaced(geometry.Surface, altitude), ghost ? GhostList(texture, *ghost, false) : vertices, level,
+                                      ghost && !*ghost ? RoofGhostBias : 0.f);
+                    if (ghost)
+                        EmitRoofTriangles(ToPlaced(geometry.Surface, altitude), *ghost ? erasingVertices : ghostWashVertices, level,
+                                          *ghost ? RoofMarkBias : RoofGhostBias + RoofMarkBias);
+                    if (ghostRoof && roof.SamePlace(*ghostRoof)) {
+                        std::vector<PlacedVertex> outline;
+                        for (const auto& vertex : RoofFootprintOutline(roof, altitude)) outline.push_back({vertex.Position, vertex.U, vertex.V});
+                        EmitRoofTriangles(outline, ghost && *ghost ? refusedOutlineVertices : outlineVertices, level, RoofGhostBias + RoofMarkBias * 2.f);
+                    }
+                    if (!ghost) {
+                        const auto film = shade.Film(Placed(roof, level, geometry.Surface));
+                        if (!film.empty()) {
+                            std::vector<PlacedVertex> filmPlaced;
+                            for (const auto& vertex : film) filmPlaced.push_back({Base::Vector3(vertex.X, vertex.Height, vertex.Y), vertex.U, RoofShadeV(vertex.V)});
+                            EmitRoofTriangles(filmPlaced, shadeVertices, level, RoofShadeBias);
+                        }
+                    }
+                    if (!ghost && selectedRoof && roof.SamePlace(*selectedRoof)) EmitRoofTriangles(ToPlaced(geometry.Surface, altitude), selectedVertices, level, RoofMarkBias);
+                    if (!ghost && !geometry.Trim.empty()) EmitTrim(ToPlaced(geometry.Trim, altitude), EdgeDepth(roof), EdgeColor(roof));
+                    for (std::size_t faceIndex = 0; faceIndex < geometry.Walls.size(); faceIndex++) {
+                        const RoofWallFace& face = geometry.Walls[faceIndex];
+                        if (face.Vertices.empty()) continue;
+                        const auto camOut = camera.CameraPoint(static_cast<float>(face.OutwardX), static_cast<float>(face.OutwardY)) - camera.CameraPoint(0, 0);
+                        if (camOut.X + camOut.Y <= 0.f) continue;
+                        const bool dormerEnd = roof.Shape == RoofShape::Dormer && faceIndex < 2;
+                        const auto startCam = camera.CameraPoint(static_cast<float>(face.OutwardX != 0 ? face.Line : face.From), static_cast<float>(face.OutwardX != 0 ? face.From : face.Line));
+                        const auto finishCam = camera.CameraPoint(static_cast<float>(face.OutwardX != 0 ? face.Line : face.To), static_cast<float>(face.OutwardX != 0 ? face.To : face.Line));
+                        const bool forwardTo = finishCam.X + finishCam.Y >= startCam.X + startCam.Y;
+                        std::vector<RoofMeshVertex> faceVertices;
+                        if (roof.Shape == RoofShape::Dormer) {
+                            faceVertices = face.Vertices;
+                        } else if (face.OutwardX != 0) {
+                            faceVertices = RoofShapeMesh::Clip(face.Vertices, [&](int, int ty) { return forwardTo ? ty >= face.To : ty < face.From; });
+                        } else {
+                            faceVertices = RoofShapeMesh::Clip(face.Vertices, [&](int tx, int) { return forwardTo ? tx >= face.To : tx < face.From; });
+                        }
+                        if (faceVertices.empty()) continue;
+                        const auto start = camera.Project(static_cast<float>(face.OutwardX != 0 ? face.Line : face.From), static_cast<float>(face.OutwardX != 0 ? face.From : face.Line), 0);
+                        const auto finish = camera.Project(static_cast<float>(face.OutwardX != 0 ? face.Line : face.To), static_cast<float>(face.OutwardX != 0 ? face.To : face.Line), 0);
+                        const bool descending = (finish.X - start.X) * (finish.Y - start.Y) > 0;
+                        const bool flipU = finish.X < start.X;
+                        int gableTexture = GableTexture(roof.Shape == RoofShape::Dormer ? levelPattern : GablePattern(level, face).value_or(levelPattern), descending);
+                        if (gableTexture < 0) continue;
+                        if (dormerEnd && roof.Window != 0 && levelCoverage != nullptr && static_cast<int>(faceIndex) == levelCoverage->DormerFrontWall(roof, settings.Pitch()))
+                            gableTexture = DormerFrontTexture(gableTexture, roof.Window);
+                        const float textureHeight = EntityTransform::StoryHeight * gableWallHeights[gableTexture];
+                        const int slanted = roof.Shape == RoofShape::Dormer ? gableTexture : SlantedSiding(gableTexture, descending);
+                        const bool slants = slanted != gableTexture;
+                        gableTexture = slanted;
+                        const auto leftEnd = finish.X < start.X ? finish : start;
+                        const int slantWidth = textures[static_cast<std::size_t>(gableTexture)].Width;
+                        const int slantHeight = textures[static_cast<std::size_t>(gableTexture)].Height;
+                        const float textureFloor = dormerEnd ? dormerBase : 0.f;
+                        std::vector<Vertex>* list;
+                        if (ghost) {
+                            list = &GhostList(gableTexture, *ghost, true);
+                        } else {
+                            list = nullptr;
+                            for (auto& known : gableVertices)
+                                if (known.first == gableTexture) list = &known.second;
+                            if (list == nullptr) {
+                                gableVertices.emplace_back(gableTexture, std::vector<Vertex>());
+                                list = &gableVertices.back().second;
+                            }
+                        }
+                        const float skirt = roof.Shape != RoofShape::Dormer ? 0.02f : 0.f;
+                        std::vector<PlacedVertex> wallPlaced;
+                        wallPlaced.reserve(faceVertices.size());
+                        for (const auto& vertex : faceVertices) {
+                            const float h = vertex.Height <= 1e-4f ? -skirt : vertex.Height;
+                            if (slants) {
+                                const auto point = camera.Project(vertex.X, vertex.Y, h * 40);
+                                wallPlaced.push_back({Base::Vector3(vertex.X, altitude + h, vertex.Y), (point.X - leftEnd.X) * 2 / static_cast<float>(slantWidth),
+                                                      (point.Y - leftEnd.Y) * 2 / static_cast<float>(slantHeight)});
+                            } else {
+                                const float u = flipU ? -vertex.U : vertex.U;
+                                wallPlaced.push_back({Base::Vector3(vertex.X, altitude + h, vertex.Y), u, -(h - textureFloor) / textureHeight});
+                            }
+                        }
+                        EmitRoofTriangles(wallPlaced, *list, level, ghost && !*ghost ? RoofGhostBias : 0.f, roof.Shape != RoofShape::Dormer);
+                    }
+                }
+                if (!vertices.empty()) MakeRoofMesh(texture, std::move(vertices), level, material);
+                if (!edgeVertices.empty()) MakeRoofMesh(texture, std::move(edgeVertices), level, gableMaterial, TintOf(RoofEdgeTint));
+                RoofSurface overlayMaterial = material;
+                overlayMaterial.Part = "edge";
+                if (!shadeVertices.empty()) MakeRoofMesh(ShadeFilm(), std::move(shadeVertices), level, overlayMaterial);
+                if (!selectedVertices.empty()) MakeRoofMesh(SelectionFilm(), std::move(selectedVertices), level, overlayMaterial, TintOf(RoofSelectedTint));
+                for (auto& [key, list] : ghostVertices) {
+                    const auto& [ghostTexture, ghostErasing, ghostGable] = key;
+                    MakeRoofMesh(ghostTexture, std::move(list), level, ghostGable ? gableMaterial : material, TintOf(ghostErasing ? RoofErasingGhostTint : RoofGhostTint));
+                }
+                if (!ghostWashVertices.empty()) MakeRoofMesh(SelectionFilm(), std::move(ghostWashVertices), level, overlayMaterial, TintOf(RoofGhostWashTint));
+                if (!erasingVertices.empty()) MakeRoofMesh(SelectionFilm(), std::move(erasingVertices), level, overlayMaterial, TintOf(RoofErasingTint));
+                if (!outlineVertices.empty()) MakeRoofMesh(SelectionFilm(), std::move(outlineVertices), level, overlayMaterial, TintOf(RoofOutlineTint));
+                if (!refusedOutlineVertices.empty()) MakeRoofMesh(SelectionFilm(), std::move(refusedOutlineVertices), level, overlayMaterial, TintOf(RoofRefusedOutlineTint));
+                for (auto& [color, list] : boardVertices) MakeRoofMesh(BoardTexture(color), std::move(list), level, gableMaterial);
+                for (auto& [gableTexture, list] : gableVertices) MakeRoofMesh(gableTexture, std::move(list), level, gableMaterial);
             }
         }
     }
