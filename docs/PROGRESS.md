@@ -25,8 +25,17 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   SpriteArt. New oracle modes `sort` and `leaf` (the `leaf` mode compiles simple C# SimsSimulation files straight
   into the oracle project via `<Compile Include>`): both identical to the C#.
 
+## Notes for the next task
+- Next: AvatarAnimations (596 lines). It needs a SHA-256 in `Base` (also needed by the plugin host and save code),
+  `Matrix4x4`/`Quaternion` operations in `Base/Numerics.hpp` (only plain structs exist; results must match .NET
+  float for float, so write them scalar and test with a `leaf`-style oracle mode), and ConditionalWeakTable caches
+  (use a map keyed by the registry pointer, cleared when the registry dies).
+- OutfitMesh is only used by the outfit authoring tool; port it with OutfitAuthor, not now.
+- Leaf C# files with no dependencies can be compiled into the oracle (`<Compile Include>` in `oracle.csproj`), which
+  makes a differential test cheap.
+
 ## Pending (in order)
-- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, AvatarAnimations, OutfitMesh, SimPortrait,
+- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, AvatarAnimations, SimPortrait,
   HouseholdAppearance(+Preview), SimOutfits, SimAppearanceTransitionService).
 - [ ] SimsSimulation: scene exporters (SceneExporter.* 8 files, FanSeasonsGround, FloorArtworkChecks).
 - [ ] SimsSimulation: catalog pages and PanelImages, ObjectCatalog.
@@ -35,7 +44,7 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   WorldBootstrap, InMemorySessionAssets, RuntimeAdapters).
 - [ ] SimsSimulation: the server (SimulationServer partials, ServingEntry, InputWaiter, FrontendAudioServer).
 - [ ] Gate for phase 2: `serve-replay` oracle mode; JSON responses match the C# server.
-- [ ] Content authoring and audit tools (ObjectAuthor, AnimationAuthor, OutfitAuthor, sweeper, census, TSO tools).
+- [ ] Content authoring and audit tools (OutfitMesh, ObjectAuthor, AnimationAuthor, OutfitAuthor, sweeper, census, TSO tools).
 - [ ] Port the C# tests that are still missing (cpp has ~40 test files vs 202 in C#).
 - [ ] Clang and ASan/UBSan runs after the simulation layer lands.
 - [ ] Phase 3: SimsSDL client (platform, input, audio, SDL_GPU renderer, UI, live controller). Give the user a
