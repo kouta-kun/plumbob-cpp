@@ -1,6 +1,6 @@
 # C++ port progress
 
-Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-15 (after SpriteArt).
+Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-15 (after System.Numerics).
 Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PLUGINS.md`. Rules: `PORTING.md`.
 
 ## How to verify
@@ -21,14 +21,15 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] SimsSimulation leaf classes: AtomicSaveCommitter, AutonomyHost, AvatarCoordinates, BitmapCodec,
   DirectPackOverlay, EntityTransform, FamilyBudget, LotCamera, MenuTextSources, NeighborhoodFamilies,
   Neighborhoods, SceneDepth, SceneLighting, SimCareerCatalog, TerrainColors, TravelFilter.
+- [x] `Base/Numerics.hpp`: Vector2/3, Quaternion and Matrix4x4 operations, float-exact against .NET 9 (FMA placement
+  found empirically; documented in PORTING.md). `Matrix4x4.Invert` is not ported yet (only OutfitMesh needs it).
 - [x] `Base::DotNetSort` (exact copy of .NET's introsort for `List.Sort(Comparison)`), `Base::Zlib` (system zlib),
   SpriteArt. New oracle modes `sort` and `leaf` (the `leaf` mode compiles simple C# SimsSimulation files straight
   into the oracle project via `<Compile Include>`): both identical to the C#.
 
 ## Notes for the next task
-- Next: AvatarAnimations (596 lines). It needs a SHA-256 in `Base` (also needed by the plugin host and save code),
-  `Matrix4x4`/`Quaternion` operations in `Base/Numerics.hpp` (only plain structs exist; results must match .NET
-  float for float, so write them scalar and test with a `leaf`-style oracle mode), and ConditionalWeakTable caches
+- Next: AvatarAnimations (596 lines). It needs a SHA-256 in `Base` (also needed by the plugin host and save code)
+  and ConditionalWeakTable caches
   (use a map keyed by the registry pointer, cleared when the registry dies).
 - OutfitMesh is only used by the outfit authoring tool; port it with OutfitAuthor, not now.
 - Leaf C# files with no dependencies can be compiled into the oracle (`<Compile Include>` in `oracle.csproj`), which

@@ -7,7 +7,8 @@ static class LeafDump
     static ulong hash = 14695981039346656037UL;
     static void Mix(ulong value) { hash = (hash ^ value) * 1099511628211UL; }
     static void MixBytes(ReadOnlySpan<byte> bytes) { Mix((ulong)bytes.Length); foreach (var b in bytes) Mix(b); }
-    static void MixFloat(float value) => Mix(BitConverter.SingleToUInt32Bits(value));
+    static bool raw; static StreamWriter? rawOut;
+    static void MixFloat(float value) { Mix(BitConverter.SingleToUInt32Bits(value)); if (raw) rawOut!.Write($"{BitConverter.SingleToUInt32Bits(value):x8}\n"); }
     static void Line(StreamWriter output, string name) { output.Write($"{name} {hash:x16}\n"); hash = 14695981039346656037UL; }
 
     public static void Run(StreamWriter output)
@@ -95,5 +96,36 @@ static class LeafDump
             MixFloat(SceneDepth.Project(Next(300), Next(300), Next(10)));
         }
         Line(output, "terrain");
+
+        raw = Environment.GetEnvironmentVariable("NUM_RAW") == "1"; rawOut = output;
+        float F() => (Next(200001) - 100000) / 7919f;
+        void V3(Vector3 v) { MixFloat(v.X); MixFloat(v.Y); MixFloat(v.Z); }
+        void V2(Vector2 v) { MixFloat(v.X); MixFloat(v.Y); }
+        void Q(Quaternion q) { MixFloat(q.X); MixFloat(q.Y); MixFloat(q.Z); MixFloat(q.W); }
+        void M(Matrix4x4 m)
+        {
+            foreach (var v in new[] { m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44 }) MixFloat(v);
+        }
+        for (var i = 0; i < 400; i++)
+        {
+            Vector3 a = new(F(), F(), F()), b = new(F(), F(), F());
+            Vector2 a2 = new(F(), F()), b2 = new(F(), F());
+            var t = Next(1001) / 1000f;
+            V3(a + b); V3(a - b); V3(-a); V3(a * t); V3(a / (t + 0.5f)); MixFloat(Vector3.Dot(a, b)); MixFloat(a.LengthSquared()); MixFloat(a.Length());
+            MixFloat(Vector3.Distance(a, b)); MixFloat(Vector3.DistanceSquared(a, b)); V3(Vector3.Normalize(a)); V3(Vector3.Cross(a, b)); V3(Vector3.Lerp(a, b, t));
+            V2(a2 + b2); V2(a2 - b2); V2(a2 * t); MixFloat(Vector2.Dot(a2, b2)); MixFloat(Vector2.Distance(a2, b2)); MixFloat(Vector2.DistanceSquared(a2, b2)); V2(Vector2.Normalize(a2));
+            Quaternion qa = new(F(), F(), F(), F()), qb = new(F(), F(), F(), F());
+            Q(qa * qb); Q(Quaternion.Conjugate(qa)); Q(Quaternion.Normalize(qa)); MixFloat(qa.Length());
+            var qn = Quaternion.Normalize(qb);
+            var rot = Matrix4x4.CreateFromQuaternion(qn);
+            M(rot);
+            var angle = F() / 50f;
+            var m1 = Matrix4x4.CreateRotationX(angle) * Matrix4x4.CreateRotationY(F() / 50f) * Matrix4x4.CreateRotationZ(F() / 50f);
+            M(m1);
+            var m2 = Matrix4x4.CreateScale(new Vector3(F(), F(), F())) * Matrix4x4.CreateTranslation(a) * rot;
+            M(m2); M(Matrix4x4.Transpose(m2)); M(Matrix4x4.CreateScale(t));
+            V3(Vector3.Transform(a, m2)); V3(Vector3.TransformNormal(b, m1));
+        }
+        Line(output, "numerics");
     }
 }

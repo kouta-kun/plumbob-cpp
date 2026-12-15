@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <vector>
 
+#include <cstdlib>
 #include <cstring>
 
 #include "Base/Sort.hpp"
@@ -43,10 +44,12 @@ void MixBytes(const Base::Bytes& bytes) {
     Mix(bytes.size());
     for (const auto b : bytes) Mix(b);
 }
+bool Raw = false;
 void MixFloat(float value) {
     std::uint32_t bits;
     std::memcpy(&bits, &value, sizeof bits);
     Mix(bits);
+    if (Raw) std::printf("%08x\n", bits);
 }
 void Line(const std::string& name) {
     std::printf("%s %016llx\n", name.c_str(), static_cast<unsigned long long>(Hash));
@@ -187,4 +190,44 @@ void DumpLeaf() {
         MixFloat(SimsSimulation::SceneDepth::Project(px, py, pz));
     }
     Line("terrain");
+
+    using namespace Base;
+    Raw = std::getenv("NUM_RAW") != nullptr;
+    const auto f = [&] { return static_cast<float>(next(200001) - 100000) / 7919.0f; };
+    const auto v3 = [&](Vector3 v) { MixFloat(v.X); MixFloat(v.Y); MixFloat(v.Z); };
+    const auto v2 = [&](Vector2 v) { MixFloat(v.X); MixFloat(v.Y); };
+    const auto q4 = [&](Quaternion q) { MixFloat(q.X); MixFloat(q.Y); MixFloat(q.Z); MixFloat(q.W); };
+    const auto mat = [&](const Matrix4x4& m) {
+        for (const float v : {m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44}) MixFloat(v);
+    };
+    for (int i = 0; i < 400; i++) {
+        Vector3 a, b;
+        a.X = f(); a.Y = f(); a.Z = f();
+        b.X = f(); b.Y = f(); b.Z = f();
+        Vector2 a2, b2;
+        a2.X = f(); a2.Y = f();
+        b2.X = f(); b2.Y = f();
+        const float t = static_cast<float>(next(1001)) / 1000.0f;
+        v3(a + b); v3(a - b); v3(-a); v3(a * t); v3(a / (t + 0.5f)); MixFloat(Dot(a, b)); MixFloat(LengthSquared(a)); MixFloat(Length(a));
+        MixFloat(Distance(a, b)); MixFloat(DistanceSquared(a, b)); v3(Normalize(a)); v3(Cross(a, b)); v3(Lerp(a, b, t));
+        v2(a2 + b2); v2(a2 - b2); v2(a2 * t); MixFloat(Dot(a2, b2)); MixFloat(Distance(a2, b2)); MixFloat(DistanceSquared(a2, b2)); v2(Normalize(a2));
+        Quaternion qa, qb;
+        qa.X = f(); qa.Y = f(); qa.Z = f(); qa.W = f();
+        qb.X = f(); qb.Y = f(); qb.Z = f(); qb.W = f();
+        q4(qa * qb); q4(Conjugate(qa)); q4(Normalize(qa)); MixFloat(Length(qa));
+        const Quaternion qn = Normalize(qb);
+        const Matrix4x4 rot = Matrix4x4::CreateFromQuaternion(qn);
+        mat(rot);
+        const float angle = f() / 50.0f;
+        const float angleY = f() / 50.0f;
+        const float angleZ = f() / 50.0f;
+        const Matrix4x4 m1 = Matrix4x4::CreateRotationX(angle) * Matrix4x4::CreateRotationY(angleY) * Matrix4x4::CreateRotationZ(angleZ);
+        mat(m1);
+        Vector3 scale;
+        scale.X = f(); scale.Y = f(); scale.Z = f();
+        const Matrix4x4 m2 = Matrix4x4::CreateScale(scale) * Matrix4x4::CreateTranslation(a) * rot;
+        mat(m2); mat(Matrix4x4::Transpose(m2)); mat(Matrix4x4::CreateScale(t));
+        v3(Transform(a, m2)); v3(TransformNormal(b, m1));
+    }
+    Line("numerics");
 }

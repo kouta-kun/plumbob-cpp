@@ -55,11 +55,11 @@ void AssertVector(Vector3 expected, Vector3 actual) {
     CHECK(std::sqrt(x * x + y * y + z * z) < 1e-5f);
 }
 
-float Dot(Quaternion a, Quaternion b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W; }
+float PlainDot(Quaternion a, Quaternion b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W; }
 
 void AssertRotation(Quaternion expected, Quaternion actual) {
-    const float dot = std::fabs(Dot(expected, actual)) /
-                      (std::sqrt(Dot(expected, expected)) * std::sqrt(Dot(actual, actual)));
+    const float dot = std::fabs(PlainDot(expected, actual)) /
+                      (std::sqrt(PlainDot(expected, expected)) * std::sqrt(PlainDot(actual, actual)));
     CHECK(dot > 1 - 1e-5f);
 }
 

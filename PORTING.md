@@ -78,3 +78,13 @@ These C# tests fail on the unported code (commit in `UPSTREAM_COMMIT`, .NET 9.0.
 ## Third-party code
 
 `third_party/doctest` (2.4.12, MIT) runs the tests.
+
+## System.Numerics
+
+`Base/Numerics.hpp` reproduces .NET 9 on x64 with FMA hardware, verified float for float by the `leaf` oracle
+mode: `Vector3.Cross`, `Vector3.Lerp`, `Matrix4x4 * Matrix4x4`, and `Vector3.Transform`/`TransformNormal` use fused
+multiply-adds in the same places the JIT does (see the comments there); `Quaternion.Multiply` and the quaternion dot
+product use .NET's vectorised term order. The C# gives different low bits on CPUs without FMA, so this is the
+reference behavior for modern hardware. `std::fma` is exact everywhere but slow without hardware support. Run
+`compare.sh` again after touching any of these. Do not rely on the compiler: `-ffp-contract=off` stays on, and
+fusing is spelled out by hand.

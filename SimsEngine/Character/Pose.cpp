@@ -29,8 +29,6 @@ constexpr float Pi = std::numbers::pi_v<float>;
 
 // System.Numerics, with .NET 9's operation order.
 Vector3 Add(Vector3 a, Vector3 b) { return {a.X + b.X, a.Y + b.Y, a.Z + b.Z}; }
-Vector3 Subtract(Vector3 a, Vector3 b) { return {a.X - b.X, a.Y - b.Y, a.Z - b.Z}; }
-Vector3 Scale(Vector3 a, float t) { return {a.X * t, a.Y * t, a.Z * t}; }
 
 // Quaternion.Multiply is vectorised in .NET 9; the terms are added in its order.
 Quaternion Multiply(Quaternion a, Quaternion b) {
@@ -54,14 +52,7 @@ Quaternion CreateFromAxisAngle(Vector3 axis, float angle) {
 
 constexpr Quaternion Identity{0, 0, 0, 1};
 
-// Summed in pairs, as the vector dot product is.
-float Dot(Quaternion a, Quaternion b) { return (a.X * b.X + a.Y * b.Y) + (a.Z * b.Z + a.W * b.W); }
-float Length(Quaternion q) { return std::sqrt(Dot(q, q)); }
 Quaternion Negate(Quaternion q) { return {-q.X, -q.Y, -q.Z, -q.W}; }
-Quaternion Normalize(Quaternion q) {
-    const float length = Length(q);
-    return {q.X / length, q.Y / length, q.Z / length, q.W / length};
-}
 
 struct Local {
     Vector3 Translation;
@@ -258,7 +249,7 @@ Quaternion Rotation(const AnimationCurves& curves, const Motion& motion, int fra
             curves.Rotations[offset + 3]};
 }
 
-Vector3 Lerp(Vector3 a, Vector3 b, float t) { return Add(a, Scale(Subtract(b, a), t)); }
+
 
 Quaternion Blend(Quaternion a, Quaternion b, float t) {
     if (t == 0) return a;
