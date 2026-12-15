@@ -32,6 +32,9 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   is sequential instead of Parallel.For. New oracle mode `anim` (169k lines: every clip, table and walk) identical.
 
 ## Notes for the next task
+- **Dependency map: see `docs/DEPENDENCIES.md`** (file-level order and cycles for all of SimsSimulation, member-level port batches for
+  SceneExporter and AvatarSceneGeometry, the .NET services each area needs, and the size of SimsSDL, the plugins and the tests).
+  Read it before choosing the next task; it supersedes the order given elsewhere in this file where they differ.
 - Scale check (read, not started): AvatarSceneGeometry (2.5k) and the 11k-line SceneExporter are one tangle: scene
   records (Mesh, SceneSprite, ZoomImage...) are serialised by System.Text.Json with attribute rules
   (WhenWritingNull/Default, camelCase, JsonPropertyName) and edited as JsonNode/JsonElement, so each record needs a
