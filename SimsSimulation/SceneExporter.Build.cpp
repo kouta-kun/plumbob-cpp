@@ -2,6 +2,7 @@
 // sections. A section ends where the C# next declares something the following section needs.
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -4302,6 +4303,710 @@ SceneExporter::BuildResult SceneExporter::Build(
         payload.NonInteractiveObjectIds = std::move(nonInteractiveArr);
         return BuildResult(payload.ToJson());
     }
+    std::optional<std::vector<std::vector<SceneSprite>>> scenery;
+    std::optional<std::vector<SceneryType>> sceneryTypes;
+    if (!lotThumbnail) {
+        if (prevStatic != nullptr && prevStatic->HasCachedScenery) {
+            scenery = prevStatic->CachedScenery;
+            sceneryTypes = prevStatic->CachedSceneryTypes;
+        } else {
+            auto built = BuildSceneryPrototypes(world, registry, camera, house, TerrainType(house), 255, *shadowParts, spriteModifier.get(), spriteVariant, textures, files,
+                                                spriteTextures, spriteDepthTextures, FloorShadowAtFn);
+            scenery = std::move(built.Prototypes);
+            sceneryTypes = std::move(built.Types);
+        }
+    }
+
+    const float placementLift = EntityTransform::StoryBase(viewLevel) * 40;
+    const auto IsOnLotBoundsItem = [&](int objectId) { return objectId < OffLotTransitManager::SyntheticIdBase && !nonInteractiveIds.Contains(static_cast<int>(objectId)); };
+
+    const std::vector<TerrainVertex>& unshiftedTerrain = terrain;
+    const std::size_t staticMeshCount = exportedStaticMeshes ? exportedStaticMeshes->size() : 0;
+    float staticMinX, staticMaxX, staticMinY, staticMaxY;
+    if (prevStatic != nullptr && prevStatic->HasStaticBounds) {
+        staticMinX = prevStatic->StaticMinX;
+        staticMaxX = prevStatic->StaticMaxX;
+        staticMinY = prevStatic->StaticMinY;
+        staticMaxY = prevStatic->StaticMaxY;
+    } else {
+        staticMinX = std::numeric_limits<float>::max();
+        staticMaxX = std::numeric_limits<float>::lowest();
+        staticMinY = std::numeric_limits<float>::max();
+        staticMaxY = std::numeric_limits<float>::lowest();
+        for (const auto& v : unshiftedTerrain) {
+            if (v.X < staticMinX) staticMinX = v.X;
+            if (v.X > staticMaxX) staticMaxX = v.X;
+            const float liftedY = v.Y - placementLift;
+            if (liftedY < staticMinY) staticMinY = liftedY;
+            if (v.Y < staticMinY) staticMinY = v.Y;
+            if (v.Y > staticMaxY) staticMaxY = v.Y;
+            if (liftedY > staticMaxY) staticMaxY = liftedY;
+        }
+        for (const auto& entry : meshVertices) {
+            const Vertex& v = std::get<0>(entry);
+            if (v.X < staticMinX) staticMinX = v.X;
+            if (v.X > staticMaxX) staticMaxX = v.X;
+            if (v.Y < staticMinY) staticMinY = v.Y;
+            if (v.Y > staticMaxY) staticMaxY = v.Y;
+        }
+        for (std::size_t i = 0; i < staticMeshCount; i++) {
+            for (const auto& v : meshes[i].Vertices) {
+                if (v.X < staticMinX) staticMinX = v.X;
+                if (v.X > staticMaxX) staticMaxX = v.X;
+                if (v.Y < staticMinY) staticMinY = v.Y;
+                if (v.Y > staticMaxY) staticMaxY = v.Y;
+            }
+        }
+    }
+
+    float minX = staticMinX, maxX = staticMaxX, minY = staticMinY, maxY = staticMaxY;
+    const bool hasThumbFootprint = lotThumbnail && thumbFootprintMinX <= thumbFootprintMaxX && thumbFootprintMinY <= thumbFootprintMaxY;
+    if (hasThumbFootprint) {
+        if (thumbFootprintMinX < minX) minX = thumbFootprintMinX;
+        if (thumbFootprintMaxX > maxX) maxX = thumbFootprintMaxX;
+        if (thumbFootprintMinY < minY) minY = thumbFootprintMinY;
+        if (thumbFootprintMaxY > maxY) maxY = thumbFootprintMaxY;
+    }
+    const auto IncludeShadowMax = [&](const std::optional<ZoomImage>& shadow) {
+        if (!shadow) return;
+        const float sx = shadow->X + shadow->Width;
+        const float sy = shadow->Y + shadow->Height;
+        if (sx > maxX) maxX = sx;
+        if (sy > maxY) maxY = sy;
+    };
+    for (std::size_t i = staticMeshCount; i < meshes.size(); i++) {
+        const Mesh& m = meshes[i];
+        if (!IsOnLotBoundsItem(m.ObjectID)) continue;
+        for (const auto& v : m.Vertices) {
+            if (v.X < minX) minX = v.X;
+            if (v.X > maxX) maxX = v.X;
+            if (v.Y < minY) minY = v.Y;
+            if (v.Y > maxY) maxY = v.Y;
+        }
+        IncludeShadowMax(m.FloorShadow);
+        IncludeShadowMax(m.FloorShadowNear);
+        IncludeShadowMax(m.FloorShadowFar);
+    }
+    const auto IncludeSprite = [&](const SceneSprite& s) {
+        if (!IsOnLotBoundsItem(s.ObjectID)) return;
+        if (s.X < minX) minX = s.X;
+        const float sx2 = s.X + static_cast<float>(s.Width);
+        if (sx2 > maxX) maxX = sx2;
+        if (s.Y < minY) minY = s.Y;
+        const float sy2 = s.Y + static_cast<float>(s.Height);
+        if (sy2 > maxY) maxY = sy2;
+    };
+    for (std::size_t i = 0; i < sprites.size(); i++)
+        if (animating || static_cast<int>(i) < wallSpriteStart || static_cast<int>(i) >= wallSpriteEnd) IncludeSprite(sprites[i]);
+    const std::tuple<float, float, float, float> nonWallBounds{minX, minY, maxX, maxY};
+    if (!animating)
+        for (int i = wallSpriteStart; i < wallSpriteEnd; i++) IncludeSprite(sprites[static_cast<std::size_t>(i)]);
+    const bool wallsBound = IsOnLotBoundsItem(0);
+
+    const float shiftX = 2 - minX;
+    const float shiftY = 2 - minY;
+    const float sceneWidth = maxX - minX + 4;
+    const float sceneHeight = maxY - minY + 4;
+    std::vector<TerrainVertex> shiftedTerrainArray;
+    if (prevStatic != nullptr && prevStatic->ShiftedTerrainArray && shiftX == prevStatic->ShiftX && shiftY == prevStatic->ShiftY) {
+        shiftedTerrainArray = *prevStatic->ShiftedTerrainArray;
+    } else {
+        shiftedTerrainArray.reserve(unshiftedTerrain.size());
+        for (const auto& v : unshiftedTerrain) {
+            TerrainVertex shifted = v;
+            shifted.X = v.X + shiftX;
+            shifted.Y = v.Y + shiftY;
+            shiftedTerrainArray.push_back(shifted);
+        }
+    }
+    const auto& viewWalls = viewLevelWalls;
+    std::vector<int> floorDiagonals(static_cast<std::size_t>(lotSize) * static_cast<std::size_t>(lotSize));
+    if (viewWalls) {
+        for (int y = 0; y < lotSize; y++)
+            for (int x = 0; x < lotSize; x++)
+                if (x < viewWalls->Rows() && y < viewWalls->Width())
+                    floorDiagonals[static_cast<std::size_t>(y * lotSize + x)] = viewWalls->Element(x, y)[0] & 0x30;
+    }
+    std::shared_ptr<RoomMap> viewRooms;
+    const bool hasViewRooms = world.LotRoomMaps.TryGetValue(viewLevel, viewRooms) && viewRooms->Width >= lotSize && viewRooms->Height >= lotSize;
+    std::optional<std::vector<int>> viewFloorRooms;
+    if (hasViewRooms) viewFloorRooms = std::vector<int>(static_cast<std::size_t>(lotSize) * static_cast<std::size_t>(lotSize) * 2);
+    std::optional<std::vector<float>> floorLifts;
+    if (foundation && !lotThumbnail) floorLifts = std::vector<float>(static_cast<std::size_t>(lotSize) * static_cast<std::size_t>(lotSize) * 2);
+    std::optional<std::vector<float>> overhangLift;
+    if (!lotThumbnail) {
+        UpperFoundationResult upperResult;
+        if (upperFoundation) {
+            if (upperFoundation == foundation) upperResult.SameAsGround = true;
+            else upperResult.Value = *upperFoundation;
+        }
+        overhangLift = OverhangLift(foundation.get(), upperResult, viewLevel, lotSize);
+    }
+    for (int y = 0; y < lotSize; y++) {
+        for (int x = 0; x < lotSize; x++) {
+            for (int slot = 0; slot < 2; slot++) {
+                const int tile = y * lotSize + x;
+                int half, subX, subY;
+                const int diagonal = floorDiagonals[static_cast<std::size_t>(tile)];
+                if (diagonal == 0x20) {
+                    if (slot == 0) { half = 1; subX = 12; subY = 4; }
+                    else { half = 2; subX = 4; subY = 12; }
+                } else if (diagonal == 0x10) {
+                    if (slot == 0) { half = 3; subX = 4; subY = 4; }
+                    else { half = 4; subX = 12; subY = 12; }
+                } else {
+                    half = 0; subX = 8; subY = 8;
+                }
+                if (viewFloorRooms) {
+                    int floorRoom = viewRooms->RoomAtPosition(x * 16 + subX, y * 16 + subY);
+                    if ((floorRoom & 0x3ff) != 0) {
+                        bool anyUnplaced = false;
+                        for (XObject* item : world.ObjectsAtTile(x, y, viewLevel)) {
+                            if ((static_cast<std::uint16_t>((*item)[ObjectData::PlacementFlags]) & 1) == 0) {
+                                anyUnplaced = true;
+                                break;
+                            }
+                        }
+                        if (anyUnplaced) floorRoom |= BlockedFloorRoom;
+                    }
+                    (*viewFloorRooms)[static_cast<std::size_t>(tile * 2 + slot)] = floorRoom;
+                }
+                if (floorLifts) {
+                    const LotFoundation* story = StoryFoundation(viewLevel);
+                    const float halfLift = story != nullptr ? story->HalfLift(x, y, half) : 0.f;
+                    (*floorLifts)[static_cast<std::size_t>(tile * 2 + slot)] =
+                        halfLift - (foundation->IsWholeFoundation(x, y) ? foundation->TileTopLift(x, y) : 0.f) -
+                        (overhangLift ? (*overhangLift)[static_cast<std::size_t>(tile)] : 0.f);
+                }
+            }
+        }
+    }
+    const auto ShiftShadow = [&](const std::optional<ZoomImage>& shadow) -> std::optional<ZoomImage> {
+        if (!shadow) return std::nullopt;
+        ZoomImage shifted = *shadow;
+        shifted.X = shadow->X + shiftX;
+        shifted.Y = shadow->Y + shiftY;
+        return shifted;
+    };
+    const auto ShiftedMesh = [&](const Mesh& mesh) {
+        Mesh shifted = mesh;
+        for (auto& vertex : shifted.Vertices) {
+            vertex.X = vertex.X + shiftX;
+            vertex.Y = vertex.Y + shiftY;
+        }
+        shifted.FloorShadow = ShiftShadow(mesh.FloorShadow);
+        shifted.FloorShadowNear = ShiftShadow(mesh.FloorShadowNear);
+        shifted.FloorShadowFar = ShiftShadow(mesh.FloorShadowFar);
+        return shifted;
+    };
+    std::vector<Mesh> shiftedMeshesArray;
+    shiftedMeshesArray.reserve(meshes.size());
+    std::optional<std::vector<Mesh>> shiftedStaticMeshesArray;
+    if (staticMeshCount > 0 && prevStatic != nullptr && prevStatic->ShiftedStaticMeshes && prevStatic->ShiftedStaticMeshes->size() == staticMeshCount &&
+        shiftX == prevStatic->ShiftX && shiftY == prevStatic->ShiftY) {
+        shiftedMeshesArray.insert(shiftedMeshesArray.end(), prevStatic->ShiftedStaticMeshes->begin(), prevStatic->ShiftedStaticMeshes->end());
+        shiftedStaticMeshesArray = prevStatic->ShiftedStaticMeshes;
+    } else {
+        for (std::size_t i = 0; i < staticMeshCount; i++) shiftedMeshesArray.push_back(ShiftedMesh(meshes[i]));
+        if (staticMeshCount > 0) shiftedStaticMeshesArray.emplace(shiftedMeshesArray.begin(), shiftedMeshesArray.begin() + static_cast<std::ptrdiff_t>(staticMeshCount));
+    }
+    for (std::size_t i = staticMeshCount; i < meshes.size(); i++) shiftedMeshesArray.push_back(ShiftedMesh(meshes[i]));
+    std::vector<SceneSprite> shiftedSpritesArray;
+    shiftedSpritesArray.reserve(sprites.size());
+    for (const auto& sprite : sprites) {
+        SceneSprite shifted = sprite;
+        shifted.X = sprite.X + shiftX;
+        shifted.Y = sprite.Y + shiftY;
+        shiftedSpritesArray.push_back(std::move(shifted));
+    }
+    std::vector<CensorRect> shiftedCensorsArray;
+    for (const auto& rect : censorRects) {
+        CensorRect shifted = rect;
+        shifted.X = rect.X + shiftX;
+        shifted.Y = rect.Y + shiftY;
+        shiftedCensorsArray.push_back(shifted);
+    }
+    std::optional<std::vector<OverheadFeedbackRecord>> shiftedOverhead;
+    if (!overheadFeedback.empty()) {
+        shiftedOverhead.emplace();
+        for (const auto& o : overheadFeedback) {
+            OverheadFeedbackRecord shifted = o;
+            shifted.X = o.X + shiftX;
+            shifted.Y = o.Y + shiftY;
+            shiftedOverhead->push_back(std::move(shifted));
+        }
+    }
+    std::optional<std::vector<SkillMeterRecord>> shiftedSkillMeters;
+    if (!skillMeters.empty()) {
+        shiftedSkillMeters.emplace();
+        for (const auto& m : skillMeters) {
+            SkillMeterRecord shifted = m;
+            shifted.X = m.X + shiftX;
+            shifted.Y = m.Y + shiftY;
+            shiftedSkillMeters->push_back(shifted);
+        }
+    }
+    Lap("sprites");
+    std::optional<SceneLighting::State> lighting;
+    if (baseLighting) {
+        lighting = *baseLighting;
+        std::vector<SceneLighting::Light> shiftedLightList;
+        for (const auto& light : lights) {
+            SceneLighting::Light shifted = light;
+            shifted.X = light.X + shiftX;
+            shifted.Y = light.Y + shiftY;
+            shiftedLightList.push_back(shifted);
+        }
+        lighting->Lights = std::move(shiftedLightList);
+        lighting->Windows = windows;
+    }
+
+    const bool inMemory = InMemorySessionAssets::IsInMemoryPath(directory);
+    if (!inMemory) Base::CreateDirectory(directory);
+    Lap("lighting");
+    const Base::HashSet<std::string>* previousWritten = retain != nullptr && retain->KeptState ? &retain->KeptState->Written : nullptr;
+    bool prunedOldRevisionFiles = false;
+    if (inMemory) {
+        if (previousWritten != nullptr && InMemorySessionAssets::TotalDirectBytesIn(directory) > 192LL * 1024 * 1024) {
+            for (const auto& stale : *previousWritten) {
+                if (!files.ContainsKey(stale)) InMemorySessionAssets::DeleteFile(Base::Path::Combine(directory, stale));
+            }
+            prunedOldRevisionFiles = true;
+        }
+        for (const auto& [name, bytes] : files) {
+            const std::string target = Base::Path::Combine(directory, name);
+            if (previousWritten != nullptr && previousWritten->Contains(name) && InMemorySessionAssets::ContainsFile(target)) continue;
+            InMemorySessionAssets::StoreFile(target, *bytes);
+        }
+    } else {
+        // The C# writes these with Parallel.ForEach; the files are independent, so the order does not matter.
+        for (const auto& [name, bytes] : files) {
+            if (previousWritten != nullptr && previousWritten->Contains(name)) continue;
+            const std::string target = Base::Path::Combine(directory, name);
+            std::error_code existsError;
+            const auto existingSize = std::filesystem::is_regular_file(target, existsError) ? std::filesystem::file_size(target, existsError) : static_cast<std::uintmax_t>(-1);
+            if (!existsError && existingSize == bytes->size()) continue;
+            Base::WriteAllBytes(target, *bytes);
+        }
+    }
+    const std::string path = Base::Path::Combine(directory, "scene-" + std::to_string(revision) + ".json");
+    std::vector<SoundSourceRecord> soundSources;
+    for (const std::int16_t id : world.PositionalSoundOwners) {
+        XObject* source = world.ObjectById(id);
+        if (source == nullptr || source->Position.Height < 1) continue;
+        const float tileX = static_cast<float>(source->Position.X) / 16.f + 0.5f;
+        const float tileY = static_cast<float>(source->Position.Y) / 16.f + 0.5f;
+        const float altitude = EntityTransform::StoryBase(source->Position.Height) +
+                               (Elevation(tileX, tileY) + Lift(static_cast<float>(source->Position.X) / 16.f, static_cast<float>(source->Position.Y) / 16.f, source->Position.Height)) / 40.f;
+        SoundSourceRecord record;
+        record.ObjectID = source->Id;
+        record.Level = source->Position.Height;
+        record.X = tileX;
+        record.Y = tileY;
+        record.Z = altitude * 40.f;
+        soundSources.push_back(record);
+    }
+    std::optional<OverheadMapRecord> overheadMap;
+    if (!animating && !lotThumbnail) {
+        constexpr int samples = 8;
+        const auto shelterCache = GetShelterCache(lot, world);
+        if (shelterCache->CachedOverheadMap && shelterCache->CachedOverheadLotSize == lotSize && shelterCache->CachedOverheadBaseHeight == baseHeight) {
+            overheadMap = shelterCache->CachedOverheadMap;
+        } else {
+            const int mapWidth = lotSize * samples;
+            const int baseHeightTiles = lotSize * samples;
+            const int overheadStories = std::clamp(Stories(lot, &world), 1, LotGeometry::MaxSupportedStories);
+            const bool hasBand1 = overheadStories > 5;
+            const int mapHeight = hasBand1 ? baseHeightTiles * 2 : baseHeightTiles;
+            std::vector<std::uint8_t> mapPixels(static_cast<std::size_t>(mapWidth) * static_cast<std::size_t>(mapHeight) * 4);
+            const float roofPitch = LotRoof::Read(lot).Pitch();
+            std::vector<float> roofTop(static_cast<std::size_t>(mapWidth) * static_cast<std::size_t>(baseHeightTiles), -std::numeric_limits<float>::infinity());
+            std::vector<float> roofLift(roofTop.size());
+            const int maxOverheadRoofLevel = overheadStories;
+            for (int rLevel = 1; rLevel <= maxOverheadRoofLevel; rLevel++) {
+                if (rLevel >= static_cast<int>(shelterCache->Roofs.size()) || !shelterCache->Roofs[static_cast<std::size_t>(rLevel)]) continue;
+                const auto roofCoverage = shelterCache->Roofs[static_cast<std::size_t>(rLevel)];
+                for (const auto& shapedRoof : roofCoverage->Roofs()) {
+                    const auto& surface =
+                        roofCoverage->Shape(shapedRoof, roofPitch, shapedRoof.Shape == RoofShape::Dormer ? roofCoverage->DormerBase(shapedRoof, roofPitch) : 0.f).Surface;
+                    const float shapedLift = RoofLift(shapedRoof);
+                    const float shapedBase =
+                        static_cast<float>(rLevel) * EntityTransform::StoryHeight + (Elevation(static_cast<float>(shapedRoof.X), static_cast<float>(shapedRoof.Y)) + shapedLift) / 40.f;
+                    for (std::size_t tri = 0; tri + 2 < surface.size(); tri += 3) {
+                        const RoofMeshVertex& a = surface[tri];
+                        const RoofMeshVertex& b = surface[tri + 1];
+                        const RoofMeshVertex& c = surface[tri + 2];
+                        const float denom = (b.Y - c.Y) * (a.X - c.X) + (c.X - b.X) * (a.Y - c.Y);
+                        if (std::fabs(denom) < 1e-8f) continue;
+                        const int minQx = std::max(0, static_cast<int>(std::floor(std::min(a.X, std::min(b.X, c.X)) * samples)));
+                        const int maxQx = std::min(mapWidth - 1, static_cast<int>(std::ceil(std::max(a.X, std::max(b.X, c.X)) * samples)));
+                        const int minQy = std::max(0, static_cast<int>(std::floor(std::min(a.Y, std::min(b.Y, c.Y)) * samples)));
+                        const int maxQy = std::min(baseHeightTiles - 1, static_cast<int>(std::ceil(std::max(a.Y, std::max(b.Y, c.Y)) * samples)));
+                        for (int qy = minQy; qy <= maxQy; qy++) {
+                            for (int qx = minQx; qx <= maxQx; qx++) {
+                                const float px = (static_cast<float>(qx) + 0.5f) / samples;
+                                const float py = (static_cast<float>(qy) + 0.5f) / samples;
+                                const float wa = ((b.Y - c.Y) * (px - c.X) + (c.X - b.X) * (py - c.Y)) / denom;
+                                const float wb = ((c.Y - a.Y) * (px - c.X) + (a.X - c.X) * (py - c.Y)) / denom;
+                                const float wc = 1.f - wa - wb;
+                                if (wa < -1e-4f || wb < -1e-4f || wc < -1e-4f) continue;
+                                const float top = shapedBase + wa * a.Height + wb * b.Height + wc * c.Height;
+                                const std::size_t idx = static_cast<std::size_t>(qy * mapWidth + qx);
+                                if (top > roofTop[idx]) {
+                                    roofTop[idx] = top;
+                                    roofLift[idx] = shapedLift;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!roofCoverage->Classic()) continue;
+                const RoofGrid& roofGrid = *roofCoverage->Classic();
+                const int rowLimit = std::min(roofGrid.Size() - 1, lotSize * 2);
+                const int colLimit = std::min(roofGrid.Size() - 1, lotSize * 2);
+                for (int row = 1; row < rowLimit; row++) {
+                    for (int column = 1; column < colLimit; column++) {
+                        if (!roofGrid.Has(row, column)) continue;
+                        const auto tris = RoofCellMesh::Build(roofGrid, row, column, roofPitch);
+                        if (tris.empty()) continue;
+                        const float cellLift = RoofCellLift(roofGrid, row, column);
+                        const float cellBaseAlt = static_cast<float>(rLevel) * EntityTransform::StoryHeight +
+                                                  (Elevation(static_cast<float>(column / 2), static_cast<float>(row / 2)) + cellLift) / 40.f;
+                        const float fallbackHeight = static_cast<float>(roofGrid.Height(row, column)) * roofPitch * 0.5f;
+                        for (int sy = 0; sy < 4; sy++) {
+                            const int qy = row * 4 + sy;
+                            const float py = (static_cast<float>(qy) + 0.5f) / samples;
+                            const int qRow = qy * mapWidth;
+                            for (int sx = 0; sx < 4; sx++) {
+                                const int qx = column * 4 + sx;
+                                const float px = (static_cast<float>(qx) + 0.5f) / samples;
+                                float sampledHeight = fallbackHeight;
+                                for (std::size_t tri = 0; tri + 2 < tris.size(); tri += 3) {
+                                    const RoofMeshVertex& a = tris[tri];
+                                    const RoofMeshVertex& b = tris[tri + 1];
+                                    const RoofMeshVertex& c = tris[tri + 2];
+                                    const float v0x = c.X - a.X;
+                                    const float v0y = c.Y - a.Y;
+                                    const float v1x = b.X - a.X;
+                                    const float v1y = b.Y - a.Y;
+                                    const float denom = v0x * v1y - v1x * v0y;
+                                    if (std::fabs(denom) < 1e-8f) continue;
+                                    const float v2x = px - a.X;
+                                    const float v2y = py - a.Y;
+                                    const float inv = 1.f / denom;
+                                    const float u = (v2x * v1y - v1x * v2y) * inv;
+                                    const float v = (v0x * v2y - v2x * v0y) * inv;
+                                    const float w = 1.f - u - v;
+                                    if (u >= -1e-4f && v >= -1e-4f && w >= -1e-4f) {
+                                        sampledHeight = w * a.Height + u * c.Height + v * b.Height;
+                                        break;
+                                    }
+                                }
+                                const float top = cellBaseAlt + sampledHeight;
+                                const std::size_t idx = static_cast<std::size_t>(qRow + qx);
+                                if (top > roofTop[idx]) {
+                                    roofTop[idx] = top;
+                                    roofLift[idx] = cellLift;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            const float topScale = hasBand1 ? 4.f : 8.f;
+            const std::size_t band1ByteBase = static_cast<std::size_t>(mapWidth) * static_cast<std::size_t>(baseHeightTiles) * 4;
+            // The C# fills the rows with Parallel.For; every row writes its own pixels.
+            for (int qy = 0; qy < baseHeightTiles; qy++) {
+                const int ty = qy / samples;
+                const float fy = (static_cast<float>(qy % samples) + 0.5f) / samples;
+                const int wy16 = std::clamp(static_cast<int>(std::floor((static_cast<float>(ty) + fy) * 16.f)), 0, Size * 16 - 1);
+                const std::size_t rowBase = static_cast<std::size_t>(qy) * static_cast<std::size_t>(mapWidth) * 4;
+                const std::size_t gridRow = static_cast<std::size_t>(qy) * static_cast<std::size_t>(mapWidth);
+                for (int qx = 0; qx < mapWidth; qx++) {
+                    const int tx = qx / samples;
+                    const float fx = (static_cast<float>(qx % samples) + 0.5f) / samples;
+                    const int wx16 = std::clamp(static_cast<int>(std::floor((static_cast<float>(tx) + fx) * 16.f)), 0, Size * 16 - 1);
+                    const std::size_t offset = rowBase + static_cast<std::size_t>(qx) * 4;
+                    std::uint16_t covered16 = 0;
+                    for (int level = 1; level <= overheadStories; level++) {
+                        if (IsCoveredSubtile(*shelterCache, level, tx, ty, fx, fy)) covered16 = static_cast<std::uint16_t>(covered16 | (1 << (level - 1)));
+                    }
+                    std::uint8_t mask = static_cast<std::uint8_t>(covered16 & 0x1f);
+                    const float worldX = static_cast<float>(tx) + fx;
+                    const float worldY = static_cast<float>(ty) + fy;
+                    const bool hasUpper2Floor = overheadStories >= 2 && HasUpperFloorAt(shelterCache->Floors[2], shelterCache->Walls[2], tx, ty, fx, fy);
+                    const auto UnderRoof = [&](int rLvl) {
+                        return IsRoofFootprintAt(*shelterCache, rLvl, worldX, worldY) && !OutsideDiagonalWall(*shelterCache, rLvl, tx, ty, wx16, wy16);
+                    };
+                    const bool directRoof1 = UnderRoof(1);
+                    bool anyUpperRoof = false;
+                    for (int rLvl = 2; rLvl <= overheadStories; rLvl++) {
+                        if (UnderRoof(rLvl)) {
+                            anyUpperRoof = true;
+                            break;
+                        }
+                    }
+                    const bool hasCeil1 = hasUpper2Floor || directRoof1 || anyUpperRoof;
+                    if (hasCeil1) mask |= 0x20;
+
+                    const float roofVal = roofTop[gridRow + static_cast<std::size_t>(qx)];
+                    const float altitude = (ElevationAt(heights, baseHeight, worldX, worldY) +
+                                            std::max(Lift(worldX, worldY), std::isfinite(roofVal) ? roofLift[gridRow + static_cast<std::size_t>(qx)] : 0.f)) / 40.f;
+                    float topAboveBase = std::isfinite(roofVal) ? roofVal - altitude : -1.f;
+                    std::uint16_t slabMask16 = 0;
+                    if (hasCeil1) slabMask16 |= 1;
+                    bool hasAnyUpperStory = anyUpperRoof;
+                    for (int upper = 2; upper <= overheadStories; upper++) {
+                        const bool hasFloorU = HasUpperFloorAt(shelterCache->Floors[static_cast<std::size_t>(upper)], shelterCache->Walls[static_cast<std::size_t>(upper)], tx, ty, fx, fy);
+                        if (hasFloorU) {
+                            topAboveBase = std::max(topAboveBase, EntityTransform::StoryBase(upper));
+                            slabMask16 = static_cast<std::uint16_t>(slabMask16 | (1 << (upper - 2)));
+                        }
+                        bool hasRoomU = false;
+                        if (upper < static_cast<int>(shelterCache->Rooms.size()) && shelterCache->Rooms[static_cast<std::size_t>(upper)]) {
+                            const auto& roomsU = *shelterCache->Rooms[static_cast<std::size_t>(upper)];
+                            const int roomU = roomsU.RoomAtPosition(wx16, wy16);
+                            hasRoomU = roomU != RoomMap::NoRoom && !roomsU.IsOutside(roomU);
+                        }
+                        const bool hasDirectRoofU = UnderRoof(upper);
+                        if (hasRoomU || hasDirectRoofU) {
+                            hasAnyUpperStory = true;
+                            topAboveBase = std::max(topAboveBase, static_cast<float>(upper) * EntityTransform::StoryHeight);
+                            slabMask16 = static_cast<std::uint16_t>(slabMask16 | (1 << (upper - 1)));
+                        }
+                    }
+                    if (hasAnyUpperStory) mask |= 0x40;
+                    mapPixels[offset] = mask;
+                    const int code = std::clamp(static_cast<int>(std::nearbyint(altitude * 256.f)) + 32768, 0, 65535);
+                    mapPixels[offset + 1] = static_cast<std::uint8_t>(code >> 8);
+                    mapPixels[offset + 2] = static_cast<std::uint8_t>(code);
+                    mapPixels[offset + 3] = topAboveBase >= 0.f
+                                                ? static_cast<std::uint8_t>(std::clamp(2 + static_cast<int>(std::nearbyint(topAboveBase * topScale)), 2, 254))
+                                                : static_cast<std::uint8_t>(1);
+                    if (hasBand1) {
+                        const std::size_t b1 = band1ByteBase + offset;
+                        mapPixels[b1] = static_cast<std::uint8_t>(covered16 & 0xff);
+                        mapPixels[b1 + 1] = static_cast<std::uint8_t>(covered16 >> 8);
+                        mapPixels[b1 + 2] = static_cast<std::uint8_t>(slabMask16 & 0xff);
+                        mapPixels[b1 + 3] = static_cast<std::uint8_t>(slabMask16 >> 8);
+                    }
+                }
+            }
+            OverheadMapRecord built;
+            built.Width = mapWidth;
+            built.Height = mapHeight;
+            built.SamplesPerTile = samples;
+            built.Pixels = std::move(mapPixels);
+            overheadMap = built;
+            shelterCache->CachedOverheadLotSize = lotSize;
+            shelterCache->CachedOverheadBaseHeight = baseHeight;
+            shelterCache->CachedOverheadMap = overheadMap;
+        }
+    }
+    std::optional<OverheadMapRecord> voxelMap;
+    const std::function<float(float, float)> voxelLift = foundation ? std::function<float(float, float)>([&](float x, float y) { return Lift(x, y); }) : nullptr;
+    if (!lotThumbnail && voxelStamps != nullptr && !voxelStamps->empty()) {
+        const Kept* prevVoxelKept = retain != nullptr ? retain->KeptState.get() : nullptr;
+        if (prevVoxelKept != nullptr && prevVoxelKept->CachedVoxelMap && prevVoxelKept->CachedVoxelLotSize == lotSize &&
+            prevVoxelKept->CachedVoxelCameraOrientation == camera.Orientation() && prevVoxelKept->CachedVoxelBaseHeight == baseHeight && prevVoxelKept->CachedVoxelHeights &&
+            *prevVoxelKept->CachedVoxelHeights == heights && VoxelStampsEqual(prevVoxelKept->CachedVoxelStamps, *voxelStamps)) {
+            voxelMap = prevVoxelKept->CachedVoxelMap;
+            kept.CachedVoxelMap = prevVoxelKept->CachedVoxelMap;
+            kept.CachedVoxelLotSize = lotSize;
+            kept.CachedVoxelCameraOrientation = camera.Orientation();
+            kept.CachedVoxelBaseHeight = baseHeight;
+            kept.CachedVoxelHeights = prevVoxelKept->CachedVoxelHeights;
+            kept.CachedVoxelStamps = prevVoxelKept->CachedVoxelStamps;
+        } else {
+            voxelMap = BuildOrthoDepthMap(lotSize, camera.Orientation(), *voxelStamps, Elevation, voxelLift);
+            if (retain != nullptr) {
+                kept.CachedVoxelMap = voxelMap;
+                kept.CachedVoxelLotSize = lotSize;
+                kept.CachedVoxelCameraOrientation = camera.Orientation();
+                kept.CachedVoxelBaseHeight = baseHeight;
+                kept.CachedVoxelHeights = heights;
+                kept.CachedVoxelStamps = *voxelStamps;
+            }
+        }
+    } else if (retain != nullptr) {
+        kept.CachedVoxelMap.reset();
+        kept.CachedVoxelLotSize = lotSize;
+        kept.CachedVoxelCameraOrientation = camera.Orientation();
+        kept.CachedVoxelBaseHeight = baseHeight;
+        kept.CachedVoxelHeights = heights;
+        kept.CachedVoxelStamps = std::vector<VoxelStamp>();
+    }
+
+    auto exported = std::make_shared<ExportedLotScene>();
+    exported->House = house;
+    exported->Width = sceneWidth;
+    exported->Height = sceneHeight;
+    exported->LotSize = lotSize;
+    exported->FloorDiagonals = floorDiagonals;
+    exported->TerrainHeights = TerrainHeights(lot, lotSize);
+    exported->CameraOrientation = camera.Orientation();
+    exported->OriginX = -shiftX;
+    exported->OriginY = -shiftY;
+    exported->WallMode = wallMode;
+    exported->RoofsVisible = roofsVisible;
+    exported->ViewLevel = viewLevel;
+    exported->Stories = std::clamp(std::max(storiesOverride ? *storiesOverride : Stories(lot, &world), LotGeometry::IsBasement(viewLevel) ? 1 : viewLevel), 1,
+                                   LotGeometry::MaxAboveGroundStories);
+    exported->Lighting = lighting;
+    exported->Textures = textures;
+    exported->Sprites = shiftedSpritesArray;
+    exported->SoundSources = soundSources;
+    exported->Terrain = shiftedTerrainArray;
+    exported->PlacementLift = placementLift;
+    exported->Meshes = shiftedMeshesArray;
+    exported->CensorRects = shiftedCensorsArray;
+    exported->Limitations = {"native engine scene"};
+    {
+        std::vector<std::string> sortedMissing;
+        for (const auto& name : missingResources) sortedMissing.push_back(name);
+        std::sort(sortedMissing.begin(), sortedMissing.end());
+        exported->MissingResources = std::move(sortedMissing);
+    }
+    exported->OverheadMap = overheadMap;
+    exported->OverheadFeedback = shiftedOverhead;
+    exported->SkillMeters = shiftedSkillMeters;
+    exported->VoxelMap = voxelMap;
+    exported->Scenery = scenery;
+    if (nonInteractiveIds.Count() != 0) {
+        exported->NonInteractiveObjectIds.emplace();
+        for (const int id : nonInteractiveIds) exported->NonInteractiveObjectIds->push_back(id);
+    }
+    exported->SceneryTypes = sceneryTypes;
+    exported->LotThumbnail = lotThumbnail;
+    if (hasThumbFootprint) {
+        exported->ThumbnailFootprintMinX = thumbFootprintMinX + shiftX;
+        exported->ThumbnailFootprintMaxX = thumbFootprintMaxX + shiftX;
+        exported->ThumbnailFootprintMaxY = thumbFootprintMaxY + shiftY;
+    }
+    if (!lotThumbnail) exported->RoofStories = RoofStories(lot, lotSize, Stories(lot, &world));
+    exported->OverhangLift = overhangLift;
+    exported->FloorRooms = viewFloorRooms;
+    exported->FloorLifts = floorLifts;
+    Lap("write");
+    if (retain != nullptr) {
+        kept.Textures = textures;
+        kept.BaseTextureCount = static_cast<int>(textures.size());
+        kept.SpriteTextures = spriteTextures;
+        kept.SpeechImageTextures = speechImageTextures;
+        kept.SpriteDepthTextures = spriteDepthTextures;
+        kept.FloorShadowTextures = floorShadowTextures;
+        Base::HashSet<std::string> mergedWritten;
+        if (previousWritten != nullptr && !prunedOldRevisionFiles) mergedWritten = *previousWritten;
+        for (const auto& [key, unused] : files) {
+            (void)unused;
+            mergedWritten.Add(key);
+        }
+        kept.Written = std::move(mergedWritten);
+        kept.Heights = heights;
+        kept.BaseHeight = baseHeight;
+        kept.Foundation = foundation;
+        kept.UpperFoundation = upperFoundation;
+        kept.CutawayMask = cutawayMask;
+        kept.WallAdjacentTiles = wallAdjacentTiles;
+        kept.ViewLevel = viewLevel;
+        kept.WallMode = wallMode;
+        kept.CameraOrientation = cameraOrientation;
+        kept.CutawayTile = cutawayTile;
+        kept.CutawayRooms = cutawayRooms == nullptr ? std::vector<std::uint16_t>() : *cutawayRooms;
+        kept.CutawaySim = cutawaySim;
+        kept.CutawayZoom = cutawayZoom;
+        kept.CutawayRaiseHoveredWalls = raiseHoveredWalls;
+        kept.ViewLevelWalls = viewLevelWalls;
+        kept.CutawayWallPairs = cutawayWallPairs;
+        kept.CutawayDiagonalTiles = cutawayDiagonalTiles;
+        kept.ObjectStyles = objectStyles;
+        kept.WallObjectKinds = wallObjectKinds;
+        kept.HasLiveObjects = hasLiveObjects;
+        kept.SpriteVariant = spriteVariant;
+        kept.SpriteModifier = spriteModifier;
+        if (modifiedSpriteIds != nullptr) kept.ModifiedSpriteObjectIds = *modifiedSpriteIds;
+        else kept.ModifiedSpriteObjectIds.reset();
+        if (spriteOverrides != nullptr) kept.SpriteOverrides = *spriteOverrides;
+        else kept.SpriteOverrides.reset();
+        kept.WallObjectIds = wallObjectIds;
+        kept.SavedDoors = savedDoors;
+        kept.ShiftX = shiftX;
+        kept.ShiftY = shiftY;
+        kept.DynamicShadowObjectIds = dynamicShadowIds;
+        kept.LastObjectPositions = nextObjectPositions ? *nextObjectPositions : Base::Dictionary<std::int16_t, std::tuple<int, int, int>>();
+        kept.Lot = lotShared;
+        kept.RoofsVisible = roofsVisible;
+        kept.StoriesOverride = storiesOverride;
+        kept.FanGroundKey = fanGroundKey;
+        kept.StairwellKey = stairwellKey;
+        kept.WallTextureIds = exportedWallTextures ? *exportedWallTextures : WallTextures{};
+        kept.WallJunctionTextures = exportedWallJunctionTextures ? *exportedWallJunctionTextures : decltype(Kept::WallJunctionTextures){};
+        kept.WallJunctionDepthTextures = exportedWallJunctionDepthTextures ? *exportedWallJunctionDepthTextures : decltype(Kept::WallJunctionDepthTextures){};
+        kept.WallDepthTextureIds = exportedWallDepthTextures ? *exportedWallDepthTextures : decltype(Kept::WallDepthTextureIds){};
+        kept.WallStripTextures = exportedWallStripTextures ? *exportedWallStripTextures : decltype(Kept::WallStripTextures){};
+        kept.WallSplitTextureIds = exportedWallSplitTextures ? *exportedWallSplitTextures : decltype(Kept::WallSplitTextureIds){};
+        kept.UnshiftedTerrain = unshiftedTerrain;
+        kept.ShiftedTerrainArray = shiftedTerrainArray;
+        kept.UnshiftedStaticMeshes = exportedStaticMeshes;
+        kept.ShiftedStaticMeshes = shiftedStaticMeshesArray;
+        kept.StaticMeshVertices = meshVertices;
+        kept.StaticMinX = staticMinX;
+        kept.StaticMaxX = staticMaxX;
+        kept.StaticMinY = staticMinY;
+        kept.StaticMaxY = staticMaxY;
+        kept.HasStaticBounds = true;
+        kept.HasCachedScenery = !lotThumbnail;
+        kept.CachedScenery = scenery;
+        kept.CachedSceneryTypes = sceneryTypes;
+        kept.WallSpriteStart = wallSpriteStart;
+        kept.WallSpriteCount = wallSpriteEnd - wallSpriteStart;
+        kept.NonWallBounds = nonWallBounds;
+        kept.WallsBound = wallsBound;
+        kept.Exported = exported;
+        retain->Revision = revision;
+        retain->KeptState = keptOwner;
+    }
+    if (inMemory) {
+        const std::shared_ptr<const ExportedLotScene> storedScene = exported;
+        InMemorySessionAssets::StoreScene<ExportedLotScene>(path, storedScene, [storedScene]() {
+            const std::string text = BuildJsonScene(*storedScene).ToString();
+            return Base::Bytes(text.begin(), text.end());
+        });
+        if (revision < 1000000) InMemorySessionAssets::PruneOldScenes(directory, revision - 3);
+    } else {
+        {
+            const std::string text = BuildJsonScene(*exported).ToString();
+            Base::WriteAllBytes(path, Base::ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+        }
+        if (revision > 3 && revision < 1000000) {
+            const std::string stale = Base::Path::Combine(directory, "scene-" + std::to_string(revision - 4) + ".json");
+            try {
+                Base::DeleteFile(stale);
+            } catch (...) {
+            }
+            if ((revision & 15) == 0) {
+                for (const auto& candidate : Base::Directory::EnumerateFiles(directory)) {
+                    const std::string fileName = Base::Path::GetFileName(candidate);
+                    if (fileName.rfind("scene-", 0) != 0 || fileName.size() < 5 || fileName.compare(fileName.size() - 5, 5, ".json") != 0) continue;
+                    const std::string name = Base::Path::GetFileNameWithoutExtension(candidate);
+                    if (name.size() <= 6) continue;
+                    char* end = nullptr;
+                    const std::string digits = name.substr(6);
+                    const long long oldRev = std::strtoll(digits.c_str(), &end, 10);
+                    if (end == digits.c_str() || *end != '\0') continue;
+                    if (oldRev < revision - 3) {
+                        try {
+                            Base::DeleteFile(candidate);
+                        } catch (...) {
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Lap("json");
+    if (ProfileEnabled) std::cerr << "Export phases (ms):" << lapText << std::endl;
+    return BuildResult(path);
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
