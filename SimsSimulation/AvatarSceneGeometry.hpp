@@ -4,6 +4,7 @@
 // registry. Written in slices (see docs/PROGRESS.md); the declarations of a slice are added with its code.
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -68,6 +69,7 @@ public:
     static std::shared_ptr<AvatarSceneGeometry> For(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
 
     bool HasHandPropMesh(std::uint32_t guid);
+    std::optional<std::string> ResolveSimCategorySuit(SimsEngine::Simulation::XPerson* person, char categoryPrefix, int bodyStringIndex);
     std::optional<Base::Vector3> HeadPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadPosition); }
     std::optional<Base::Vector3> HeadAttachmentPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadAttachmentPosition); }
     std::optional<Base::Vector3> HandPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HandPosition); }
@@ -166,13 +168,18 @@ public:
         std::unordered_map<const SimsEngine::Formats::Skeleton*, SkeletonMeshMap> SkeletonMaps;
     };
 
+    struct TickRoot {
+        std::int64_t Updates = 0;
+        float RootX = 0, RootY = 0, RootDirection = 0;
+        int Level = 0, ControlState = 0;
+    };
     struct PersonGeometryState {
         std::optional<Base::Vector3> HeadPosition, HeadAttachmentPosition, HandPosition, LeftHandPosition, PelvisPosition;
         std::optional<Base::Vector3> HeadSeekRegistration, HeadFakeRegistration, AvatarRootPosition;
         std::optional<float> AvatarRootDirection;
         std::optional<CensorBounds> Censor;
-        std::tuple<std::int64_t, float, float, float, int, int> LastTickRoot{};  // Updates, RootX, RootY, RootDirection, Level, ControlState
-        std::tuple<std::int64_t, float, float, float, int, int> PrevTickRoot{};
+        TickRoot LastTickRoot;
+        TickRoot PrevTickRoot;
     };
 
 private:
@@ -240,7 +247,25 @@ private:
                                                         SimsEngine::Simulation::XPerson* person);
     EffectiveParts ResolveEffectiveParts(SimsEngine::Simulation::XPerson* person, const std::vector<Pair>& parts);
 
-    // Slice 3 onward declares its members here.
+    // Slice 3: root transform, category suits and special outfit templates.
+    struct RootTransform {
+        float TileX = 0, TileY = 0, Altitude = 0, RootDirection = 0;
+    };
+    struct OutfitTemplate {
+        std::optional<std::string> BodyMesh, BodyTex, FallbackBodyMesh, FallbackBodyTex, HeadMesh, HeadTex, FallbackHeadMesh, FallbackHeadTex,
+            HandTex, FallbackHandTex;
+    };
+    RootTransform PrepareRootTransform(SimsEngine::Simulation::XPerson* person, int level, const std::function<float(float, float)>& elevation,
+                                       const LotCamera& camera, std::vector<PosedHeadMesh>* headMeshes,
+                                       const std::optional<Base::Vector3>& attachmentRoot, std::optional<float> inheritedRootDirection,
+                                       float subTickAlpha, std::int64_t updates);
+    std::optional<std::string> ResolveCategorySuit(const std::optional<std::vector<std::string>>& values, int index, char category, bool female,
+                                                   bool child, std::optional<int> fallbackIndex = std::nullopt);
+    static bool FitsWearer(const std::string& suit, char category, bool female, bool child);
+    static std::optional<OutfitTemplate> ResolveSpecialOutfitTemplate(int currentOutfit);
+    static OutfitTemplate RunwayTemplate(const std::string& name);
+
+    // Slice 4 onward declares its members here.
 
     std::recursive_mutex instanceLock_;
     std::string gameRoot_;
