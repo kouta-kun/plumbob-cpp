@@ -29,6 +29,8 @@ check() {
   fi
 }
 check text text
+check sort sort
+check leaf leaf
 if [[ -n "$game" ]]; then
   check game game "$game"
   check lots lots "$game"

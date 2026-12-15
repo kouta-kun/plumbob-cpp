@@ -1,6 +1,6 @@
 # C++ port progress
 
-Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-15.
+Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-15 (after SpriteArt).
 Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PLUGINS.md`. Rules: `PORTING.md`.
 
 ## How to verify
@@ -21,9 +21,12 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] SimsSimulation leaf classes: AtomicSaveCommitter, AutonomyHost, AvatarCoordinates, BitmapCodec,
   DirectPackOverlay, EntityTransform, FamilyBudget, LotCamera, MenuTextSources, NeighborhoodFamilies,
   Neighborhoods, SceneDepth, SceneLighting, SimCareerCatalog, TerrainColors, TravelFilter.
+- [x] `Base::DotNetSort` (exact copy of .NET's introsort for `List.Sort(Comparison)`), `Base::Zlib` (system zlib),
+  SpriteArt. New oracle modes `sort` and `leaf` (the `leaf` mode compiles simple C# SimsSimulation files straight
+  into the oracle project via `<Compile Include>`): both identical to the C#.
 
 ## Pending (in order)
-- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, AvatarAnimations, OutfitMesh, SpriteArt, SimPortrait,
+- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, AvatarAnimations, OutfitMesh, SimPortrait,
   HouseholdAppearance(+Preview), SimOutfits, SimAppearanceTransitionService).
 - [ ] SimsSimulation: scene exporters (SceneExporter.* 8 files, FanSeasonsGround, FloorArtworkChecks).
 - [ ] SimsSimulation: catalog pages and PanelImages, ObjectCatalog.

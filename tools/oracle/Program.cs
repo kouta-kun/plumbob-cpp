@@ -15,6 +15,8 @@ if (args[0] == "text") DumpText(output);
 else if (args[0] == "sound") SoundDump.Run(output, args[1], args[2], args[3]);
 else if (args[0] == "roofs") WorldDump.Coverage(output, args[1]);
 else if (args[0] == "world") WorldDump.Run(output, args[1]);
+else if (args[0] == "leaf") LeafDump.Run(output);
+else if (args[0] == "sort") MiscDump.Sort(output);
 else if (args[0] == "sim") SimDump.Run(output, args[1]);
 else if (args[0] == "content") ContentDump.Run(output, args[1]);
 else if (args[0] == "lots") LotDump.Run(output, args[1], openLazy);

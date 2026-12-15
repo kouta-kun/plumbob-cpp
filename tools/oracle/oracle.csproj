@@ -6,6 +6,14 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Leaf classes of SimsSimulation with no other dependencies are compiled straight into the oracle. -->
+    <Compile Include="../../plumbob-upstream/native/SimsSimulation/SpriteArt.cs" />
+    <Compile Include="../../plumbob-upstream/native/SimsSimulation/BitmapCodec.cs" />
+    <Compile Include="../../plumbob-upstream/native/SimsSimulation/LotCamera.cs" />
+    <Compile Include="../../plumbob-upstream/native/SimsSimulation/SceneDepth.cs" />
+    <Compile Include="../../plumbob-upstream/native/SimsSimulation/TerrainColors.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../plumbob-upstream/native/SimsEngine/SimsEngine.csproj" />
   </ItemGroup>
 </Project>

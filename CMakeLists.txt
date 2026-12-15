@@ -21,16 +21,18 @@ if(PLUMBOB_SANITIZE)
 endif()
 
 find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
 
 add_library(plumbob_base STATIC
   Base/File.cpp
   Base/Number.cpp
     Base/Json.cpp
+  Base/Zlib.cpp
   Base/Path.cpp
   Base/Text.cpp
   Base/TextTables.generated.cpp)
 target_include_directories(plumbob_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(plumbob_base PUBLIC Threads::Threads)
+target_link_libraries(plumbob_base PUBLIC Threads::Threads ZLIB::ZLIB)
 
 # One .cpp per C# file, under the same folder.
 file(GLOB_RECURSE SIMS_ENGINE_SOURCES CONFIGURE_DEPENDS SimsEngine/*.cpp)
@@ -42,7 +44,8 @@ add_library(sims_simulation STATIC ${SIMS_SIMULATION_SOURCES})
 target_link_libraries(sims_simulation PUBLIC sims_engine)
 
 add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
-    tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp)
+    tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp tools/oracle/misc_dump.cpp)
+target_link_libraries(sims_dump PRIVATE sims_simulation)
 target_link_libraries(sims_dump PRIVATE sims_engine)
 
 enable_testing()
