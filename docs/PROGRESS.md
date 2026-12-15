@@ -72,6 +72,8 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] SceneExporter.ThumbnailAo (`SceneExporter.ThumbnailAo.cpp`). ApplyWallSpriteAo/ApplyPropRootAo are checked by the
   `spriteparts` mode (now 3,328 lines, identical). **EmitThumbnailAmbientOcclusion (504 lines) has no oracle of its own**: it needs a
   SimulationWorld, so it is covered only once the `lotscene` mode runs `Build` with `lotThumbnail: true` (remember to include it).
+- [x] ResolveWallTexture (`SceneExporter.WallsAndGhosts.cpp`): `spriteparts` mode extended with 400 random wall textures (322 files, dynamic
+  wallpapers included); now 4,154 lines, identical.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

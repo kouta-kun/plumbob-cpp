@@ -28,6 +28,7 @@
 #include "SimsEngine/Formats/LotArray.hpp"
 #include "SimsEngine/Simulation/ObjectPosition.hpp"
 #include "SimsEngine/World/RoomMap.hpp"
+#include "SimsEngine/World/FloorCatalog.hpp"
 #include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsEngine/World/LotRoofCoverage.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
@@ -512,6 +513,15 @@ struct SceneExporter {
         const std::vector<float>& heights, float baseHeight, const std::function<bool(int, int)>& isInThumbnailLot,
         const RoofCoverageByLevel* roofGrids, const ShadowedObjectTiles& shadowedObjectTiles, std::vector<Texture>& textures,
         FileMap& files, std::vector<SceneSprite>& sprites, std::vector<Mesh>& meshes, MeshVertexList& meshVertices);
+
+    using WallTextureKey = std::tuple<std::uint16_t, const SimsEngine::Formats::IffFile*, std::uint16_t, std::uint16_t, int, bool, int, bool>;
+    using WallTextures = Base::Dictionary<WallTextureKey, int, TupleHash>;
+    static int ResolveWallTexture(const SimsEngine::Formats::IffFile* wallArtwork, const std::string& gameRoot,
+                                  const Base::Dictionary<std::uint16_t, std::string>& lotWallMap,
+                                  const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& dynamicWallEntries,
+                                  std::uint16_t pattern, const WallStyleArt& styleArt, int frame, bool down, int zoom,
+                                  std::vector<Texture>& textures, FileMap& files, WallTextures& wallTextures,
+                                  Base::HashSet<std::string>* missingResources, bool sealTop = false);
 
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);

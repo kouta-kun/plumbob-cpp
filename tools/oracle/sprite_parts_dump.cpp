@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "SimsEngine/Formats/FarArchive.hpp"
+#include "SimsEngine/World/FloorCatalog.hpp"
+#include "SimsEngine/World/WallpaperCatalog.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
 using namespace SimsEngine::Formats;
@@ -133,6 +135,47 @@ void DumpSpriteParts(const std::string& game) {
         const auto wall = SceneExporter::ApplyWallSpriteAo(pixels, w, h, left, right);
         const auto prop = SceneExporter::ApplyPropRootAo(pixels, w, h);
         Out("ao " + std::to_string(w) + " " + std::to_string(h) + " " + Digest(&wall) + " " + Digest(&prop));
+    }
+    const auto walls = SimsEngine::World::FloorCatalog::TryOpenCoreIff(game, "walls.iff");
+    Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry> dynamicWalls;
+    for (const auto& entry : SimsEngine::World::WallpaperCatalog::DynamicEntries(game)) dynamicWalls.TryAdd(entry.PatternId, entry);
+    std::vector<int> dynamicPatterns;
+    for (const auto& pair : dynamicWalls) dynamicPatterns.push_back(pair.first);
+    std::ranges::sort(dynamicPatterns);
+    if (dynamicPatterns.size() > 30) dynamicPatterns.resize(30);
+    Out(std::string("walls ") + (walls ? "open" : "none") + " dynamic " + std::to_string(dynamicWalls.Count()));
+    {
+        std::vector<SceneExporter::Texture> wallTextures;
+        SceneExporter::FileMap wallFiles;
+        SceneExporter::WallTextures wallCache;
+        Base::HashSet<std::string> wallMissing;
+        const Base::Dictionary<std::uint16_t, std::string> noMap;
+        for (int round = 0; round < 400; round++) {
+            int patternValue;
+            if (I(4) == 0 && !dynamicPatterns.empty())
+                patternValue = dynamicPatterns[static_cast<std::size_t>(I(static_cast<int>(dynamicPatterns.size())))];
+            else
+                patternValue = I(40);
+            const auto pattern = static_cast<std::uint16_t>(patternValue);
+            const auto style = SceneExporter::WallStyleArt::Base(static_cast<std::uint16_t>(1 + I(21)));
+            const int frame = I(5);
+            const int zoom = I(3);
+            const bool down = I(2) == 0;
+            const bool seal = I(2) == 0;
+            const int id = SceneExporter::ResolveWallTexture(walls.get(), game, noMap, dynamicWalls, pattern, style, frame, down, zoom,
+                                                             wallTextures, wallFiles, wallCache, &wallMissing, seal);
+            Out("wall " + std::to_string(pattern) + " " + std::to_string(style.BaseStyle) + " " + std::to_string(frame) + " " +
+                (down ? "True" : "False") + " " + std::to_string(zoom) + " " + (seal ? "True" : "False") + " -> " + std::to_string(id) +
+                " " + std::to_string(wallTextures.size()));
+        }
+        std::vector<std::string> missingSorted;
+        for (const auto& m : wallMissing) missingSorted.push_back(m);
+        std::ranges::sort(missingSorted);
+        for (const auto& m : missingSorted) Out("missing " + m);
+        std::vector<std::pair<std::string, SceneExporter::ByteArray>> sortedWall;
+        for (const auto& [name, bytes] : wallFiles) sortedWall.emplace_back(name, bytes);
+        std::ranges::sort(sortedWall, {}, &std::pair<std::string, SceneExporter::ByteArray>::first);
+        for (const auto& [name, bytes] : sortedWall) Out("wallfile " + name + " " + Digest(bytes.get()));
     }
     std::vector<SceneExporter::Texture> textures;
     SceneExporter::FileMap files;

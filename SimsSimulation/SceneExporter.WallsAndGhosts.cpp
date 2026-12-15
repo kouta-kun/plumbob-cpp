@@ -11,6 +11,7 @@
 #include "SimsEngine/World/LotFloors.hpp"
 #include "SimsEngine/World/LotRoadMarkings.hpp"
 #include "SimsEngine/World/LotWalls.hpp"
+#include "SimsEngine/World/WallpaperCatalog.hpp"
 #include "SimsSimulation/SceneDepth.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
@@ -348,6 +349,173 @@ int SceneExporter::SplitVerticalWallTexture(int leftTexture, int rightTexture, s
     const int result = static_cast<int>(textures.size());
     textures.push_back(Texture{name, width, height, "rgba"});
     splitTextures.Set(key, result);
+    return result;
+}
+
+int SceneExporter::ResolveWallTexture(const IffFile* wallArtwork, const std::string& gameRoot,
+                                      const Base::Dictionary<std::uint16_t, std::string>& lotWallMap,
+                                      const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& dynamicWallEntries,
+                                      std::uint16_t pattern, const WallStyleArt& styleArt, int frame, bool down, int zoom,
+                                      std::vector<Texture>& textures, FileMap& files, WallTextures& wallTextures,
+                                      Base::HashSet<std::string>* missingResources, bool sealTop) {
+    if (wallArtwork == nullptr) {
+        if (missingResources) missingResources->Add("GameData/walls.iff");
+        return -1;
+    }
+    const bool effectiveSealTop = sealTop && !down;
+    const WallTextureKey key{pattern, styleArt.File.get(), styleArt.SpriteBase, styleArt.BaseStyle, frame, down, zoom, effectiveSealTop};
+    int cached = 0;
+    if (wallTextures.TryGetValue(key, cached)) return cached;
+    const IffFile* patternFile;
+    std::uint16_t patternSpriteId;
+    std::shared_ptr<const IffFile> dynamicWallArt;  // keeps an opened wall file alive for the whole call
+    if (pattern >= 256 && pattern < 65534) {
+        std::string lotWallFile;
+        std::shared_ptr<const IffFile> mappedWall;
+        if (lotWallMap.TryGetValue(pattern, lotWallFile) &&
+            SimsEngine::World::WallpaperCatalog::TryOpenWallpaperIffByName(gameRoot, lotWallFile, mappedWall)) {
+            dynamicWallArt = mappedWall;
+        } else if (const auto* dynamicEntry = dynamicWallEntries.Find(pattern)) {
+            try {
+                dynamicWallArt = dynamicEntry->Open();
+            } catch (const std::exception&) {
+                dynamicWallArt = nullptr;
+            }
+        }
+        if (!dynamicWallArt) {
+            if (missingResources) missingResources->Add("wall:" + std::to_string(pattern) + ":resource");
+            patternFile = wallArtwork;
+            patternSpriteId = WallPatternId(0, zoom);
+        } else {
+            patternFile = dynamicWallArt.get();
+            patternSpriteId = zoom == 0 ? 1 : zoom == 2 ? 2049 : 1793;
+            if (patternFile->Find(ResourceType::Spr1, patternSpriteId) == nullptr) {
+                patternSpriteId = patternFile->Find(ResourceType::Spr1, 1793) != nullptr   ? std::uint16_t{1793}
+                                  : patternFile->Find(ResourceType::Spr1, 2049) != nullptr ? std::uint16_t{2049}
+                                  : patternFile->Find(ResourceType::Spr1, 1) != nullptr    ? std::uint16_t{1}
+                                                                                           : patternSpriteId;
+            }
+        }
+    } else {
+        patternFile = wallArtwork;
+        patternSpriteId = WallPatternId(pattern, zoom);
+    }
+    const IffChunk* patternChunk = patternFile->Find(ResourceType::Spr1, patternSpriteId);
+    if (patternChunk == nullptr) {
+        if (missingResources) missingResources->Add("wall:" + std::to_string(pattern) + ":zoom:" + std::to_string(zoom));
+        if (patternFile != wallArtwork || pattern != 0) {
+            patternFile = wallArtwork;
+            patternSpriteId = WallPatternId(0, zoom);
+            patternChunk = wallArtwork->Find(ResourceType::Spr1, patternSpriteId);
+        }
+        if (patternChunk == nullptr) return -1;
+    }
+    const IffFile* maskFile;
+    const IffChunk* maskChunk;
+    if (const IffFile* objectFile = styleArt.File.get()) {
+        // Object wall masks store 6 SPR# chunks: [up far/med/near, down far/med/near].
+        const std::uint16_t maskId = ResolveWallMaskId(styleArt, down, zoom);
+        const IffChunk* candidateMask = objectFile->Find(ResourceType::Spr1, maskId);
+        if (candidateMask == nullptr) {
+            if (missingResources)
+                missingResources->Add("wall:" + std::to_string(pattern) + ":object-style:" + std::to_string(styleArt.SpriteBase) +
+                                      ":zoom:" + std::to_string(zoom) + ":down:" + (down ? "True" : "False"));
+            const std::uint16_t fallbackMaskId = WallMaskId(1, down, zoom);
+            const IffChunk* fallbackMaskChunk = wallArtwork->Find(ResourceType::Spr1, fallbackMaskId);
+            if (fallbackMaskChunk == nullptr) return -1;
+            maskFile = wallArtwork;
+            maskChunk = fallbackMaskChunk;
+        } else {
+            maskFile = objectFile;
+            maskChunk = candidateMask;
+        }
+    } else {
+        std::uint16_t maskId = ResolveWallMaskId(styleArt, down, zoom);
+        const IffChunk* candidateMask = wallArtwork->Find(ResourceType::Spr1, maskId);
+        if (candidateMask == nullptr && down) {
+            maskId = WallMaskId(styleArt.BaseStyle, false, zoom);
+            candidateMask = wallArtwork->Find(ResourceType::Spr1, maskId);
+        }
+        if (candidateMask == nullptr) {
+            if (missingResources)
+                missingResources->Add("wall:" + std::to_string(pattern) + ":style:" + std::to_string(styleArt.BaseStyle) +
+                                      ":zoom:" + std::to_string(zoom));
+            return -1;
+        }
+        maskFile = wallArtwork;
+        maskChunk = candidateMask;
+    }
+    const auto patternSprite = CachedSprite(*patternFile, *patternChunk);
+    const auto maskSprite = CachedSprite(*maskFile, *maskChunk);
+    if (frame >= static_cast<int>(patternSprite->Frames().size()) || frame >= static_cast<int>(maskSprite->Frames().size())) {
+        if (missingResources)
+            missingResources->Add("wall:" + std::to_string(pattern) + ":style:" + std::to_string(styleArt.BaseStyle) +
+                                  ":zoom:" + std::to_string(zoom) + ":frame:" + std::to_string(frame));
+        return -1;
+    }
+    const IndexedFrame& art = patternSprite->Frames()[static_cast<std::size_t>(frame)];
+    const auto colors = PaletteFor(*patternFile, WallPaletteId(patternSprite->PaletteId()));
+    if (!colors || colors->empty()) {
+        if (missingResources) missingResources->Add("wall-palette:" + std::to_string(pattern));
+        return -1;
+    }
+    wallRgbaBytesCache.TrimIfNeeded(2048);
+    const auto rendered = wallRgbaBytesCache.GetOrAdd(
+        {patternFile, patternChunk->Id, maskFile, maskChunk->Id, frame, zoom, effectiveSealTop}, [&] {
+            const IndexedFrame& mask = maskSprite->Frames()[static_cast<std::size_t>(frame)];
+            int topPad = effectiveSealTop ? (zoom == 0 ? 1 : zoom == 2 ? 4 : 2) : 0;
+            const int extraTop = effectiveSealTop && frame == 3 ? topPad : 0;
+            if (effectiveSealTop && frame != 3 && zoom == 2) topPad++;
+            const int outHeight = art.Height + extraTop;
+            std::vector<std::uint8_t> buffer(static_cast<std::size_t>(art.Width) * outHeight * 4);
+            for (int py = 0; py < art.Height; py++)
+                for (int px = 0; px < art.Width; px++) {
+                    const int pixel = py * art.Width + px;
+                    if (!art.Opaque[static_cast<std::size_t>(pixel)]) continue;
+                    const int colorIndex = art.Indices[static_cast<std::size_t>(pixel)];
+                    const PaletteColor color = colorIndex < static_cast<int>(colors->size()) ? (*colors)[static_cast<std::size_t>(colorIndex)] : PaletteColor{};
+                    const int maskX = px * mask.Width / art.Width;
+                    const int maskY = py * mask.Height / art.Height;
+                    const bool visible = mask.Opaque[static_cast<std::size_t>(maskY * mask.Width + maskX)] != 0;
+                    const std::size_t at = static_cast<std::size_t>(((py + extraTop) * art.Width + px) * 4);
+                    buffer[at] = color.Red;
+                    buffer[at + 1] = color.Green;
+                    buffer[at + 2] = color.Blue;
+                    buffer[at + 3] = visible ? 255 : 0;
+                }
+            if (styleArt.File == nullptr && IsFenceStyle(styleArt.BaseStyle)) SoftenBakedRim(buffer, art.Width, outHeight);
+            if (topPad > 0) {
+                const int maxCeilingPy = extraTop + (zoom == 0 ? 11 : zoom == 2 ? 42 : 21);
+                for (int px = 0; px < art.Width; px++) {
+                    int topPy = -1;
+                    for (int py = 0; py < outHeight; py++) {
+                        if (buffer[static_cast<std::size_t>((py * art.Width + px) * 4 + 3)] != 0) {
+                            topPy = py;
+                            break;
+                        }
+                    }
+                    if (topPy <= 0 || topPy > maxCeilingPy) continue;
+                    const int fillStart = std::max(0, topPy - topPad);
+                    for (int py = fillStart; py < topPy; py++) {
+                        const std::size_t srcAt = static_cast<std::size_t>((std::min(2 * topPy - 1 - py, outHeight - 1) * art.Width + px) * 4);
+                        const std::size_t dstAt = static_cast<std::size_t>((py * art.Width + px) * 4);
+                        buffer[dstAt] = buffer[srcAt];
+                        buffer[dstAt + 1] = buffer[srcAt + 1];
+                        buffer[dstAt + 2] = buffer[srcAt + 2];
+                        buffer[dstAt + 3] = 255;
+                    }
+                }
+            }
+            return WallRgbaBytes{art.Width, outHeight, std::move(buffer)};
+        });
+    const std::string styleName = styleArt.File == nullptr ? std::to_string(styleArt.BaseStyle) : "obj" + std::to_string(styleArt.SpriteBase);
+    const std::string sealSuffix = effectiveSealTop ? "-s" : "";
+    const std::string name = "wall-" + std::to_string(pattern) + "-" + styleName + "-" + std::to_string(frame) + "-" +
+                             (down ? "down" : "up") + "-" + std::to_string(zoom) + sealSuffix + ".rgba";
+    files.Set(name, ByteArray(rendered, &rendered->Bytes));
+    const int result = static_cast<int>(textures.size());
+    textures.push_back(Texture{name, rendered->Width, rendered->Height, "rgba"});
+    wallTextures.Set(key, result);
     return result;
 }
 

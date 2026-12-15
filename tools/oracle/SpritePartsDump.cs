@@ -1,5 +1,6 @@
 using System.Reflection;
 using SimsEngine.Formats;
+using SimsEngine.World;
 using SimsSimulation;
 
 // ReadDgrpPart, GetPartRgbaBytes, GetPartDepthBytes, SoftenBakedRim and the architecture depth textures.
@@ -96,6 +97,29 @@ static class SpritePartsDump
             }
             var left = I(2) == 0; var right = I(2) == 0;
             o.WriteLine($"ao {w} {h} {Digest((byte[])wallAo.Invoke(null, [pixels, w, h, left, right])!)} {Digest((byte[])propAo.Invoke(null, [pixels, w, h])!)}");
+        }
+        var walls = FloorCatalog.TryOpenCoreIff(game, "walls.iff");
+        var dynamicWalls = new Dictionary<int, DynamicMaterialEntry>();
+        foreach (var entry in WallpaperCatalog.DynamicEntries(game)) dynamicWalls.TryAdd(entry.PatternId, entry);
+        var dynamicPatterns = dynamicWalls.Keys.OrderBy(k => k).Take(30).ToArray();
+        o.WriteLine($"walls {(walls is null ? "none" : "open")} dynamic {dynamicWalls.Count}");
+        {
+            var resolve = M("ResolveWallTexture");
+            var wallTextures = new List<SceneExporter.Texture>();
+            var wallFiles = new Dictionary<string, byte[]>();
+            var wallCache = new Dictionary<(ushort Pattern, IffFile? File, ushort SpriteBase, ushort BaseStyle, int Frame, bool Down, int Zoom, bool SealTop), int>();
+            var missing = new HashSet<string>(StringComparer.Ordinal);
+            for (var round = 0; round < 400; round++)
+            {
+                var pattern = (ushort)(I(4) == 0 && dynamicPatterns.Length > 0 ? dynamicPatterns[I(dynamicPatterns.Length)] : I(40));
+                var style = SceneExporter.WallStyleArt.Base((ushort)(1 + I(21)));
+                int frame = I(5), zoom = I(3);
+                bool down = I(2) == 0, seal = I(2) == 0;
+                var id = (int)resolve.Invoke(null, [walls, game, new Dictionary<ushort, string>(), dynamicWalls, pattern, style, frame, down, zoom, wallTextures, wallFiles, wallCache, missing, seal])!;
+                o.WriteLine($"wall {pattern} {style.BaseStyle} {frame} {down} {zoom} {seal} -> {id} {wallTextures.Count}");
+            }
+            foreach (var m in missing.OrderBy(m => m, StringComparer.Ordinal)) o.WriteLine($"missing {m}");
+            foreach (var pair in wallFiles.OrderBy(p => p.Key, StringComparer.Ordinal)) o.WriteLine($"wallfile {pair.Key} {Digest(pair.Value)}");
         }
         var arch = M("ResolveArchitectureDepthTexture");
         var textures = new List<SceneExporter.Texture>();
