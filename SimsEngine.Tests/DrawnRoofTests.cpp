@@ -5,13 +5,13 @@
 #include <utility>
 #include <vector>
 
+#include "SimsEngine/World/LotRoofCoverage.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
+#include "SimsEngine/World/RoofFootprint.hpp"
 #include "SimsEngine/World/RoofShade.hpp"
 #include "SimsEngine/World/RoofShapeMesh.hpp"
 #include "SimsEngine.Tests/ChunkBuilder.hpp"
 
-// DrawnRoofsCoverTheirFootprintAndEavesForShelter needs LotRoofCoverage; the L-shaped footprint, side strip and
-// front bay tests need RoofFootprint.
 using namespace SimsEngine::World;
 using SimsEngine::Formats::IffFile;
 using SimsEngine::Tests::ChunkBuilder;
@@ -87,6 +87,73 @@ void AssertTrim(const Vertices& trim, const DrawnRoof& roof, float depth) {
 }  // namespace
 
 TEST_SUITE("DrawnRoofTests") {
+    TEST_CASE("DrawnRoofsCoverTheirFootprintAndEavesForShelter") {
+        auto plan = LotRoofPlan::Read(EmptyLot());
+        plan.SetAuto(AutoRoofStyle::None);
+        plan.Add({1, 10, 12, 3, 2, RoofShape::Shed, 2});
+        const auto coverage = LotRoofCoverage::Build(plan.WriteTo(EmptyLot()), 1, {}).At(1);
+
+        CHECK_FALSE(coverage->Classic().has_value());
+        CHECK(coverage->HasShaped(24, 20));
+        CHECK(coverage->HasShaped(23, 19));
+        CHECK(coverage->HasShaped(28, 26));
+        CHECK_FALSE(coverage->HasShaped(29, 26));
+        CHECK_FALSE(coverage->HasShaped(24, 18));
+    }
+
+    TEST_CASE("LShapedFootprintRunsTheWingRidgeIntoTheMainRoof") {
+        constexpr int size = 16;
+        std::vector<bool> mask(size * size);
+        for (int y = 2; y < 6; y++)
+            for (int x = 2; x < 12; x++) mask[y * size + x] = true;
+        for (int y = 6; y < 12; y++)
+            for (int x = 2; x < 6; x++) mask[y * size + x] = true;
+
+        const auto cover = RoofFootprint::Cover(mask, size);
+
+        REQUIRE(cover.size() == 2);
+        CHECK(cover[0] == RoofFootprint::Rect{2, 2, 10, 4, 0});
+        CHECK(cover[1] == RoofFootprint::Rect{2, 4, 4, 8, 1});
+    }
+
+    TEST_CASE("NarrowSideStripGetsAParallelGableThatStaysBelowTheMainRidge") {
+        constexpr int size = 16;
+        std::vector<bool> mask(size * size);
+        for (int y = 2; y < 11; y++)
+            for (int x = 3; x < 6; x++) mask[y * size + x] = true;
+        for (int y = 2; y < 6; y++) mask[y * size + 2] = true;
+
+        const auto cover = RoofFootprint::Cover(mask, size);
+
+        REQUIRE(cover.size() == 2);
+        CHECK(cover[0] == RoofFootprint::Rect{3, 2, 3, 9, 1});
+        CHECK(cover[1] == RoofFootprint::Rect{2, 2, 1, 4, 1});
+    }
+
+    TEST_CASE("WideFrontBayCrossesIntoMainRoofAndUpperFloorNotchDoesNotSpawnAStub") {
+        constexpr int size = 16;
+        std::vector<bool> mask(size * size);
+        std::vector<bool> blocked(size * size);
+        for (int y = 8; y < 13; y++)
+            for (int x = 2; x < 9; x++) mask[y * size + x] = true;
+        for (int y = 6; y < 8; y++)
+            for (int x = 5; x < 9; x++) mask[y * size + x] = true;
+        for (int y = 2; y < 5; y++)
+            for (int x = 7; x < 12; x++) mask[y * size + x] = true;
+        mask[5 * size + 7] = true;
+        for (int x = 8; x < 12; x++) blocked[5 * size + x] = true;
+
+        const auto cover = RoofFootprint::Cover(mask, size, blocked);
+
+        REQUIRE(cover.size() == 3);
+        const auto contains = [&](const RoofFootprint::Rect& rect) {
+            return std::find(cover.begin(), cover.end(), rect) != cover.end();
+        };
+        CHECK(contains({2, 8, 7, 5, 0}));
+        CHECK(contains({7, 2, 5, 4, 0}));
+        CHECK(contains({5, 6, 4, 4, 1}));
+    }
+
     TEST_CASE("PlanRoundTripsThroughTheLotAndDisappearsWhenDefault") {
         const auto lot = EmptyLot();
         auto plan = LotRoofPlan::Read(lot);
