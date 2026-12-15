@@ -12,7 +12,7 @@ mkdir -p "$out"
 cmake -S "$cpp" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$build" --target sims_dump >/dev/null
 dotnet build "$here/oracle.csproj" -c Release --nologo -v quiet >/dev/null
-oracle="$here/bin/Release/net9.0/oracle.dll"
+oracle="$here/bin/Release/net9.0/SimsEngine.Tests.dll"
 
 status=0
 check() {
@@ -31,6 +31,7 @@ check() {
 check text text
 check sort sort
 check leaf leaf
+check scene scene
 if [[ -n "$game" ]]; then
   check game game "$game"
   check lots lots "$game"

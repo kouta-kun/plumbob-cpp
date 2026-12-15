@@ -53,6 +53,8 @@ void DumpWorld(const std::string& root);
 void DumpSim(const std::string& game);
 // anim_dump.cpp
 void DumpAnim(const std::string& game);
+// scene_dump.cpp
+void DumpScene();
 void DumpSort();
 void DumpLeaf();
 
@@ -739,6 +741,8 @@ int main(int argc, char** argv) {
         DumpLeaf();
     } else if (argc >= 2 && std::string(argv[1]) == "sort") {
         DumpSort();
+    } else if (argc >= 2 && std::string(argv[1]) == "scene") {
+        DumpScene();
     } else if (argc >= 3 && std::string(argv[1]) == "anim") {
         DumpAnim(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "sim") {

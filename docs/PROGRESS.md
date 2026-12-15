@@ -38,7 +38,17 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   hand-written `ToJson` in the C# member order, and the C# JsonNode edits map to Base::Json. AvatarSceneGeometry also
   needs FanSeasons/FanRainwear, SceneExporter.Vertex/VertexArena, PresentationCharacter and SHA-1. Plan: port
   SceneExporter.cs records + Vertex/VertexArena first, then AvatarSceneGeometry in three slices (~800 lines each).
-- Next: AvatarSceneGeometry (2.5k lines, the big one in the avatar group), then SimPortrait, HouseholdAppearance(+Preview),
+- [x] SceneExporter slice 1 (`SceneExporter.hpp/.cpp`): all scene record types with `ToJson` (C# property order, camelCase,
+  WhenWritingNull rules), wall/shadow/junction/slot helper functions, `Base::ToBase64`, `Json::RawString`,
+  `SceneLighting::ToJson`. New oracle mode `scene` (random records through the real C# serializer, 6.4k lines) identical.
+  The oracle assembly is now named `SimsEngine.Tests` (so it sees the internals of SimsEngine and SimsSimulation, both
+  referenced as projects); `compare.sh` uses `SimsEngine.Tests.dll`. The `<Compile Include>` trick is gone.
+  Still to do in SceneExporter.cs: PlacementGhost/WallPaintGhost (JsonNode edits, InMemorySessionAssets), speech buffers
+  (FarArchive), the shelter cache (needs Stories/ReadFloors/ReadWalls from other partials), ExportedLotScene,
+  CutawaySceneDelta, DirectAnimationMesh/Frame records.
+- Next: the other SceneExporter partials, in the order of what they need (Foundations 335, Roofs 319, Scenery 406,
+  SpriteModifiers 246, VoxelHull 701, ThumbnailAo 650, CutawayAndAnimation 885, WallsAndGhosts 1538, LotBuilder 4869),
+  then AvatarSceneGeometry (2.5k lines, the big one in the avatar group), then SimPortrait, HouseholdAppearance(+Preview),
   SimOutfits and SimAppearanceTransitionService. `AvatarAnimations::GetSharedIndex` / `ReadCatalog` are ready for them.
 - OutfitMesh is only used by the outfit authoring tool; port it with OutfitAuthor, not now.
 - Leaf C# files with no dependencies can be compiled into the oracle (`<Compile Include>` in `oracle.csproj`), which

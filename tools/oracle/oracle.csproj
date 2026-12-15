@@ -4,17 +4,12 @@
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- SimsEngine and SimsSimulation let the assembly of this name see their internals. -->
+    <AssemblyName>SimsEngine.Tests</AssemblyName>
+    <RootNamespace>Oracle</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Leaf classes of SimsSimulation with no other dependencies are compiled straight into the oracle. -->
-    <Compile Include="../../plumbob-upstream/native/SimsSimulation/SpriteArt.cs" />
-    <Compile Include="../../plumbob-upstream/native/SimsSimulation/BitmapCodec.cs" />
-    <Compile Include="../../plumbob-upstream/native/SimsSimulation/LotCamera.cs" />
-    <Compile Include="../../plumbob-upstream/native/SimsSimulation/SceneDepth.cs" />
-    <Compile Include="../../plumbob-upstream/native/SimsSimulation/TerrainColors.cs" />
-    <Compile Include="../../plumbob-upstream/native/SimsSimulation/AvatarAnimations.cs" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="../../plumbob-upstream/native/SimsEngine/SimsEngine.csproj" />
+    <ProjectReference Include="../../plumbob-upstream/native/SimsSimulation/SimsSimulation.csproj" />
   </ItemGroup>
 </Project>

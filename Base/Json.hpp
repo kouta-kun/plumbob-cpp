@@ -45,6 +45,8 @@ public:
     static Json Object(std::initializer_list<std::pair<std::string, Json>> members);
     // A number written exactly as given (it must be valid JSON number text).
     static Json RawNumber(std::string text);
+    // A string written without escaping (Utf8JsonWriter.WriteBase64StringValue: the text must need none).
+    static Json RawString(std::string text);
 
     // JsonDocument.Parse: throws JsonException.
     static Json Parse(std::string_view text);
@@ -99,6 +101,7 @@ private:
     void WriteValue(std::string& out, bool indented, int depth) const;
 
     Kind kind_ = Kind::Null;
+    bool unescaped_ = false;
     std::string text_;  // number text or string value
     std::vector<Json> items_;
     std::vector<std::pair<std::string, Json>> members_;

@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 
+#include "Base/Json.hpp"
 #include "SimsEngine/Simulation/WorldEntities.hpp"
 
 namespace SimsEngine::World {
@@ -53,6 +54,9 @@ struct SceneLighting {
         std::optional<std::vector<Light>> Lights;
         std::optional<std::vector<Window>> Windows;
     };
+    // The System.Text.Json output of the C# records (camelCase, nulls written).
+    static Base::Json ToJson(const RGB& value);
+    static Base::Json ToJson(const State& value);
     enum class FireLightKind { None = 0, Flame, Fireplace, Campfire, Torch, Candle };
 
     // 5 Sims 3D units above floor at 3 units per tile.

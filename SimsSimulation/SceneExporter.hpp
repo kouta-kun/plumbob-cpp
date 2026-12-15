@@ -1,0 +1,246 @@
+#pragma once
+
+// The scene exporter: turns the simulation and the lot files into the scene description the renderer draws.
+// The C# is one partial class over 11 files; here it is one struct whose functions are spread over
+// SceneExporter*.cpp the same way. The record types write themselves with ToJson in the C# property order, with
+// the System.Text.Json rules the C# attributes ask for (camelCase; "WhenWritingNull" members are left out when
+// empty, the others are written as null).
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <functional>
+#include <span>
+#include <tuple>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Base/Base64.hpp"
+#include "Base/Collections.hpp"
+#include "Base/Json.hpp"
+#include "SimsEngine/Content/ObjectRegistry.hpp"
+#include "SimsEngine/Formats/DrawGroup.hpp"
+#include "SimsEngine/Formats/IffFile.hpp"
+#include "SimsSimulation/LotCamera.hpp"
+#include "SimsSimulation/SceneLighting.hpp"
+
+namespace SimsSimulation {
+
+struct SceneExporter {
+    static constexpr int Size = 64;
+
+    struct Vertex {
+        float X = 0, Y = 0, Z = 0, U = 0, V = 0, Nx = 0, Ny = 0, Nz = 0;
+        Base::Json ToJson() const;
+    };
+    struct Texture {
+        std::string File;
+        int Width = 0;
+        int Height = 0;
+        std::string Encoding;
+        Base::Json ToJson() const;
+    };
+    struct WallSide {
+        int X = 0, Y = 0, Level = 0, Direction = 0, Cut = 0;
+        std::optional<int> Edge;
+        std::optional<int> Side;
+        Base::Json ToJson() const;
+    };
+    struct WallDepth {
+        int X = 0, Y = 0, Level = 0, Configuration = 0;
+        Base::Json ToJson() const;
+    };
+    struct WallJunction {
+        int X = 0, Y = 0, Level = 0, Flags = 0, Frame = 0;
+        bool Down = false;
+        bool Roofed = false;
+        Base::Json ToJson() const;
+    };
+    struct WaterSurface {
+        int Adjacency = 0;
+        std::uint16_t Sprite = 0;
+        std::vector<std::uint16_t> Corners;
+        Base::Json ToJson() const;
+    };
+    struct FloorSurface {
+        int X = 0, Y = 0;
+        std::uint16_t Pattern = 0;
+        int Half = 0;
+        int Level = 1;
+        std::optional<WaterSurface> Water;
+        Base::Json ToJson() const;
+    };
+    struct ZoomImage {
+        int Texture = 0;
+        float X = 0, Y = 0, Width = 0, Height = 0;
+        std::optional<int> DepthTexture;
+        Base::Json ToJson() const;
+    };
+    struct RoofSurface {
+        std::string Part;
+        std::uint32_t Style = 0;
+        float Pitch = 0;
+        std::string File;
+        Base::Json ToJson() const;
+    };
+    struct Mesh {
+        int Texture = 0;
+        int ObjectID = 0;
+        float Depth = 0;
+        std::vector<Vertex> Vertices;
+        int Level = 0;
+        std::optional<int> Room;
+        bool Unlit = false;
+        std::optional<FloorSurface> Floor;
+        std::optional<int> NearTexture;
+        std::optional<int> FarTexture;
+        std::optional<int> Layer;
+        std::optional<RoofSurface> Roof;
+        std::optional<int> Shadow;
+        std::optional<int> ShadowBrightness;
+        std::optional<ZoomImage> FloorShadow;
+        std::optional<ZoomImage> FloorShadowNear;
+        std::optional<ZoomImage> FloorShadowFar;
+        std::optional<std::vector<float>> Tint;
+        std::optional<bool> Indicator;
+        std::optional<bool> Raised;
+        std::optional<std::vector<int>> FoundationSide;
+        std::optional<std::vector<int>> FoundationTop;
+        Base::Json ToJson() const;
+    };
+    struct TerrainVertex {
+        float X = 0, Y = 0;
+        int R = 0, G = 0, B = 0, Dr = 0, Dg = 0, Db = 0, Grass = 0;
+        Base::Json ToJson() const;
+    };
+    struct WallStyleArt {
+        std::shared_ptr<const SimsEngine::Formats::IffFile> File;
+        std::uint16_t SpriteBase = 0;
+        std::uint16_t BaseStyle = 0;
+        static WallStyleArt Base(std::uint16_t style) { return {nullptr, 0, style}; }
+    };
+    struct CensorRect {
+        float X = 0, Y = 0, Width = 0, Height = 0, Depth = 0;
+        Base::Json ToJson() const;
+    };
+    struct SceneSprite {
+        int Texture = 0;
+        float X = 0, Y = 0;
+        int Width = 0, Height = 0;
+        bool Flip = false;
+        std::int16_t ObjectID = 0;
+        float Depth = 0;
+        int Layer = 0;
+        std::optional<int> DepthTexture;
+        std::optional<float> DepthNear;
+        std::optional<float> DepthFar;
+        std::optional<WallSide> Wall;
+        int Level = 1;
+        std::optional<int> Room;
+        std::optional<WallJunction> Junction;
+        std::optional<WallDepth> ArchitectureDepth;
+        std::optional<ZoomImage> Near;
+        std::optional<ZoomImage> Far;
+        std::optional<int> Shadow;
+        std::optional<int> ShadowBrightness;
+        std::optional<ZoomImage> FloorShadow;
+        std::optional<ZoomImage> FloorShadowNear;
+        std::optional<ZoomImage> FloorShadowFar;
+        std::optional<bool> HideAtFarZoom;
+        std::optional<bool> DynamicShadow;
+        Base::Json ToJson() const;
+    };
+    struct SoundSourceRecord {
+        std::int16_t ObjectID = 0;
+        int Level = 0;
+        float X = 0, Y = 0, Z = 0;
+        Base::Json ToJson() const;
+    };
+    struct OverheadMapRecord {
+        int Width = 0, Height = 0, SamplesPerTile = 0;
+        std::vector<std::uint8_t> Pixels;  // written as base64
+        Base::Json ToJson() const;
+    };
+    struct OverheadFeedbackRecord {
+        std::int16_t ObjectID = 0;
+        std::string Kind;
+        std::string Text;
+        std::uint32_t BackgroundRgb = 0, ForegroundRgb = 0;
+        int Delta = 0;
+        float X = 0, Y = 0;
+        int Level = 0, StackIndex = 0, RemainingTicks = 0;
+        Base::Json ToJson() const;
+    };
+    struct SkillMeterRecord {
+        std::int16_t ObjectID = 0;
+        int SpriteId = 0, ProgressTenths = 0;
+        float X = 0, Y = 0;
+        int Level = 0;
+        Base::Json ToJson() const;
+    };
+    struct SceneryType {
+        std::uint32_t Guid = 0;
+        std::string Name;
+        Base::Json ToJson() const;
+    };
+
+    // Wall, shadow and junction arithmetic with no dependencies on the world.
+    static constexpr float FlatDepthIncrement = 1.525f;
+    static constexpr std::uint16_t ScaffoldWallStyle = 0xff;
+    static const std::array<std::array<float, 5>, 21>& WallDepthConfig();
+    // (X, Y, Width, Height)
+    static const std::array<std::array<int, 4>, 4>& WallRectangles();
+    static const std::array<std::array<int, 4>, 4>& NearWallRectangles();
+    static const std::array<std::array<int, 4>, 4>& FarWallRectangles();
+    static constexpr std::pair<int, int> JunctionOrigin{2, 159};
+    static std::span<const std::uint8_t> JunctionFrames();
+
+    static std::uint16_t SelectedGraphic(std::uint16_t baseGraphic, std::int16_t graphicOffset) {
+        return static_cast<std::uint16_t>(baseGraphic + graphicOffset);
+    }
+    static int FacingFlag(int direction) { return 1 << (direction & 7); }
+    static const SimsEngine::Formats::DrawGroupImage* SelectedImage(const SimsEngine::Formats::DrawGroup& group,
+                                                                    int direction, int cameraOrientation, int zoom = 2);
+    static bool FrameHasPixels(int width, int height) { return width > 0 && height > 0; }
+    static bool HasFloorArtwork(std::uint16_t pattern) { return pattern != 0 && pattern != 0xff; }
+    static std::uint16_t WallMaskId(std::uint16_t wallStyle, bool down, int zoom = 1);
+    static std::uint16_t NormalizedWallStyle(std::uint16_t style);
+    static bool IsSolidWallStyle(int style);
+    static std::pair<int, int> DiagonalFacingSlotAndSide(int sourceDiag, int cameraOrientation);
+    static bool ShouldEmitWallJunction(int wallLevel, int viewLevel, const std::string& wallMode);
+    static WallStyleArt ResolveWallStyle(std::uint16_t style, const std::optional<WallStyleArt>& objectStyle);
+    static std::uint16_t ResolveWallMaskId(const WallStyleArt& styleArt, bool down, int zoom = 1);
+    static void PopulateTileJunctionFlags(std::vector<int>& junctions, int lotSize, int x, int y, std::uint8_t segments,
+                                          std::uint8_t styleSide0, std::uint8_t styleSide1,
+                                          std::optional<std::uint8_t> diagonalStyle = std::nullopt, int stride = Size,
+                                          const std::vector<bool>* cutawayMask = nullptr);
+    static std::uint16_t WallPatternId(std::uint16_t pattern, int zoom);
+    static int WallPaletteId(int paletteId) { return paletteId >= 0 && paletteId <= 65535 ? paletteId : 0; }
+    static int RuntimeSlotSpriteFrame(int scale, int animationFrame) { return 3 - scale + animationFrame * 3; }
+    static int RuntimeSlotOverlayFrame(int scale) { return 3 - scale; }
+    static std::pair<int, int> RuntimeSlotSpeechImagePosition(float renderX, float renderY, float slotZ, int width,
+                                                              int height, int scale = 2);
+    static std::pair<int, int> RuntimeSlotSpritePosition(float renderX, float renderY, float slotZ, int height,
+                                                         std::int16_t boundsLeft = 0, std::int16_t boundsTop = 0,
+                                                         int scale = 2);
+    static void KeySpeechBitmapTransparency(int width, int height, std::vector<std::uint8_t>& rgba, bool isPerson = false);
+
+    using PartKey = std::tuple<const SimsEngine::Formats::IffFile*, std::uint16_t, std::uint16_t>;
+    struct PartKeyHash {
+        std::size_t operator()(const PartKey& key) const {
+            return std::hash<const void*>()(std::get<0>(key)) * 31 + std::get<1>(key) * 65599u + std::get<2>(key);
+        }
+    };
+    using PartMap = Base::Dictionary<PartKey, std::shared_ptr<const SimsEngine::Content::ObjectEntry>, PartKeyHash>;
+    static std::optional<int> ShadowId(const SimsEngine::Content::ObjectEntry& entry, const PartMap& parts);
+    static bool ShadowMaskIsValid(int mask);
+    static std::array<int, 4> ShadowLookupValues(int mask);
+    static int RotateShadowId(int shadowId, int quarterTurns);
+    static float ShadowLookup(int type, float value);
+    static float EvaluateFloorShadowShade(std::span<const int> lookupTypes, float u, float v);
+    static std::vector<std::pair<int, int>> CutawayRectangle(const LotCamera& camera, int sourceX, int sourceY, int lotSize);
+    static int CutawayStoryPixels(int zoom);
+};
+
+}  // namespace SimsSimulation

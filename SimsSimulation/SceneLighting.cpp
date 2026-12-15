@@ -165,3 +165,48 @@ std::optional<SceneLighting::State> SceneLighting::Build(SimulationWorld& world,
 }
 
 }  // namespace SimsSimulation
+
+namespace SimsSimulation {
+
+Base::Json SceneLighting::ToJson(const RGB& value) {
+    return Base::Json::Object({{"r", value.R}, {"g", value.G}, {"b", value.B}});
+}
+
+Base::Json SceneLighting::ToJson(const State& value) {
+    auto rooms = Base::Json::Array();
+    for (const auto& room : value.Rooms)
+        rooms.Add(Base::Json::Object({{"id", room.Id},
+                                      {"outside", room.Outside},
+                                      {"ambient", room.Ambient},
+                                      {"daylight", room.Daylight},
+                                      {"r", room.R},
+                                      {"g", room.G},
+                                      {"b", room.B}}));
+    Base::Json lights;
+    if (value.Lights) {
+        lights = Base::Json::Array();
+        for (const auto& light : *value.Lights)
+            lights.Add(Base::Json::Object({{"x", light.X},
+                                           {"y", light.Y},
+                                           {"toward", light.Toward},
+                                           {"strength", light.Strength},
+                                           {"level", light.Level},
+                                           {"fire", light.Fire}}));
+    }
+    Base::Json windows;
+    if (value.Windows) {
+        windows = Base::Json::Array();
+        for (const auto& window : *value.Windows)
+            windows.Add(Base::Json::Object(
+                {{"x", window.X}, {"y", window.Y}, {"level", window.Level}, {"side", window.Side}}));
+    }
+    return Base::Json::Object({{"outside", ToJson(value.Outside)},
+                               {"rooms", std::move(rooms)},
+                               {"backdrop", ToJson(value.Backdrop)},
+                               {"minutes", value.Minutes},
+                               {"phase", value.Phase},
+                               {"lights", std::move(lights)},
+                               {"windows", std::move(windows)}});
+}
+
+}  // namespace SimsSimulation

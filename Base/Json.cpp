@@ -296,6 +296,12 @@ Json Json::Object(std::initializer_list<std::pair<std::string, Json>> members) {
     return json;
 }
 
+Json Json::RawString(std::string text) {
+    Json json(std::move(text));
+    json.unescaped_ = true;
+    return json;
+}
+
 Json Json::RawNumber(std::string text) {
     Json json;
     json.kind_ = Kind::Number;
@@ -448,7 +454,15 @@ void Json::WriteValue(std::string& out, bool indented, int depth) const {
         case Kind::True: out += "true"; break;
         case Kind::False: out += "false"; break;
         case Kind::Number: out += text_; break;
-        case Kind::String: WriteString(out, text_); break;
+        case Kind::String:
+            if (unescaped_) {
+                out += '"';
+                out += text_;
+                out += '"';
+            } else {
+                WriteString(out, text_);
+            }
+            break;
         case Kind::Array:
             out += '[';
             for (std::size_t i = 0; i < items_.size(); i++) {
