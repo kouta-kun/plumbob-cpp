@@ -13,6 +13,8 @@
 #include "SimsEngine/Formats/ObjectState.hpp"
 #include "SimsEngine/Formats/ObjectTypeTable.hpp"
 #include "SimsEngine/Simulation/LotGeometry.hpp"
+#include "SimsEngine/World/LotRoof.hpp"
+#include "SimsEngine/World/LotRoofGrid.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
 #include "SimsEngine/World/LotTiles.hpp"
@@ -1462,6 +1464,232 @@ SceneExporter::BuildResult SceneExporter::Build(
             }
         }
         Lap("walkorder");
+        totalLotStories = roofsVisible ? Stories(lot, &world) : 0;
+        if (roofsVisible && totalLotStories > 0) {
+            prebuiltRoofGrids.emplace();
+            const RoofGrid* upperRoof = nullptr;
+            for (int buildLevel = totalLotStories; buildLevel >= 1; buildLevel--) {
+                prebuiltRoofGrids->Set(buildLevel, LotRoofGrid::Build(lot, buildLevel, world.WalkOrder, upperRoof));
+                upperRoof = prebuiltRoofGrids->Find(buildLevel);
+            }
+            prebuiltRoofCoverage = LotRoofCoverage::Build(lot, totalLotStories, world.WalkOrder, &*prebuiltRoofGrids);
+        }
+        [[maybe_unused]] const auto IsJunctionCoveredByRoof = [&](const LotRoofCoverage* rGrid, int sx, int sy, int srcFlags) {
+            if (rGrid == nullptr || srcFlags == 0) return false;
+            const auto Cell = [&](int r, int c) {
+                return static_cast<std::uint32_t>(r) < static_cast<std::uint32_t>(rGrid->Size()) &&
+                       static_cast<std::uint32_t>(c) < static_cast<std::uint32_t>(rGrid->Size()) && rGrid->Has(r, c);
+            };
+            const bool nw = Cell(2 * sy - 1, 2 * sx - 1);
+            const bool ne = Cell(2 * sy - 1, 2 * sx);
+            const bool sw = Cell(2 * sy, 2 * sx - 1);
+            const bool se = Cell(2 * sy, 2 * sx);
+            if ((srcFlags & 1) != 0 && !(nw && ne)) return false;
+            if ((srcFlags & 2) != 0 && !(nw && sw)) return false;
+            if ((srcFlags & 4) != 0 && !(sw && se)) return false;
+            if ((srcFlags & 8) != 0 && !(ne && se)) return false;
+            if ((srcFlags & 16) != 0 && !nw) return false;
+            if ((srcFlags & 32) != 0 && !sw) return false;
+            if ((srcFlags & 64) != 0 && !se) return false;
+            if ((srcFlags & 128) != 0 && !ne) return false;
+            return true;
+        };
+        wallSpriteStart = static_cast<int>(sprites.size());
+        for (const int wallLevel : EntityTransform::DrawnLevels(viewLevel, buriedBasement)) {
+            std::optional<LotArray> ownLevelWalls;
+            if (wallLevel != viewLevel) ownLevelWalls = ReadWalls(lot, wallLevel);
+            const std::optional<LotArray>& wallsOpt = wallLevel == viewLevel ? viewLevelWalls : ownLevelWalls;
+            if (!wallsOpt) continue;
+            const LotArray* walls = &*wallsOpt;
+            std::shared_ptr<RoomMap> wallRooms;
+            world.LotRoomMaps.TryGetValue(wallLevel, wallRooms);
+            std::vector<int> upJunctions(static_cast<std::size_t>(Size * Size));
+            std::vector<int> topUpStorage;
+            const bool wallLevelBelowView = EntityTransform::Below(wallLevel, viewLevel);
+            if (wallLevelBelowView) topUpStorage.assign(static_cast<std::size_t>(Size * Size), 0);
+            std::vector<int>& topUpJunctions = wallLevelBelowView ? topUpStorage : upJunctions;
+            std::vector<int> downJunctions(static_cast<std::size_t>(Size * Size));
+            const bool levelForcedDown = wallMode == "down" && wallLevel == viewLevel;
+            const bool levelCutaway = wallMode == "cutaway" && wallLevel == viewLevel;
+            const int upperLevel = LotGeometry::OffsetLevel(wallLevel, 1);
+            std::optional<LotArray> ownUpperWalls;
+            if (wallLevelBelowView && upperLevel != viewLevel) ownUpperWalls = ReadWalls(lot, upperLevel);
+            const std::optional<LotArray>& upperWallsOpt = !wallLevelBelowView ? ownUpperWalls : upperLevel == viewLevel ? viewLevelWalls : ownUpperWalls;
+            const LotArray* upperWalls = upperWallsOpt ? &*upperWallsOpt : nullptr;
+            std::optional<std::vector<std::uint16_t>> upperFloors;
+            if (wallLevelBelowView) upperFloors = ReadFloors(lot, upperLevel);
+            const bool upperForcedDown = wallMode == "down" && upperLevel == viewLevel;
+            const bool upperCutaway = wallMode == "cutaway" && upperLevel == viewLevel;
+            const auto IsDoorEdge = [&](int ownerX, int ownerY, int side, std::uint16_t storedStyle) {
+                int kind = 0;
+                wallObjectKinds.TryGetValue({wallLevel, ownerX, ownerY, side}, kind);
+                return kind == 1 || (!hasLiveObjects && (storedStyle == 3 || storedStyle == 5 || storedStyle == 6 || storedStyle == 15 || storedStyle == 23));
+            };
+            const auto IsUpperDoorEdge = [&](int ownerX, int ownerY, int side, std::uint16_t storedStyle) {
+                int kind = 0;
+                wallObjectKinds.TryGetValue({upperLevel, ownerX, ownerY, side}, kind);
+                return kind == 1 || (!hasLiveObjects && (storedStyle == 3 || storedStyle == 5 || storedStyle == 6 || storedStyle == 15 || storedStyle == 23));
+            };
+            const auto UpperFloorTouchesSide = [&](int tx, int ty, int edgeSide) -> bool {
+                if (!upperFloors || static_cast<std::uint32_t>(tx) >= static_cast<std::uint32_t>(lotSize) ||
+                    static_cast<std::uint32_t>(ty) >= static_cast<std::uint32_t>(lotSize))
+                    return false;
+                const auto& uf = *upperFloors;
+                const int uDiag = upperWalls != nullptr && tx < upperWalls->Rows() && ty < upperWalls->Width() ? upperWalls->Element(tx, ty)[0] & 0x30 : 0;
+                if (uDiag == 0x20) {
+                    const auto wTile = upperWalls->Element(tx, ty);
+                    const std::uint16_t basePat = uf[static_cast<std::size_t>(tx * Size + ty)] == 255 ? std::uint16_t{0} : uf[static_cast<std::size_t>(tx * Size + ty)];
+                    const std::uint16_t diagA = WallStyle0(wTile);
+                    const std::uint16_t diagB = WallPattern(wTile, 4);
+                    const std::uint16_t pat1 = diagA == 0 && diagB == 0 ? basePat : diagB;
+                    const std::uint16_t pat2 = diagA == 0 && diagB == 0 ? basePat : diagA;
+                    switch (edgeSide) {
+                        case 0: case 3: return HasFloorArtwork(pat2);
+                        case 1: case 2: return HasFloorArtwork(pat1);
+                        default: return HasFloorArtwork(pat1) || HasFloorArtwork(pat2);
+                    }
+                }
+                if (uDiag == 0x10) {
+                    const auto wTile = upperWalls->Element(tx, ty);
+                    const std::uint16_t basePat = uf[static_cast<std::size_t>(tx * Size + ty)] == 255 ? std::uint16_t{0} : uf[static_cast<std::size_t>(tx * Size + ty)];
+                    const std::uint16_t diagA = WallStyle0(wTile);
+                    const std::uint16_t diagB = WallPattern(wTile, 4);
+                    const std::uint16_t pat3 = diagA == 0 && diagB == 0 ? basePat : diagA;
+                    const std::uint16_t pat4 = diagA == 0 && diagB == 0 ? basePat : diagB;
+                    switch (edgeSide) {
+                        case 0: case 1: return HasFloorArtwork(pat3);
+                        case 2: case 3: return HasFloorArtwork(pat4);
+                        default: return HasFloorArtwork(pat3) || HasFloorArtwork(pat4);
+                    }
+                }
+                return HasFloorArtwork(uf[static_cast<std::size_t>(tx * Size + ty)]);
+            };
+            const auto CoveredByUpperSide0 = [&](int x, int y) -> bool {
+                if (!EntityTransform::Below(wallLevel, viewLevel)) return false;
+                if (upperWalls != nullptr && x < upperWalls->Rows() && y < upperWalls->Width()) {
+                    const auto uTile = upperWalls->Element(x, y);
+                    const std::uint16_t uStyle0 = WallStyle0(uTile);
+                    if ((uTile[0] & 1) != 0 && NormalizedWallStyle(uStyle0) == 1 &&
+                        !((upperForcedDown || (upperCutaway && IsCutawayPair(x, y, x - 1, y))) && IsUpperDoorEdge(x, y, 0, uStyle0)))
+                        return true;
+                }
+                return UpperFloorTouchesSide(x, y, 0) || UpperFloorTouchesSide(x - 1, y, 2);
+            };
+            const auto CoveredByUpperSide1 = [&](int x, int y) -> bool {
+                if (!EntityTransform::Below(wallLevel, viewLevel)) return false;
+                if (upperWalls != nullptr && x < upperWalls->Rows() && y < upperWalls->Width()) {
+                    const auto uTile = upperWalls->Element(x, y);
+                    const std::uint16_t uStyle1 = WallStyle1(uTile);
+                    if ((uTile[0] & 2) != 0 && NormalizedWallStyle(uStyle1) == 1 &&
+                        !((upperForcedDown || (upperCutaway && IsCutawayPair(x, y, x, y - 1))) && IsUpperDoorEdge(x, y, 1, uStyle1)))
+                        return true;
+                }
+                return UpperFloorTouchesSide(x, y, 1) || UpperFloorTouchesSide(x, y - 1, 3);
+            };
+            std::optional<Base::HashSet<std::tuple<int, int, int>, TupleHash>> gableWallEdges;
+            if (roofsVisible && prebuiltRoofCoverage) {
+                std::shared_ptr<LotRoofCoverage> wallLevelRoofCoverage;
+                if (prebuiltRoofCoverage->TryGetValue(wallLevel, wallLevelRoofCoverage) && !wallLevelRoofCoverage->Roofs().empty()) {
+                    const float wallLevelPitch = LotRoof::Read(lot).Pitch();
+                    gableWallEdges.emplace();
+                    for (const DrawnRoof& roof : wallLevelRoofCoverage->Roofs()) {
+                        if (roof.Shape == RoofShape::Dormer) continue;
+                        for (const auto& face : wallLevelRoofCoverage->Shape(roof, wallLevelPitch).Walls) {
+                            if (face.Vertices.empty()) continue;
+                            if (face.OutwardX != 0)
+                                for (int along = face.From; along < face.To; along++) gableWallEdges->Add({0, face.Line, along});
+                            else if (face.OutwardY != 0)
+                                for (int along = face.From; along < face.To; along++) gableWallEdges->Add({1, along, face.Line});
+                        }
+                    }
+                }
+            }
+            const auto CoveredByGableSide = [&](int side, int x, int y) { return gableWallEdges && gableWallEdges->Contains({side, x, y}); };
+            const auto CoveredByUpperDiagonal = [&](int x, int y, int diag) -> bool {
+                if (!EntityTransform::Below(wallLevel, viewLevel)) return false;
+                if (upperWalls != nullptr && x < upperWalls->Rows() && y < upperWalls->Width()) {
+                    const auto uTile = upperWalls->Element(x, y);
+                    const std::uint16_t uStyle1 = WallStyle1(uTile);
+                    if ((uTile[0] & 0x30) == diag && IsSolidWallStyle(uStyle1) &&
+                        !((upperForcedDown || (upperCutaway && cutawayMask && (*cutawayMask)[static_cast<std::size_t>(y * lotSize + x)])) &&
+                          IsUpperDoorEdge(x, y, 1, uStyle1)))
+                        return true;
+                }
+                return UpperFloorTouchesSide(x, y, 4);
+            };
+            const auto UpperWallMeetsVertex = [&](int vx, int vy) -> bool {
+                if (upperWalls == nullptr) return false;
+                const auto Segments = [&](int tx, int ty) -> int {
+                    return tx >= 0 && ty >= 0 && tx < upperWalls->Rows() && ty < upperWalls->Width() && tx < lotSize && ty < lotSize
+                               ? upperWalls->Element(tx, ty)[0]
+                               : 0;
+                };
+                return (Segments(vx, vy) & 0x23) != 0 || (Segments(vx, vy - 1) & 0x11) != 0 || (Segments(vx - 1, vy) & 0x12) != 0 ||
+                       (Segments(vx - 1, vy - 1) & 0x20) != 0;
+            };
+            Lap("wallsLevel");
+            for (int y = 0; y < lotSize; y++)
+                for (int x = 0; x < lotSize; x++) {
+                    if (x >= walls->Rows() || y >= walls->Width()) continue;
+                    const auto tile = walls->Element(x, y);
+                    const int segments = tile[0];
+                    if (wallLevel == viewLevel && segments != 0) MarkCutawaySensitiveNeighborhood(x, y);
+                    if (segments == 0) continue;
+
+                    const std::uint16_t style0 = WallStyle0(tile);
+                    const std::uint16_t style1 = WallStyle1(tile);
+                    if ((segments & 1) != 0 && NormalizedWallStyle(style0) == 1 && (IsInThumbnailLot(x, y) || IsInThumbnailLot(x - 1, y))) {
+                        if (wallLevel == viewLevel && x > 0) cutawayWallPairs->emplace_back(x, y, x - 1, y);
+                        const bool segDown = levelForcedDown || (levelCutaway && IsCutawayPair(x, y, x - 1, y));
+                        if (!segDown || !IsDoorEdge(x, y, 0, style0)) {
+                            std::vector<int>& targetJunctions = segDown ? downJunctions : upJunctions;
+                            targetJunctions[static_cast<std::size_t>(y * Size + x)] |= 4;
+                            if (y + 1 < lotSize) targetJunctions[static_cast<std::size_t>((y + 1) * Size + x)] |= 1;
+                            if (!segDown && &topUpJunctions != &upJunctions && !CoveredByUpperSide0(x, y) && !CoveredByGableSide(0, x, y)) {
+                                topUpJunctions[static_cast<std::size_t>(y * Size + x)] |= 4;
+                                if (y + 1 < lotSize) topUpJunctions[static_cast<std::size_t>((y + 1) * Size + x)] |= 1;
+                            }
+                        }
+                    }
+                    if ((segments & 2) != 0 && NormalizedWallStyle(style1) == 1 && (IsInThumbnailLot(x, y) || IsInThumbnailLot(x, y - 1))) {
+                        if (wallLevel == viewLevel && y > 0) cutawayWallPairs->emplace_back(x, y, x, y - 1);
+                        const bool segDown = levelForcedDown || (levelCutaway && IsCutawayPair(x, y, x, y - 1));
+                        if (!segDown || !IsDoorEdge(x, y, 1, style1)) {
+                            std::vector<int>& targetJunctions = segDown ? downJunctions : upJunctions;
+                            targetJunctions[static_cast<std::size_t>(y * Size + x)] |= 8;
+                            if (x + 1 < lotSize) targetJunctions[static_cast<std::size_t>(y * Size + x + 1)] |= 2;
+                            if (!segDown && &topUpJunctions != &upJunctions && !CoveredByUpperSide1(x, y) && !CoveredByGableSide(1, x, y)) {
+                                topUpJunctions[static_cast<std::size_t>(y * Size + x)] |= 8;
+                                if (x + 1 < lotSize) topUpJunctions[static_cast<std::size_t>(y * Size + x + 1)] |= 2;
+                            }
+                        }
+                    }
+
+                    const int diag = segments & 0x30;
+                    if ((diag == 0x20 || diag == 0x10) && IsSolidWallStyle(style1) && IsInThumbnailLot(x, y)) {
+                        if (wallLevel == viewLevel) cutawayDiagonalTiles->emplace_back(x, y);
+                        const bool diagDown = levelForcedDown || (levelCutaway && cutawayMask && (*cutawayMask)[static_cast<std::size_t>(y * lotSize + x)]);
+                        if (!diagDown || !IsDoorEdge(x, y, 1, style1)) {
+                            std::vector<int>& targetJunctions = diagDown ? downJunctions : upJunctions;
+                            if (diag == 0x20) {
+                                targetJunctions[static_cast<std::size_t>(y * Size + x)] |= 64;
+                                if (x + 1 < lotSize && y + 1 < lotSize) targetJunctions[static_cast<std::size_t>((y + 1) * Size + x + 1)] |= 16;
+                                if (!diagDown && &topUpJunctions != &upJunctions && !CoveredByUpperDiagonal(x, y, diag)) {
+                                    topUpJunctions[static_cast<std::size_t>(y * Size + x)] |= 64;
+                                    if (x + 1 < lotSize && y + 1 < lotSize) topUpJunctions[static_cast<std::size_t>((y + 1) * Size + x + 1)] |= 16;
+                                }
+                            } else {
+                                if (x + 1 < lotSize) targetJunctions[static_cast<std::size_t>(y * Size + x + 1)] |= 32;
+                                if (y + 1 < lotSize) targetJunctions[static_cast<std::size_t>((y + 1) * Size + x)] |= 128;
+                                if (!diagDown && &topUpJunctions != &upJunctions && !CoveredByUpperDiagonal(x, y, diag)) {
+                                    if (x + 1 < lotSize) topUpJunctions[static_cast<std::size_t>(y * Size + x + 1)] |= 32;
+                                    if (y + 1 < lotSize) topUpJunctions[static_cast<std::size_t>((y + 1) * Size + x)] |= 128;
+                                }
+                            }
+                        }
+                    }
+                }
+            Lap("wallTiles");
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
