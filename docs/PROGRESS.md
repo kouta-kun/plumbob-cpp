@@ -27,17 +27,19 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] `Base::DotNetSort` (exact copy of .NET's introsort for `List.Sort(Comparison)`), `Base::Zlib` (system zlib),
   SpriteArt. New oracle modes `sort` and `leaf` (the `leaf` mode compiles simple C# SimsSimulation files straight
   into the oracle project via `<Compile Include>`): both identical to the C#.
+- [x] `Base::Sha256`, and AvatarAnimations (catalog of every BCF/CMX clip, root motion, sound events, the animation
+  tables Populate fills). The C# weak per-registry caches are dropped (only the content-keyed ones are kept); work
+  is sequential instead of Parallel.For. New oracle mode `anim` (169k lines: every clip, table and walk) identical.
 
 ## Notes for the next task
-- Next: AvatarAnimations (596 lines). It needs a SHA-256 in `Base` (also needed by the plugin host and save code)
-  and ConditionalWeakTable caches
-  (use a map keyed by the registry pointer, cleared when the registry dies).
+- Next: AvatarSceneGeometry (2.5k lines, the big one in the avatar group), then SimPortrait, HouseholdAppearance(+Preview),
+  SimOutfits and SimAppearanceTransitionService. `AvatarAnimations::GetSharedIndex` / `ReadCatalog` are ready for them.
 - OutfitMesh is only used by the outfit authoring tool; port it with OutfitAuthor, not now.
 - Leaf C# files with no dependencies can be compiled into the oracle (`<Compile Include>` in `oracle.csproj`), which
   makes a differential test cheap.
 
 ## Pending (in order)
-- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, AvatarAnimations, SimPortrait,
+- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, SimPortrait,
   HouseholdAppearance(+Preview), SimOutfits, SimAppearanceTransitionService).
 - [ ] SimsSimulation: scene exporters (SceneExporter.* 8 files, FanSeasonsGround, FloorArtworkChecks).
 - [ ] SimsSimulation: catalog pages and PanelImages, ObjectCatalog.

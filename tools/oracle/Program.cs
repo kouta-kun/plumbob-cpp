@@ -17,6 +17,7 @@ else if (args[0] == "roofs") WorldDump.Coverage(output, args[1]);
 else if (args[0] == "world") WorldDump.Run(output, args[1]);
 else if (args[0] == "leaf") LeafDump.Run(output);
 else if (args[0] == "sort") MiscDump.Sort(output);
+else if (args[0] == "anim") AnimDump.Run(output, args[1]);
 else if (args[0] == "sim") SimDump.Run(output, args[1]);
 else if (args[0] == "content") ContentDump.Run(output, args[1]);
 else if (args[0] == "lots") LotDump.Run(output, args[1], openLazy);

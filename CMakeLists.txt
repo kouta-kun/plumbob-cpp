@@ -45,7 +45,7 @@ add_library(sims_simulation STATIC ${SIMS_SIMULATION_SOURCES})
 target_link_libraries(sims_simulation PUBLIC sims_engine)
 
 add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
-    tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp tools/oracle/misc_dump.cpp)
+    tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp tools/oracle/misc_dump.cpp tools/oracle/anim_dump.cpp)
 target_link_libraries(sims_dump PRIVATE sims_simulation)
 target_link_libraries(sims_dump PRIVATE sims_engine)
 

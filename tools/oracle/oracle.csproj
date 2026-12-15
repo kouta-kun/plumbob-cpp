@@ -12,6 +12,7 @@
     <Compile Include="../../plumbob-upstream/native/SimsSimulation/LotCamera.cs" />
     <Compile Include="../../plumbob-upstream/native/SimsSimulation/SceneDepth.cs" />
     <Compile Include="../../plumbob-upstream/native/SimsSimulation/TerrainColors.cs" />
+    <Compile Include="../../plumbob-upstream/native/SimsSimulation/AvatarAnimations.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../plumbob-upstream/native/SimsEngine/SimsEngine.csproj" />
