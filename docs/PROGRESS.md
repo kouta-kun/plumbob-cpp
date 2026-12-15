@@ -74,6 +74,9 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   SimulationWorld, so it is covered only once the `lotscene` mode runs `Build` with `lotThumbnail: true` (remember to include it).
 - [x] ResolveWallTexture (`SceneExporter.WallsAndGhosts.cpp`): `spriteparts` mode extended with 400 random wall textures (322 files, dynamic
   wallpapers included); now 4,154 lines, identical.
+- [x] Shelter cache, roof coverage queries, architecture fingerprint, lot FLRm/WALm material maps, PackVertices, artwork caches,
+  speech-buffer check (`SceneExporter.Shelter.cpp`): new `shelter` oracle mode over all 81 houses (730 lines) identical. Pitfall again:
+  the shelter and fingerprint caches key on `IffFile` addresses, so callers must keep lot files alive.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

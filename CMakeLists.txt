@@ -47,7 +47,7 @@ target_link_libraries(sims_simulation PUBLIC sims_engine)
 
 add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
     tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp tools/oracle/misc_dump.cpp tools/oracle/anim_dump.cpp tools/oracle/scene_dump.cpp tools/oracle/foundation_dump.cpp tools/oracle/roof_dump.cpp
-    tools/oracle/cutaway_dump.cpp tools/oracle/sprite_parts_dump.cpp tools/oracle/voxel_dump.cpp)
+    tools/oracle/cutaway_dump.cpp tools/oracle/sprite_parts_dump.cpp tools/oracle/voxel_dump.cpp tools/oracle/shelter_dump.cpp)
 target_link_libraries(sims_dump PRIVATE sims_simulation)
 target_link_libraries(sims_dump PRIVATE sims_engine)
 

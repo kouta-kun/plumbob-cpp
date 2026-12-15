@@ -514,6 +514,63 @@ struct SceneExporter {
         const RoofCoverageByLevel* roofGrids, const ShadowedObjectTiles& shadowedObjectTiles, std::vector<Texture>& textures,
         FileMap& files, std::vector<SceneSprite>& sprites, std::vector<Mesh>& meshes, MeshVertexList& meshVertices);
 
+    // The roof/floor/wall data the shelter queries need, kept per lot file (the C# ConditionalWeakTable).
+    struct ShelterCacheEntry {
+        const SimsEngine::Formats::IffFile* Lot = nullptr;
+        std::uint64_t Fingerprint = 0;
+        int StoriesCount = 0;
+        std::vector<std::vector<std::uint16_t>> Floors;
+        std::vector<std::optional<SimsEngine::Formats::LotArray>> Walls;
+        std::vector<std::shared_ptr<SimsEngine::World::LotRoofCoverage>> Roofs;
+        std::vector<std::shared_ptr<SimsEngine::World::RoomMap>> Rooms;
+        std::vector<std::optional<std::set<std::uint16_t>>> RoofableRooms;
+        std::optional<OverheadMapRecord> CachedOverheadMap;
+        int CachedOverheadLotSize = 0;
+        float CachedOverheadBaseHeight = 0;
+    };
+
+    struct ShelterQuery {
+        ShelterQuery() = default;
+        ShelterQuery(std::shared_ptr<const ShelterCacheEntry> cache, int lotSize) : cache_(std::move(cache)), lotSize_(lotSize) {}
+        bool IsSheltered(SimsEngine::Simulation::ObjectPosition position) const;
+
+    private:
+        std::shared_ptr<const ShelterCacheEntry> cache_;
+        int lotSize_ = 0;
+    };
+
+    static std::uint64_t HashLotArchitecture(const SimsEngine::Formats::IffFile& lot);
+    static std::uint64_t LotArchitectureFingerprint(const SimsEngine::Formats::IffFile& lot);
+    static std::uint64_t ArchitectureFingerprint(const SimsEngine::Formats::IffFile& lot, SimsEngine::Simulation::SimulationWorld& world);
+    static std::shared_ptr<ShelterCacheEntry> GetShelterCache(const SimsEngine::Formats::IffFile& lot,
+                                                              SimsEngine::Simulation::SimulationWorld& world);
+    static ShelterQuery CaptureShelterQuery(const SimsEngine::Formats::IffFile* lot, SimsEngine::Simulation::SimulationWorld& world, int lotSize);
+    static bool IsShelteredAt(const SimsEngine::Formats::IffFile* lot, SimsEngine::Simulation::SimulationWorld& world, int lotSize,
+                              SimsEngine::Simulation::ObjectPosition position);
+    static bool IsDirectRoofedAt(const ShelterCacheEntry& cache, int rLevel, float worldTileX, float worldTileY);
+    static bool IsRoofFootprintAt(const ShelterCacheEntry& cache, int rLevel, float worldTileX, float worldTileY);
+    static bool OutsideDiagonalWall(const ShelterCacheEntry& cache, int level, int tx, int ty, int wx16, int wy16);
+    static bool IsCoveredSubtile(const ShelterCacheEntry& cache, int level, int tx, int ty, float fx, float fy);
+    static std::uint16_t FloorPatternAt(const std::vector<std::uint16_t>& floors, const std::optional<SimsEngine::Formats::LotArray>& walls,
+                                        int tx, int ty, float fx, float fy);
+    static bool HasUpperFloorAt(const std::vector<std::uint16_t>& floors, const std::optional<SimsEngine::Formats::LotArray>& walls,
+                                int tx, int ty, float fx, float fy);
+    static bool HasPavedNonRoadFloorAt(const std::vector<std::uint16_t>& floors, const std::optional<SimsEngine::Formats::LotArray>& walls,
+                                       int tx, int ty, float fx, float fy);
+
+    // Lot FLRm / WALm material maps and the shared artwork tables.
+    static SimsEngine::Formats::IffFile WriteLotMaterialMap(const SimsEngine::Formats::IffFile& lot, SimsEngine::Formats::ResourceType chunkType,
+                                                            const std::string& reverseTag,
+                                                            const Base::Dictionary<std::uint16_t, std::string>& map);
+    static Base::Dictionary<std::uint16_t, std::string> ReadLotMaterialMap(const SimsEngine::Formats::IffFile& lot,
+                                                                           SimsEngine::Formats::ResourceType chunkType);
+    static std::vector<std::uint8_t> PackVertices(const std::vector<Vertex>& vertices, float shiftX, float shiftY);
+    static std::shared_ptr<const SimsEngine::Formats::IffFile> OpenArtwork(const std::string& path);
+    static std::shared_ptr<const SimsEngine::Formats::IffFile> TryOpenOptionalArtwork(const std::string& path);
+    static const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& DynamicFloorEntries(const std::string& gameRoot);
+    static const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& DynamicWallEntries(const std::string& gameRoot);
+    static bool HasProductSpeechBuffers(const std::string& gameRoot);
+
     using WallTextureKey = std::tuple<std::uint16_t, const SimsEngine::Formats::IffFile*, std::uint16_t, std::uint16_t, int, bool, int, bool>;
     using WallTextures = Base::Dictionary<WallTextureKey, int, TupleHash>;
     static int ResolveWallTexture(const SimsEngine::Formats::IffFile* wallArtwork, const std::string& gameRoot,
