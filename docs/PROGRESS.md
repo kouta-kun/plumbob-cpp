@@ -86,6 +86,9 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] SceneExporter.Scenery (`SceneExporter.Scenery.cpp`) plus GetShadowParts: BuildSceneryPrototypes, eligibility rules, biome fallbacks. `shelter` oracle
   runs it on every house for 4 terrain types with and without the recording modifier (640 non-empty configurations): 360,280 lines identical.
   Fixed a latent mismatch: `IffChunk.Label` is never null in the C#, so the `?? CatalogString` fallbacks are unreachable.
+- [x] Cutaway reuse and delta (`SceneExporter.CutawayState.cpp`): CutawayMaskMatches, CutawayChangesIgnoreWallsAndPortals, CommitCutawayDelta,
+  LightingStamp, MixLightingTerm, IsPersonHiddenBehindClosedRoof. They work on `Kept`, so they get their oracle through the future `lotscene` mode.
+  `Kept.Exported` is now a shared_ptr to the stored payload. Full `sims_tests`: 267 cases pass.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

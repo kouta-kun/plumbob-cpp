@@ -1,10 +1,15 @@
 // SceneExporter.CutawayAndAnimation.cs: the state the animation passes keep, its equality helpers, and the
 // scene records Build produces.
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
+#include "Base/Path.hpp"
 #include "SimsEngine/Simulation/LotGeometry.hpp"
+#include "SimsEngine/Simulation/SimulationWorld.hpp"
+#include "SimsSimulation/InMemorySessionAssets.hpp"
+#include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
 namespace SimsSimulation {
@@ -214,6 +219,278 @@ bool SceneExporter::CutawayRoomsSequenceEqual(const std::vector<std::uint16_t>& 
     for (std::size_t i = 0; i < left.size(); i++)
         if (left[i] != (*right)[i]) return false;
     return true;
+}
+
+std::uint64_t SceneExporter::MixLightingTerm(std::uint64_t value) {
+    value += 0x9e3779b97f4a7c15ULL;
+    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+    return value ^ (value >> 31);
+}
+
+SceneExporter::LightingStampResult SceneExporter::LightingStamp(Simulation::SimulationWorld& world) {
+    std::uint64_t xorValue = 0;
+    std::uint64_t sum = 0;
+    for (const auto& [key, value] : world.PersonRoomMotiveEntries) {
+        const std::uint64_t term = MixLightingTerm(
+            (static_cast<std::uint64_t>(key) << 48) ^ (static_cast<std::uint64_t>(value.IsOutside ? 1 : 0) << 40) ^
+            (static_cast<std::uint64_t>(value.LightsEnabledFlag73) << 41) ^ (static_cast<std::uint64_t>(value.LightOverrideFlag75) << 42) ^
+            (static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(value.LightLevel6c)) << 8) ^
+            (static_cast<std::uint64_t>(static_cast<std::uint16_t>(value.LightingObjectCount140)) << 24) ^
+            static_cast<std::uint16_t>(value.PersonObjectCount142));
+        xorValue ^= term;
+        sum += term;
+    }
+    int mapRooms = 0;
+    for (const auto& [level, map] : world.LotRoomMaps) {
+        (void)level;
+        mapRooms += static_cast<int>(map->RoomIds.size());
+    }
+    return {xorValue, sum, static_cast<int>(world.PersonRoomMotiveEntries.Count()), mapRooms,
+            world.Clock.Hour * 60 + world.Clock.Minute, world.Clock.TimeOfDay()};
+}
+
+bool SceneExporter::IsPersonHiddenBehindClosedRoof(Simulation::SimulationWorld& world, Simulation::XPerson& person) {
+    const int tx = person.Position.X >> 4;
+    const int ty = person.Position.Y >> 4;
+    std::shared_ptr<World::RoomMap> pRooms;
+    if (!world.LotRoomMaps.TryGetValue(person.Position.Height, pRooms)) return false;
+    if (tx < 0 || ty < 0 || tx >= pRooms->Width || ty >= pRooms->Height) return false;
+    const std::uint16_t room = pRooms->RoomAt(tx, ty);
+    return room != World::RoomMap::NoRoom && !pRooms->IsOutside(room);
+}
+
+bool SceneExporter::CutawayMaskMatches(Simulation::SimulationWorld& world, AnimationState& state, std::int64_t revision, int viewLevel,
+                                       const std::string& wallMode, int cameraOrientation, std::optional<std::pair<int, int>> cutawayTile,
+                                       const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim,
+                                       int cutawayZoom, bool raiseHoveredWalls) {
+    if (state.Revision != revision || !state.KeptState || static_cast<int>(state.KeptState->Heights.size()) < Size * Size) return false;
+    Kept& kept = *state.KeptState;
+    if (kept.ViewLevel != viewLevel || kept.WallMode != wallMode || kept.CameraOrientation != cameraOrientation) return false;
+    if (kept.CutawayTile == cutawayTile && kept.CutawaySim == cutawaySim && kept.CutawayZoom == cutawayZoom &&
+        kept.CutawayRaiseHoveredWalls == raiseHoveredWalls && CutawayRoomsSequenceEqual(kept.CutawayRooms, cutawayRooms))
+        return true;
+
+    const int lotSize = world.Globals.size() > 23 && world.Globals[23] > 0 && world.Globals[23] <= Size ? world.Globals[23] : Size;
+    std::shared_ptr<World::RoomMap> rooms;
+    world.LotRoomMaps.TryGetValue(viewLevel, rooms);
+    const LotCamera camera(cameraOrientation, lotSize, lotSize);
+    const std::optional<SceneExporter::Mask> nextMask = ComputeCutawayMask(
+        rooms.get(), camera, lotSize, wallMode, cutawayTile, cutawayRooms, cutawaySim, cutawayZoom, kept.Heights, kept.BaseHeight,
+        raiseHoveredWalls, kept.ViewLevelWalls ? &*kept.ViewLevelWalls : nullptr, kept.Foundation.get());
+    // ReferenceEquals(nextMask, kept.CutawayMask) is only true when both are null.
+    const bool matches = (!nextMask && !kept.CutawayMask) ||
+                         (nextMask && kept.CutawayMask &&
+                          (*nextMask == *kept.CutawayMask ||
+                           CutawayChangesIgnoreWallsAndPortals(world, viewLevel, lotSize, *kept.CutawayMask, *nextMask, kept)));
+    if (matches) {
+        kept.CutawayMask = nextMask;
+        kept.CutawayTile = cutawayTile;
+        kept.CutawaySim = cutawaySim;
+        kept.CutawayZoom = cutawayZoom;
+        kept.CutawayRaiseHoveredWalls = raiseHoveredWalls;
+        kept.CutawayRooms = cutawayRooms == nullptr ? std::vector<std::uint16_t>{} : *cutawayRooms;
+    }
+    return matches;
+}
+
+bool SceneExporter::CutawayChangesIgnoreWallsAndPortals(Simulation::SimulationWorld& world, int viewLevel, int lotSize,
+                                                        const SceneExporter::Mask& previousMask, const SceneExporter::Mask& nextMask,
+                                                        const Kept& kept) {
+    if (previousMask.size() != nextMask.size()) return false;
+    const auto inLot = [&](int v) { return static_cast<unsigned>(v) < static_cast<unsigned>(lotSize); };
+
+    const auto PairCutaway = [&](const SceneExporter::Mask& mask, int x1, int y1, int x2, int y2) {
+        return inLot(x1) && inLot(y1) && inLot(x2) && inLot(y2) && mask[static_cast<std::size_t>(y1 * lotSize + x1)] &&
+               mask[static_cast<std::size_t>(y2 * lotSize + x2)];
+    };
+
+    const auto IsObjectLoweredForMask = [&](const SceneExporter::Mask& mask, int tileX, int tileY, std::uint16_t flags1,
+                                            std::uint16_t flags2, int wallPlacement, int direction, bool unresetPortalFallback) {
+        if (!inLot(tileX) || !inLot(tileY)) return false;
+        const bool hideForCutaway = (flags1 & 0x400) != 0 || (unresetPortalFallback && (flags2 & 0xc000) != 0);
+        if (!hideForCutaway) return false;
+        if (!mask[static_cast<std::size_t>(tileY * lotSize + tileX)]) return false;
+        const int maskedPlacement = wallPlacement & 5;
+        if (maskedPlacement != 1 && maskedPlacement != 4) return true;
+        const int dir = (direction & 7) >> 1;
+        const int side = (dir + (maskedPlacement == 1 ? 0 : 2)) & 3;
+        int nx, ny;
+        switch (side) {
+            case 0: nx = tileX; ny = tileY - 1; break;
+            case 1: nx = tileX + 1; ny = tileY; break;
+            case 2: nx = tileX; ny = tileY + 1; break;
+            default: nx = tileX - 1; ny = tileY; break;
+        }
+        return PairCutaway(mask, tileX, tileY, nx, ny);
+    };
+
+    if (kept.CutawayWallPairs && kept.CutawayDiagonalTiles) {
+        for (const auto& [x1, y1, x2, y2] : *kept.CutawayWallPairs)
+            if (PairCutaway(previousMask, x1, y1, x2, y2) != PairCutaway(nextMask, x1, y1, x2, y2)) return false;
+
+        for (const auto& [x, y] : *kept.CutawayDiagonalTiles) {
+            if (inLot(x) && inLot(y) &&
+                previousMask[static_cast<std::size_t>(y * lotSize + x)] != nextMask[static_cast<std::size_t>(y * lotSize + x)])
+                return false;
+        }
+
+        for (Simulation::XObject* obj : world.WalkOrder) {
+            if (dynamic_cast<Simulation::XPerson*>(obj) != nullptr || obj->Position.Height != viewLevel) continue;
+            const auto guid = static_cast<std::uint32_t>(obj->TypeRecord ? obj->TypeRecord->Key : 0);
+            const bool unresetPortalFallback = world.ChangedCodeTypeGuids.Contains(guid);
+            const auto flags1 = static_cast<std::uint16_t>((*obj)[Simulation::ObjectData::Flags]);
+            const auto flags2 = static_cast<std::uint16_t>((*obj)[Simulation::ObjectData::FlagField2]);
+            const int wallPlacement = (*obj)[Simulation::ObjectData::WallPlacementFlags];
+            const int direction = (*obj)[Simulation::ObjectData::Direction];
+            const int tileX = obj->Position.X >> 4;
+            const int tileY = obj->Position.Y >> 4;
+            if (IsObjectLoweredForMask(previousMask, tileX, tileY, flags1, flags2, wallPlacement, direction, unresetPortalFallback) !=
+                IsObjectLoweredForMask(nextMask, tileX, tileY, flags1, flags2, wallPlacement, direction, unresetPortalFallback))
+                return false;
+        }
+
+        if (!kept.HasLiveObjects) {
+            for (const SavedDoor& door : kept.SavedDoors) {
+                if (door.Level != viewLevel) continue;
+                const bool unresetPortalFallback = world.ChangedCodeTypeGuids.Contains(door.Guid);
+                if (IsObjectLoweredForMask(previousMask, door.TileX, door.TileY, door.Flags1, door.Flags2, door.WallPlacement,
+                                           door.Direction, unresetPortalFallback) !=
+                    IsObjectLoweredForMask(nextMask, door.TileX, door.TileY, door.Flags1, door.Flags2, door.WallPlacement,
+                                           door.Direction, unresetPortalFallback))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    const auto& wallAdjacentTiles = kept.WallAdjacentTiles;
+    if (!wallAdjacentTiles || wallAdjacentTiles->size() != nextMask.size()) return false;
+
+    for (std::size_t i = 0; i < nextMask.size(); i++) {
+        if (previousMask[i] == nextMask[i]) continue;
+        if ((*wallAdjacentTiles)[i]) return false;
+    }
+
+    for (Simulation::XObject* obj : world.WalkOrder) {
+        if (obj->Position.Height != viewLevel || ((*obj)[Simulation::ObjectData::Flags] & 0x400) == 0) continue;
+        const int tx = obj->Position.X >> 4;
+        const int ty = obj->Position.Y >> 4;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) {
+                const int nx = tx + dx;
+                const int ny = ty + dy;
+                if (!inLot(nx) || !inLot(ny)) continue;
+                const auto idx = static_cast<std::size_t>(ny * lotSize + nx);
+                if (previousMask[idx] != nextMask[idx]) return false;
+            }
+    }
+    return true;
+}
+
+std::optional<std::string> SceneExporter::CommitCutawayDelta(
+    Kept& kept, AnimationState& retain, std::int64_t revision, const std::string& directory, const std::vector<SceneSprite>& sprites,
+    int wallSpriteStart, int wallSpriteEnd, const std::vector<Texture>& textures, const FileMap& files,
+    const std::optional<SceneExporter::Mask>& cutawayMask, const std::optional<SceneExporter::Mask>& wallAdjacentTiles,
+    const std::optional<Formats::LotArray>& viewLevelWalls, const std::optional<std::vector<std::tuple<int, int, int, int>>>& cutawayWallPairs,
+    const std::optional<std::vector<std::pair<int, int>>>& cutawayDiagonalTiles,
+    const Base::Dictionary<std::tuple<int, int, int, int>, WallStyleArt, TupleHash>& objectStyles,
+    const Base::Dictionary<std::tuple<int, int, int, int>, int, TupleHash>& wallObjectKinds,
+    const Base::HashSet<std::int16_t>& wallObjectIds, const std::vector<SavedDoor>& savedDoors,
+    std::optional<std::pair<int, int>> cutawayTile, const std::vector<std::uint16_t>* cutawayRooms,
+    std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, bool raiseHoveredWalls, const WallTextures& wallTextures,
+    const Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash>& wallJunctionTextures,
+    const Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash>& wallJunctionDepthTextures,
+    const Base::Dictionary<std::tuple<int, int, int>, int, TupleHash>& wallDepthTextures,
+    const Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash>& wallStripTextures,
+    const Base::Dictionary<std::tuple<int, int>, int, TupleHash>& wallSplitTextures,
+    const std::function<Base::Json(const ExportedLotScene&)>& jsonScene) {
+    const std::shared_ptr<const ExportedLotScene> previous = kept.Exported;
+    if (wallSpriteStart != kept.WallSpriteStart ||
+        kept.WallSpriteStart + kept.WallSpriteCount > static_cast<int>(previous->Sprites.size()))
+        return std::nullopt;
+    auto [minX, minY, maxX, maxY] = kept.NonWallBounds;
+    if (kept.WallsBound) {
+        for (int i = wallSpriteStart; i < wallSpriteEnd; i++) {
+            const SceneSprite& s = sprites[static_cast<std::size_t>(i)];
+            if (s.X < minX) minX = s.X;
+            if (s.X + static_cast<float>(s.Width) > maxX) maxX = s.X + static_cast<float>(s.Width);
+            if (s.Y < minY) minY = s.Y;
+            if (s.Y + static_cast<float>(s.Height) > maxY) maxY = s.Y + static_cast<float>(s.Height);
+        }
+    }
+    if (2 - minX != kept.ShiftX || 2 - minY != kept.ShiftY || maxX - minX + 4 != previous->Width || maxY - minY + 4 != previous->Height)
+        return std::nullopt;
+
+    std::vector<SceneSprite> wallSprites(static_cast<std::size_t>(wallSpriteEnd - wallSpriteStart));
+    for (std::size_t i = 0; i < wallSprites.size(); i++) {
+        wallSprites[i] = sprites[static_cast<std::size_t>(wallSpriteStart) + i];
+        wallSprites[i].X = wallSprites[i].X + kept.ShiftX;
+        wallSprites[i].Y = wallSprites[i].Y + kept.ShiftY;
+    }
+    const auto& previousSprites = previous->Sprites;
+    const std::size_t tailStart = static_cast<std::size_t>(wallSpriteStart + kept.WallSpriteCount);
+    std::vector<SceneSprite> merged;
+    merged.reserve(previousSprites.size() - static_cast<std::size_t>(kept.WallSpriteCount) + wallSprites.size());
+    merged.insert(merged.end(), previousSprites.begin(), previousSprites.begin() + wallSpriteStart);
+    merged.insert(merged.end(), wallSprites.begin(), wallSprites.end());
+    merged.insert(merged.end(), previousSprites.begin() + static_cast<std::ptrdiff_t>(tailStart), previousSprites.end());
+    int staticStart = 0;
+    for (int i = 0; i < wallSpriteStart; i++)
+        if (previousSprites[static_cast<std::size_t>(i)].ObjectID == 0) staticStart++;
+
+    const int textureStart = kept.BaseTextureCount;
+    CutawaySceneDelta delta;
+    delta.BaseRevision = retain.Revision;
+    delta.TextureStart = textureStart;
+    delta.StaticStart = staticStart;
+    delta.RemoveCount = kept.WallSpriteCount;
+    delta.Textures.assign(textures.begin() + textureStart, textures.end());
+    delta.Sprites = wallSprites;
+    for (const auto& [name, bytes] : files) {
+        const std::string target = Base::Path::Combine(directory, name);
+        if (kept.Written.Add(name) || !InMemorySessionAssets::ContainsFile(target)) InMemorySessionAssets::StoreFile(target, *bytes);
+    }
+    auto payload = std::make_shared<ExportedLotScene>(*previous);
+    payload->Textures = textures;
+    payload->Sprites = std::move(merged);
+    payload->Delta = std::move(delta);
+    const std::string path = Base::Path::Combine(directory, "scene-" + std::to_string(revision) + ".json");
+    const std::shared_ptr<const ExportedLotScene> stored = payload;
+    InMemorySessionAssets::StoreScene<ExportedLotScene>(path, stored, [stored, jsonScene] {
+        const std::string text = jsonScene(*stored).ToString();
+        return std::vector<std::uint8_t>(text.begin(), text.end());
+    });
+    InMemorySessionAssets::PruneOldScenes(directory, revision - 3);
+
+    kept.Textures = textures;
+    kept.BaseTextureCount = static_cast<int>(textures.size());
+    kept.WallTextureIds = wallTextures;
+    kept.WallJunctionTextures = wallJunctionTextures;
+    kept.WallJunctionDepthTextures = wallJunctionDepthTextures;
+    kept.WallDepthTextureIds = wallDepthTextures;
+    kept.WallStripTextures = wallStripTextures;
+    kept.WallSplitTextureIds = wallSplitTextures;
+    kept.CutawayMask = cutawayMask;
+    kept.WallAdjacentTiles = wallAdjacentTiles;
+    kept.CutawayTile = cutawayTile;
+    kept.CutawayRooms = cutawayRooms == nullptr ? std::vector<std::uint16_t>{} : *cutawayRooms;
+    kept.CutawaySim = cutawaySim;
+    kept.CutawayZoom = cutawayZoom;
+    kept.CutawayRaiseHoveredWalls = raiseHoveredWalls;
+    kept.ViewLevelWalls = viewLevelWalls;
+    kept.CutawayWallPairs = cutawayWallPairs;
+    kept.CutawayDiagonalTiles = cutawayDiagonalTiles;
+    kept.ObjectStyles = objectStyles;
+    kept.WallObjectKinds = wallObjectKinds;
+    kept.WallObjectIds = wallObjectIds;
+    kept.SavedDoors = savedDoors;
+    kept.WallSpriteCount = static_cast<int>(wallSprites.size());
+    kept.Exported = stored;
+    kept.CachedNonCarriedObjectSprites.reset();
+    kept.LastAnimatedUpdates = -1;
+    retain.Revision = revision;
+    return path;
 }
 
 }  // namespace SimsSimulation

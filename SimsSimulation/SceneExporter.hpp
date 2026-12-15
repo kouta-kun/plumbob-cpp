@@ -644,8 +644,8 @@ struct SceneExporter {
         std::shared_ptr<SimsEngine::World::LotFoundation> Foundation;
         std::shared_ptr<SimsEngine::World::LotFoundation> UpperFoundation;
         const SimsEngine::World::LotFoundation* StoryFoundation(int level) const;
-        std::optional<std::vector<bool>> CutawayMask;
-        std::optional<std::vector<bool>> WallAdjacentTiles;
+        std::optional<Mask> CutawayMask;
+        std::optional<Mask> WallAdjacentTiles;
         int ViewLevel = 0;
         std::string WallMode = "down";
         int CameraOrientation = 0;
@@ -717,7 +717,7 @@ struct SceneExporter {
         int WallSpriteStart = 0, WallSpriteCount = 0;
         std::tuple<float, float, float, float> NonWallBounds{};
         bool WallsBound = false;
-        std::optional<ExportedLotScene> Exported;
+        std::shared_ptr<const ExportedLotScene> Exported;  // shared with the stored scene payload
     };
 
     struct AnimationState {
@@ -725,6 +725,42 @@ struct SceneExporter {
         std::shared_ptr<Kept> KeptState;
         VertexArena AvatarVertices;
     };
+
+    static bool CutawayMaskMatches(SimsEngine::Simulation::SimulationWorld& world, AnimationState& state, std::int64_t revision,
+                                   int viewLevel, const std::string& wallMode, int cameraOrientation,
+                                   std::optional<std::pair<int, int>> cutawayTile, const std::vector<std::uint16_t>* cutawayRooms,
+                                   std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, bool raiseHoveredWalls = false);
+    static bool CutawayChangesIgnoreWallsAndPortals(SimsEngine::Simulation::SimulationWorld& world, int viewLevel, int lotSize,
+                                                    const Mask& previousMask, const Mask& nextMask,
+                                                    const Kept& kept);
+    // Returns the stored scene path, or nothing when the delta cannot be applied.
+    static std::optional<std::string> CommitCutawayDelta(
+        Kept& kept, AnimationState& retain, std::int64_t revision, const std::string& directory, const std::vector<SceneSprite>& sprites,
+        int wallSpriteStart, int wallSpriteEnd, const std::vector<Texture>& textures, const FileMap& files,
+        const std::optional<Mask>& cutawayMask, const std::optional<Mask>& wallAdjacentTiles,
+        const std::optional<SimsEngine::Formats::LotArray>& viewLevelWalls,
+        const std::optional<std::vector<std::tuple<int, int, int, int>>>& cutawayWallPairs,
+        const std::optional<std::vector<std::pair<int, int>>>& cutawayDiagonalTiles,
+        const Base::Dictionary<std::tuple<int, int, int, int>, WallStyleArt, TupleHash>& objectStyles,
+        const Base::Dictionary<std::tuple<int, int, int, int>, int, TupleHash>& wallObjectKinds,
+        const Base::HashSet<std::int16_t>& wallObjectIds, const std::vector<SavedDoor>& savedDoors,
+        std::optional<std::pair<int, int>> cutawayTile, const std::vector<std::uint16_t>* cutawayRooms,
+        std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, bool raiseHoveredWalls, const WallTextures& wallTextures,
+        const Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash>& wallJunctionTextures,
+        const Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash>& wallJunctionDepthTextures,
+        const Base::Dictionary<std::tuple<int, int, int>, int, TupleHash>& wallDepthTextures,
+        const Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash>& wallStripTextures,
+        const Base::Dictionary<std::tuple<int, int>, int, TupleHash>& wallSplitTextures,
+        const std::function<Base::Json(const ExportedLotScene&)>& jsonScene);
+
+    // ---- SceneExporter.CutawayAndAnimation.cs: cutaway reuse, delta commit, lighting stamp ----
+    struct LightingStampResult {
+        std::uint64_t Xor = 0, Sum = 0;
+        int RoomCount = 0, MapRooms = 0, Minute = 0, Phase = 0;
+    };
+    static std::uint64_t MixLightingTerm(std::uint64_t value);
+    static LightingStampResult LightingStamp(SimsEngine::Simulation::SimulationWorld& world);
+    static bool IsPersonHiddenBehindClosedRoof(SimsEngine::Simulation::SimulationWorld& world, SimsEngine::Simulation::XPerson& person);
 
     static bool DynamicFlagsSequenceEqual(const std::optional<std::vector<std::int16_t>>& left,
                                           const std::optional<std::vector<std::int16_t>>& right);
