@@ -17,6 +17,7 @@
 #include <string>
 #include <utility>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include "Base/Base64.hpp"
@@ -925,6 +926,37 @@ struct SceneExporter {
                                   std::uint16_t pattern, const WallStyleArt& styleArt, int frame, bool down, int zoom,
                                   std::vector<Texture>& textures, FileMap& files, WallTextures& wallTextures,
                                   Base::HashSet<std::string>* missingResources, bool sealTop = false);
+
+
+    // ---- SceneExporter.LotBuilder.cs: Build ----
+    static inline const SimsEngine::Formats::ResourceType FlrmType = SimsEngine::Formats::ResourceType::Parse("FLRm");
+    static inline const SimsEngine::Formats::ResourceType WalmType = SimsEngine::Formats::ResourceType::Parse("WALm");
+    // What the C# `object Build` returns: null, the written scene path, or the direct animation frame.
+    using BuildResult = std::variant<std::monostate, std::string, std::shared_ptr<DirectAnimationFrame>>;
+    // The optional trailing parameters of Build, with the C# defaults.
+    struct BuildOptions {
+        bool ShowLoweredPortals = false;
+        float SubTickAlpha = 0.f;
+        bool DirectAnimation = false;
+        bool HideInteriorPeople = false;
+        bool AllowPlumbbob = true;
+        std::optional<std::int16_t> AuthoritativeSelectedPersonId;
+        bool RaiseHoveredWalls = false;
+        std::shared_ptr<SimsNative::Plugins::IPluginObjectSpriteModifier> SpriteModifier;
+        int CachedSpriteVariant = 0;
+        std::optional<int> StoriesOverride;
+        bool LotThumbnail = false;
+        bool ExternalSeasonsPresented = false;
+        bool IncludeVoxelMap = true;
+        bool CutawayDeltaOnly = false;
+    };
+    static BuildResult Build(const std::shared_ptr<const SimsEngine::Formats::IffFile>& lotShared,
+                             SimsEngine::Simulation::SimulationWorld& world, const SimsEngine::Content::ObjectRegistry& registry,
+                             const std::string& gameRoot, const std::string& directory, std::int16_t house, std::int64_t revision,
+                             int viewLevel, std::string wallMode, int cameraOrientation,
+                             std::optional<std::pair<int, int>> cutawayTile, bool roofsVisible, AnimationState* retain, bool animating,
+                             std::int64_t sequence, std::int64_t updates, const std::vector<std::uint16_t>* cutawayRooms,
+                             std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, const BuildOptions& options);
 
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);
