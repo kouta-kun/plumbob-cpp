@@ -29,6 +29,7 @@
 #include "SimsEngine/Simulation/ObjectPosition.hpp"
 #include "SimsEngine/World/RoomMap.hpp"
 #include "SimsEngine/World/LotFoundation.hpp"
+#include "SimsEngine/World/LotRoofCoverage.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
 #include "SimsEngine/World/RoofGrid.hpp"
 #include "SimsSimulation/ExporterCache.hpp"
@@ -496,6 +497,21 @@ struct SceneExporter {
     static OverheadMapRecord BuildOrthoDepthMap(int lotSize, int cameraOrientation, const std::vector<VoxelStamp>& stamps,
                                                 const std::function<float(float, float)>& elevation = nullptr,
                                                 const std::function<float(float, float)>& foundationLift = nullptr);
+
+    // ---- SceneExporter.ThumbnailAo.cs ----
+    static float SmoothstepAo(float edge0, float edge1, float x);
+    static std::vector<std::uint8_t> ApplyWallSpriteAo(const std::vector<std::uint8_t>& src, int width, int height,
+                                                       bool leftConcave, bool rightConcave);
+    static std::vector<std::uint8_t> ApplyPropRootAo(const std::vector<std::uint8_t>& src, int width, int height);
+    using ShadowedObjectTiles = Base::HashSet<std::tuple<int, int, int>, TupleHash>;
+    using RoofCoverageByLevel = Base::Dictionary<int, std::shared_ptr<const SimsEngine::World::LotRoofCoverage>>;
+    using MeshVertexList = std::vector<std::tuple<Vertex, int, int>>;
+    static void EmitThumbnailAmbientOcclusion(
+        const SimsEngine::Formats::IffFile& lot, SimsEngine::Simulation::SimulationWorld& world,
+        const SimsEngine::Content::ObjectRegistry& registry, int lotSize, int viewLevel, const LotCamera& camera,
+        const std::vector<float>& heights, float baseHeight, const std::function<bool(int, int)>& isInThumbnailLot,
+        const RoofCoverageByLevel* roofGrids, const ShadowedObjectTiles& shadowedObjectTiles, std::vector<Texture>& textures,
+        FileMap& files, std::vector<SceneSprite>& sprites, std::vector<Mesh>& meshes, MeshVertexList& meshVertices);
 
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);

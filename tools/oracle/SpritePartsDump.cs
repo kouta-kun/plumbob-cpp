@@ -82,6 +82,21 @@ static class SpritePartsDump
             soften.Invoke(null, [pixels, w, h]);
             o.WriteLine($"soften {w} {h} {Digest(pixels)}");
         }
+        var wallAo = M("ApplyWallSpriteAo");
+        var propAo = M("ApplyPropRootAo");
+        for (var round = 0; round < 40; round++)
+        {
+            int w = 2 + I(70), h = 2 + I(90);
+            var pixels = new byte[w * h * 4];
+            for (var i = 0; i < w * h; i++)
+            {
+                var solid = I(10) < 8;
+                pixels[i * 4] = (byte)I(256); pixels[i * 4 + 1] = (byte)I(256); pixels[i * 4 + 2] = (byte)I(256);
+                pixels[i * 4 + 3] = (byte)(solid ? I(256) : 0);
+            }
+            var left = I(2) == 0; var right = I(2) == 0;
+            o.WriteLine($"ao {w} {h} {Digest((byte[])wallAo.Invoke(null, [pixels, w, h, left, right])!)} {Digest((byte[])propAo.Invoke(null, [pixels, w, h])!)}");
+        }
         var arch = M("ResolveArchitectureDepthTexture");
         var textures = new List<SceneExporter.Texture>();
         var files = new Dictionary<string, byte[]>();

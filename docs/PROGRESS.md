@@ -69,6 +69,9 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   creates temporary IffFiles (tests, oracle) must keep them alive.
 - [x] SceneExporter.VoxelHull (`SceneExporter.VoxelHull.cpp`: BuildOrthoDepthMap, the 676-line hull/AO kernel with its local
   functions as lambdas). Oracle mode `voxel <game>`: six rounds of 20-80 stamps built from real objects, pixel digest identical.
+- [x] SceneExporter.ThumbnailAo (`SceneExporter.ThumbnailAo.cpp`). ApplyWallSpriteAo/ApplyPropRootAo are checked by the
+  `spriteparts` mode (now 3,328 lines, identical). **EmitThumbnailAmbientOcclusion (504 lines) has no oracle of its own**: it needs a
+  SimulationWorld, so it is covered only once the `lotscene` mode runs `Build` with `lotThumbnail: true` (remember to include it).
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

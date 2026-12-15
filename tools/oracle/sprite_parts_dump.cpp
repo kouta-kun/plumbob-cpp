@@ -118,6 +118,22 @@ void DumpSpriteParts(const std::string& game) {
         SceneExporter::SoftenBakedRim(pixels, w, h);
         Out("soften " + std::to_string(w) + " " + std::to_string(h) + " " + Digest(&pixels));
     }
+    for (int round = 0; round < 40; round++) {
+        const int w = 2 + I(70), h = 2 + I(90);
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(w) * h * 4);
+        for (int i = 0; i < w * h; i++) {
+            const bool solid = I(10) < 8;
+            pixels[i * 4] = static_cast<std::uint8_t>(I(256));
+            pixels[i * 4 + 1] = static_cast<std::uint8_t>(I(256));
+            pixels[i * 4 + 2] = static_cast<std::uint8_t>(I(256));
+            pixels[i * 4 + 3] = static_cast<std::uint8_t>(solid ? I(256) : 0);
+        }
+        const bool left = I(2) == 0;
+        const bool right = I(2) == 0;
+        const auto wall = SceneExporter::ApplyWallSpriteAo(pixels, w, h, left, right);
+        const auto prop = SceneExporter::ApplyPropRootAo(pixels, w, h);
+        Out("ao " + std::to_string(w) + " " + std::to_string(h) + " " + Digest(&wall) + " " + Digest(&prop));
+    }
     std::vector<SceneExporter::Texture> textures;
     SceneExporter::FileMap files;
     SceneExporter::WallDepthTextures cache;
