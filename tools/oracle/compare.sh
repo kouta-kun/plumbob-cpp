@@ -33,5 +33,6 @@ if [[ -n "$game" ]]; then
   check game game "$game"
   check lots lots "$game"
   check content content "$game"
+  check world world "$game"
 fi
 exit $status

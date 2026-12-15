@@ -44,6 +44,9 @@
 
 using namespace SimsEngine::Formats;
 
+// world_dump.cpp
+void DumpWorld(const std::string& root);
+
 namespace {
 
 std::string HexBytes(Base::ByteSpan bytes) {
@@ -717,6 +720,8 @@ int main(int argc, char** argv) {
         DumpGame(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "lots") {
         DumpLots(argv[2]);
+    } else if (argc >= 3 && std::string(argv[1]) == "world") {
+        DumpWorld(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "content") {
         DumpContent(argv[2]);
     } else {
