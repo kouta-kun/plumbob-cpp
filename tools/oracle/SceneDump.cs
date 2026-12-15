@@ -119,6 +119,44 @@ static class SceneDump
             var tiles = SceneExporter.CutawayRectangle(camera, I(20), I(20), 20 + I(30));
             o.WriteLine($"cutaway {string.Join(" ", tiles.Select(t => $"{t.X},{t.Y}"))}");
         }
+        // Records that Build produces; every member is written, nulls as null.
+        SceneExporter.SceneSprite Spr() => new(I(400), F(), F(), I(300), I(300), B(), (short)(I(65536) - 32768), F(), I(40));
+        SceneExporter.Mesh Msh() => new(I(300), I(1000) - 5, F(), Enumerable.Range(0, I(3)).Select(_ => V()).ToArray(), I(5));
+        SceneExporter.OverheadMapRecord Ovr() { var px = new byte[I(6)]; for (var p = 0; p < px.Length; p++) px[p] = (byte)Next(); return new(I(100), I(100), I(5), px); }
+        SceneExporter.OverheadFeedbackRecord[]? Feedback() => B() ? [new((short)(I(65536) - 32768), S(), S(), Next(), Next(), I(200) - 100, F(), F(), I(5), I(4), I(300))] : null;
+        SceneExporter.SkillMeterRecord[]? Meters() => B() ? [new((short)(I(65536) - 32768), I(9000), I(1000), F(), F(), I(5))] : null;
+        SceneLighting.State? Light() => B() ? new SceneLighting.State(new SceneLighting.RGB((byte)I(256), (byte)I(256), (byte)I(256)),
+            [new SceneLighting.Room(I(300), B(), I(255), I(255), (byte)I(256), (byte)I(256), (byte)I(256))],
+            new SceneLighting.RGB((byte)I(256), (byte)I(256), (byte)I(256)), I(1440), I(4), null, null) : null;
+        for (var k = 0; k < 60; k++)
+        {
+            var delta = B() ? new SceneExporter.CutawaySceneDelta(I(1000), I(50), I(50), I(5),
+                Enumerable.Range(0, I(3)).Select(_ => new SceneExporter.Texture(S(), I(512), I(512), S())).ToArray(),
+                Enumerable.Range(0, I(3)).Select(_ => Spr()).ToArray()) : null;
+            Print(new SceneExporter.ExportedLotScene((short)I(100), F(), F(), I(64), [I(3), I(4)], [(short)I(300), (short)I(300)], I(4), F(), F(),
+                S(), B(), I(5), I(4), Light(),
+                Enumerable.Range(0, I(3)).Select(_ => new SceneExporter.Texture(S(), I(512), I(512), S())).ToArray(),
+                Enumerable.Range(0, I(3)).Select(_ => Spr()).ToArray(),
+                Enumerable.Range(0, I(2)).Select(_ => new SceneExporter.SoundSourceRecord((short)I(300), I(5), F(), F(), F())).ToArray(),
+                Enumerable.Range(0, I(2)).Select(_ => new SceneExporter.TerrainVertex(F(), F(), I(256), I(256), I(256), I(40) - 20, I(40) - 20, I(40) - 20, I(5))).ToArray(),
+                F(), Enumerable.Range(0, I(2)).Select(_ => Msh()).ToArray(),
+                Enumerable.Range(0, I(2)).Select(_ => new SceneExporter.CensorRect(F(), F(), F(), F(), F())).ToArray(),
+                [S(), S()], [S()],
+                B() ? Ovr() : null, Feedback(), Meters(), B() ? Ovr() : null,
+                B() ? [Enumerable.Range(0, I(3)).Select(_ => Spr()).ToArray(), []] : null,
+                B() ? [I(9), I(9)] : null,
+                B() ? [new SceneExporter.SceneryType(Next(), S())] : null,
+                B(), B() ? F() : null, B() ? F() : null, B() ? F() : null,
+                B() ? [(byte)I(256), (byte)I(256), (byte)I(256)] : null, B() ? Floats() : null, B() ? [I(9), I(9)] : null, B() ? Floats() : null, delta));
+            Print(new SceneExporter.DirectAnimationFrame(I(1000), I(1000), I(1000), I(50), Light(),
+                Enumerable.Range(0, I(3)).Select(_ => new SceneExporter.Texture(S(), I(512), I(512), S())).ToArray(),
+                Enumerable.Range(0, I(3)).Select(_ => Spr()).ToArray(),
+                Enumerable.Range(0, I(3)).Select(_ => new SceneExporter.DirectAnimationMesh(I(300), I(300), F(), I(5), MaybeInt(),
+                    Maybe(Zoom), Maybe(Zoom), Maybe(Zoom), Enumerable.Range(0, I(3)).Select(_ => V()).ToArray(), F(), F(),
+                    B() ? Floats() : null, B() ? B() : null)).ToArray(),
+                Enumerable.Range(0, I(2)).Select(_ => new SceneExporter.CensorRect(F(), F(), F(), F(), F())).ToArray(),
+                Feedback(), Meters(), B() ? Ovr() : null, B(), B() ? [I(9), I(9)] : null));
+        }
         o.WriteLine($"frames {Convert.ToHexString(SceneExporter.JunctionFrames.ToArray())}");
     }
 }

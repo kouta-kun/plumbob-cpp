@@ -7,6 +7,7 @@
 // empty, the others are written as null).
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <functional>
@@ -15,6 +16,7 @@
 #include <tuple>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 #include "Base/Base64.hpp"
@@ -33,6 +35,7 @@
 #include "SimsEngine/World/LotRoofCoverage.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
 #include "SimsEngine/World/RoofGrid.hpp"
+#include "SimsPluginApi/PluginApi.hpp"
 #include "SimsSimulation/ExporterCache.hpp"
 #include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/SceneLighting.hpp"
@@ -499,6 +502,236 @@ struct SceneExporter {
                                                 const std::function<float(float, float)>& elevation = nullptr,
                                                 const std::function<float(float, float)>& foundationLift = nullptr);
 
+    using WallTextureKey = std::tuple<std::uint16_t, const SimsEngine::Formats::IffFile*, std::uint16_t, std::uint16_t, int, bool, int, bool>;
+    using WallTextures = Base::Dictionary<WallTextureKey, int, TupleHash>;
+
+    // The records Build produces and the animation passes patch. Unlike the sprite records they carry no
+    // JsonIgnore attributes: every member is written, nulls as null, in this order.
+    struct CutawaySceneDelta {
+        std::int64_t BaseRevision = 0;
+        int TextureStart = 0;
+        int StaticStart = 0;
+        int RemoveCount = 0;
+        std::vector<Texture> Textures;
+        std::vector<SceneSprite> Sprites;
+        Base::Json ToJson() const;
+    };
+    struct ExportedLotScene {
+        std::int16_t House = 0;
+        float Width = 0, Height = 0;
+        int LotSize = 0;
+        std::vector<int> FloorDiagonals;
+        std::vector<std::int16_t> TerrainHeights;
+        int CameraOrientation = 0;
+        float OriginX = 0, OriginY = 0;
+        std::string WallMode;
+        bool RoofsVisible = false;
+        int ViewLevel = 0;
+        int Stories = 0;
+        std::optional<SceneLighting::State> Lighting;
+        std::vector<Texture> Textures;
+        std::vector<SceneSprite> Sprites;
+        std::vector<SoundSourceRecord> SoundSources;
+        std::vector<TerrainVertex> Terrain;
+        float PlacementLift = 0;
+        std::vector<Mesh> Meshes;
+        std::vector<CensorRect> CensorRects;
+        std::vector<std::string> Limitations;
+        std::vector<std::string> MissingResources;
+        std::optional<OverheadMapRecord> OverheadMap;
+        std::optional<std::vector<OverheadFeedbackRecord>> OverheadFeedback;
+        std::optional<std::vector<SkillMeterRecord>> SkillMeters;
+        std::optional<OverheadMapRecord> VoxelMap;
+        std::optional<std::vector<std::vector<SceneSprite>>> Scenery;
+        std::optional<std::vector<int>> NonInteractiveObjectIds;
+        std::optional<std::vector<SceneryType>> SceneryTypes;
+        bool LotThumbnail = false;
+        std::optional<float> ThumbnailFootprintMinX, ThumbnailFootprintMaxX, ThumbnailFootprintMaxY;
+        std::optional<std::vector<std::uint8_t>> RoofStories;  // base64
+        std::optional<std::vector<float>> OverhangLift;
+        std::optional<std::vector<int>> FloorRooms;
+        std::optional<std::vector<float>> FloorLifts;
+        std::optional<CutawaySceneDelta> Delta;
+        Base::Json ToJson() const;
+    };
+    struct DirectAnimationMesh {
+        int Texture = 0;
+        int ObjectID = 0;
+        float Depth = 0;
+        int Level = 0;
+        std::optional<int> Room;
+        std::optional<ZoomImage> FloorShadow, FloorShadowNear, FloorShadowFar;
+        std::vector<Vertex> Vertices;
+        float ShiftX = 0, ShiftY = 0;
+        std::optional<std::vector<float>> Tint;
+        std::optional<bool> Indicator;
+        Base::Json ToJson() const;
+    };
+    struct DirectAnimationFrame {
+        std::int64_t BaseRevision = 0, Sequence = 0, Updates = 0;
+        int TextureStart = 0;
+        std::optional<SceneLighting::State> Lighting;
+        std::vector<Texture> Textures;
+        std::vector<SceneSprite> Sprites;
+        std::vector<DirectAnimationMesh> Meshes;
+        std::vector<CensorRect> CensorRects;
+        std::optional<std::vector<OverheadFeedbackRecord>> OverheadFeedback;
+        std::optional<std::vector<SkillMeterRecord>> SkillMeters;
+        std::optional<OverheadMapRecord> VoxelMap;
+        bool VoxelMapUpdated = false;
+        std::optional<std::vector<int>> NonInteractiveObjectIds;
+        Base::Json ToJson() const;
+    };
+
+    // A door saved with the lot, replayed while the cutaway changes.
+    struct SavedDoor {
+        const SimsEngine::Content::ObjectEntry* Entry = nullptr;
+        std::uint32_t Guid = 0;
+        std::int16_t Id = 0;
+        float X = 0, Y = 0;
+        int TileX = 0, TileY = 0, Level = 0, Direction = 0;
+        std::uint16_t Flags1 = 0, Flags2 = 0;
+        std::int16_t WallPlacement = 0, Graphic = 0;
+        std::vector<std::int16_t> DynamicSpriteFlags;
+    };
+
+    // Hands out vertex buffers frame after frame without reallocating (the C# VertexArena).
+    class VertexArena {
+    public:
+        void BeginFrame();
+        // The buffer stays valid until the next BeginFrame.
+        std::shared_ptr<std::vector<Vertex>> Rent(std::size_t length);
+
+    private:
+        std::vector<std::shared_ptr<std::vector<Vertex>>> buffers_;
+        std::size_t cursor_ = 0;
+    };
+
+    struct ObjectSpriteCacheKey {
+        std::uint32_t Guid = 0;
+        float OriginX = 0, OriginY = 0, OriginZ = 0;
+        int Level = 0, Direction = 0;
+        std::int16_t Graphic = 0;
+        bool Contained = false, ShadowHidden = false, Lit = false;
+        int SubtileRoom = 0, RoomLightByte = 0, CameraOrientation = 0, SpriteVariant = 0;
+        bool DynamicShadow = false;
+        // record struct equality: the float members compare with float.Equals, so NaN equals NaN
+        friend bool operator==(const ObjectSpriteCacheKey& a, const ObjectSpriteCacheKey& b);
+    };
+    struct CachedObjectSprites {
+        ObjectSpriteCacheKey Key;
+        std::optional<std::vector<std::int16_t>> DynamicFlags;
+        std::vector<SceneSprite> Sprites;
+    };
+
+    using SpriteKey = std::tuple<std::uint32_t, int, int>;
+    using ShiftedSpriteMap = std::unordered_map<const void*, std::shared_ptr<SceneSprite>>;
+
+    // Everything the animation passes keep between frames of one lot.
+    struct Kept {
+        std::vector<Texture> Textures;
+        int BaseTextureCount = 0;
+        Base::Dictionary<SpriteKey, int, TupleHash> SpriteTextures;
+        Base::Dictionary<std::tuple<std::uint32_t, int>, std::tuple<int, int, int>, TupleHash> SpeechImageTextures;
+        Base::Dictionary<SpriteKey, int, TupleHash> SpriteDepthTextures;
+        Base::Dictionary<std::tuple<int, int, int>, std::optional<int>, TupleHash> FloorShadowTextures;
+        Base::Dictionary<std::string, int> AvatarTextures;
+        Base::Dictionary<std::tuple<std::int16_t, int>, std::tuple<std::string, std::string, std::string>, TupleHash> AvatarTextureNames;
+        Base::Dictionary<std::int16_t, CachedObjectSprites> ObjectSprites;
+        Base::HashSet<std::string> Written;
+        std::vector<float> Heights;
+        float BaseHeight = 0;
+        std::shared_ptr<SimsEngine::World::LotFoundation> Foundation;
+        std::shared_ptr<SimsEngine::World::LotFoundation> UpperFoundation;
+        const SimsEngine::World::LotFoundation* StoryFoundation(int level) const;
+        std::optional<std::vector<bool>> CutawayMask;
+        std::optional<std::vector<bool>> WallAdjacentTiles;
+        int ViewLevel = 0;
+        std::string WallMode = "down";
+        int CameraOrientation = 0;
+        std::optional<std::pair<int, int>> CutawayTile;
+        std::vector<std::uint16_t> CutawayRooms;
+        std::optional<std::pair<int, int>> CutawaySim;
+        int CutawayZoom = 2;
+        Base::HashSet<std::int16_t> WallObjectIds;
+        std::vector<SavedDoor> SavedDoors;
+        float ShiftX = 0, ShiftY = 0;
+        ShiftedSpriteMap ShiftedSprites;
+        ShiftedSpriteMap ShiftedSpritesSpare;
+        float ShiftedSpritesX = std::numeric_limits<float>::quiet_NaN();
+        float ShiftedSpritesY = std::numeric_limits<float>::quiet_NaN();
+        std::optional<SceneLighting::State> CachedLighting;
+        std::uint64_t CachedLightingXor = 0;
+        std::uint64_t CachedLightingSum = 0;
+        int CachedLightingRoomCount = -1;
+        int CachedLightingMapRooms = -1;
+        int CachedLightingMinute = -1;
+        int CachedLightingPhase = -1;
+        std::int16_t CachedLightingHouse = -1;
+        std::int64_t LastAnimatedUpdates = -1;
+        std::optional<std::vector<SceneSprite>> CachedNonCarriedObjectSprites;
+        std::optional<std::vector<SceneLighting::Light>> CachedSubTickLights;
+        std::shared_ptr<const SimsEngine::Formats::IffFile> FloorArtwork;
+        bool HasFloorArtwork = false;
+        std::optional<std::vector<SceneLighting::Window>> CachedSubTickWindows;
+        bool CutawayRaiseHoveredWalls = false;
+        std::optional<SimsEngine::Formats::LotArray> ViewLevelWalls;
+        std::optional<std::vector<std::tuple<int, int, int, int>>> CutawayWallPairs;
+        std::optional<std::vector<std::pair<int, int>>> CutawayDiagonalTiles;
+        Base::Dictionary<std::tuple<int, int, int, int>, WallStyleArt, TupleHash> ObjectStyles;
+        Base::Dictionary<std::tuple<int, int, int, int>, int, TupleHash> WallObjectKinds;
+        bool HasLiveObjects = false;
+        int SpriteVariant = 0;
+        std::shared_ptr<SimsNative::Plugins::IPluginObjectSpriteModifier> SpriteModifier;
+        std::optional<Base::HashSet<std::int16_t>> ModifiedSpriteObjectIds;
+        std::optional<Base::Dictionary<std::tuple<std::int16_t, int>, SimsNative::Plugins::PluginObjectSpriteOverride, TupleHash>> SpriteOverrides;
+        std::optional<OverheadMapRecord> CachedVoxelMap;
+        int CachedVoxelLotSize = 0;
+        int CachedVoxelCameraOrientation = -1;
+        float CachedVoxelBaseHeight = 0;
+        std::optional<std::vector<float>> CachedVoxelHeights;
+        std::optional<std::vector<VoxelStamp>> CachedVoxelStamps;
+        Base::HashSet<std::int16_t> DynamicShadowObjectIds;
+        Base::Dictionary<std::int16_t, std::tuple<int, int, int>> LastObjectPositions;
+        std::shared_ptr<const SimsEngine::Formats::IffFile> Lot;
+        bool RoofsVisible = false;
+        std::optional<int> StoriesOverride;
+        std::optional<std::string> FanGroundKey;
+        std::optional<std::string> StairwellKey;
+        WallTextures WallTextureIds;
+        Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash> WallJunctionTextures;
+        Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash> WallJunctionDepthTextures;
+        Base::Dictionary<std::tuple<int, int, int>, int, TupleHash> WallDepthTextureIds;
+        Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash> WallStripTextures;
+        Base::Dictionary<std::tuple<int, int>, int, TupleHash> WallSplitTextureIds;
+        std::optional<std::vector<TerrainVertex>> UnshiftedTerrain;
+        std::optional<std::vector<TerrainVertex>> ShiftedTerrainArray;
+        std::optional<std::vector<Mesh>> UnshiftedStaticMeshes;
+        std::optional<std::vector<Mesh>> ShiftedStaticMeshes;
+        std::optional<std::vector<std::tuple<Vertex, int, int>>> StaticMeshVertices;
+        float StaticMinX = 0, StaticMaxX = 0, StaticMinY = 0, StaticMaxY = 0;
+        bool HasStaticBounds = false;
+        bool HasCachedScenery = false;
+        std::optional<std::vector<std::vector<SceneSprite>>> CachedScenery;
+        std::optional<std::vector<SceneryType>> CachedSceneryTypes;
+        int WallSpriteStart = 0, WallSpriteCount = 0;
+        std::tuple<float, float, float, float> NonWallBounds{};
+        bool WallsBound = false;
+        std::optional<ExportedLotScene> Exported;
+    };
+
+    struct AnimationState {
+        std::int64_t Revision = 0;
+        std::shared_ptr<Kept> KeptState;
+        VertexArena AvatarVertices;
+    };
+
+    static bool DynamicFlagsSequenceEqual(const std::optional<std::vector<std::int16_t>>& left,
+                                          const std::optional<std::vector<std::int16_t>>& right);
+    static bool VoxelStampsStructureEqual(const std::optional<std::vector<VoxelStamp>>& left, const std::vector<VoxelStamp>& right);
+    static bool VoxelStampsEqual(const std::optional<std::vector<VoxelStamp>>& left, const std::vector<VoxelStamp>& right);
+    static bool CutawayRoomsSequenceEqual(const std::vector<std::uint16_t>& left, const std::vector<std::uint16_t>* right);
+
     // ---- SceneExporter.ThumbnailAo.cs ----
     static float SmoothstepAo(float edge0, float edge1, float x);
     static std::vector<std::uint8_t> ApplyWallSpriteAo(const std::vector<std::uint8_t>& src, int width, int height,
@@ -571,8 +804,6 @@ struct SceneExporter {
     static const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& DynamicWallEntries(const std::string& gameRoot);
     static bool HasProductSpeechBuffers(const std::string& gameRoot);
 
-    using WallTextureKey = std::tuple<std::uint16_t, const SimsEngine::Formats::IffFile*, std::uint16_t, std::uint16_t, int, bool, int, bool>;
-    using WallTextures = Base::Dictionary<WallTextureKey, int, TupleHash>;
     static int ResolveWallTexture(const SimsEngine::Formats::IffFile* wallArtwork, const std::string& gameRoot,
                                   const Base::Dictionary<std::uint16_t, std::string>& lotWallMap,
                                   const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& dynamicWallEntries,

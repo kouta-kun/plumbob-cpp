@@ -77,6 +77,10 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - [x] Shelter cache, roof coverage queries, architecture fingerprint, lot FLRm/WALm material maps, PackVertices, artwork caches,
   speech-buffer check (`SceneExporter.Shelter.cpp`): new `shelter` oracle mode over all 81 houses (730 lines) identical. Pitfall again:
   the shelter and fingerprint caches key on `IffFile` addresses, so callers must keep lot files alive.
+- [x] Animation state types and scene records (`SceneExporter.CutawayState.cpp` + header): Kept, AnimationState, VertexArena, SavedDoor,
+  ObjectSpriteCacheKey/CachedObjectSprites, voxel-stamp/dynamic-flag/cutaway-room equality helpers, ExportedLotScene, CutawaySceneDelta,
+  DirectAnimationMesh/Frame with ToJson. `scene` oracle extended (60 rounds of each record); 6,505 lines identical.
+  `Kept.ShiftedSprites` uses pointer-keyed shared_ptr maps; revisit when Build is ported.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

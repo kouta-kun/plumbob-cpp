@@ -322,6 +322,277 @@ void DumpScene() {
         for (const auto& tile : tiles) line += " " + std::to_string(tile.first) + "," + std::to_string(tile.second);
         std::printf("%s\n", line.c_str());
     }
+    // Records that Build produces; every member is written, nulls as null.
+    const auto Spr = [] {
+        SceneExporter::SceneSprite s;
+        s.Texture = I(400);
+        s.X = F();
+        s.Y = F();
+        s.Width = I(300);
+        s.Height = I(300);
+        s.Flip = B();
+        s.ObjectID = static_cast<std::int16_t>(I(65536) - 32768);
+        s.Depth = F();
+        s.Layer = I(40);
+        return s;
+    };
+    const auto Msh = [] {
+        SceneExporter::Mesh m;
+        m.Texture = I(300);
+        m.ObjectID = I(1000) - 5;
+        m.Depth = F();
+        const int n = I(3);
+        for (int i = 0; i < n; i++) m.Vertices.push_back(V());
+        m.Level = I(5);
+        return m;
+    };
+    const auto Tex = [] {
+        SceneExporter::Texture t;
+        t.File = S();
+        t.Width = I(512);
+        t.Height = I(512);
+        t.Encoding = S();
+        return t;
+    };
+    const auto Ovr = [] {
+        SceneExporter::OverheadMapRecord r;
+        const int n = I(6);  // the C# builds the pixels before it reads the sizes
+        for (int p = 0; p < n; p++) r.Pixels.push_back(static_cast<std::uint8_t>(Next()));
+        r.Width = I(100);
+        r.Height = I(100);
+        r.SamplesPerTile = I(5);
+        return r;
+    };
+    const auto Feedback = [] {
+        std::optional<std::vector<SceneExporter::OverheadFeedbackRecord>> result;
+        if (B()) {
+            SceneExporter::OverheadFeedbackRecord r;
+            r.ObjectID = static_cast<std::int16_t>(I(65536) - 32768);
+            r.Kind = S();
+            r.Text = S();
+            r.BackgroundRgb = Next();
+            r.ForegroundRgb = Next();
+            r.Delta = I(200) - 100;
+            r.X = F();
+            r.Y = F();
+            r.Level = I(5);
+            r.StackIndex = I(4);
+            r.RemainingTicks = I(300);
+            result = std::vector{r};
+        }
+        return result;
+    };
+    const auto Meters = [] {
+        std::optional<std::vector<SceneExporter::SkillMeterRecord>> result;
+        if (B()) {
+            SceneExporter::SkillMeterRecord r;
+            r.ObjectID = static_cast<std::int16_t>(I(65536) - 32768);
+            r.SpriteId = I(9000);
+            r.ProgressTenths = I(1000);
+            r.X = F();
+            r.Y = F();
+            r.Level = I(5);
+            result = std::vector{r};
+        }
+        return result;
+    };
+    const auto Light = [] {
+        std::optional<SimsSimulation::SceneLighting::State> result;
+        if (B()) {
+            SimsSimulation::SceneLighting::State st;
+            st.Outside = {static_cast<std::uint8_t>(I(256)), static_cast<std::uint8_t>(I(256)), static_cast<std::uint8_t>(I(256))};
+            SimsSimulation::SceneLighting::Room room;
+            room.Id = I(300);
+            room.Outside = B();
+            room.Ambient = I(255);
+            room.Daylight = I(255);
+            room.R = static_cast<std::uint8_t>(I(256));
+            room.G = static_cast<std::uint8_t>(I(256));
+            room.B = static_cast<std::uint8_t>(I(256));
+            st.Rooms.push_back(room);
+            st.Backdrop = {static_cast<std::uint8_t>(I(256)), static_cast<std::uint8_t>(I(256)), static_cast<std::uint8_t>(I(256))};
+            st.Minutes = I(1440);
+            st.Phase = I(4);
+            result = st;
+        }
+        return result;
+    };
+    const auto Floats = [] {
+        std::vector<float> v;
+        const int n = I(5);
+        for (int i = 0; i < n; i++) v.push_back(F());
+        return v;
+    };
+    const auto Sprites = [&](int range) {
+        std::vector<SceneExporter::SceneSprite> v;
+        const int n = I(range);
+        for (int i = 0; i < n; i++) v.push_back(Spr());
+        return v;
+    };
+    const auto Textures = [&] {
+        std::vector<SceneExporter::Texture> v;
+        const int n = I(3);
+        for (int i = 0; i < n; i++) v.push_back(Tex());
+        return v;
+    };
+    const auto Censors = [] {
+        std::vector<SceneExporter::CensorRect> v;
+        const int n = I(2);
+        for (int i = 0; i < n; i++) v.push_back({F(), F(), F(), F(), F()});
+        return v;
+    };
+    for (int k = 0; k < 60; k++) {
+        SceneExporter::ExportedLotScene scene;
+        std::optional<SceneExporter::CutawaySceneDelta> delta;
+        if (B()) {
+            SceneExporter::CutawaySceneDelta d;
+            d.BaseRevision = I(1000);
+            d.TextureStart = I(50);
+            d.StaticStart = I(50);
+            d.RemoveCount = I(5);
+            d.Textures = Textures();
+            d.Sprites = Sprites(3);
+            delta = d;
+        }
+        scene.House = static_cast<std::int16_t>(I(100));
+        scene.Width = F();
+        scene.Height = F();
+        scene.LotSize = I(64);
+        {
+            const int a = I(3), b = I(4);
+            scene.FloorDiagonals = {a, b};
+        }
+        {
+            const auto a = static_cast<std::int16_t>(I(300));
+            const auto b = static_cast<std::int16_t>(I(300));
+            scene.TerrainHeights = {a, b};
+        }
+        scene.CameraOrientation = I(4);
+        scene.OriginX = F();
+        scene.OriginY = F();
+        scene.WallMode = S();
+        scene.RoofsVisible = B();
+        scene.ViewLevel = I(5);
+        scene.Stories = I(4);
+        scene.Lighting = Light();
+        scene.Textures = Textures();
+        scene.Sprites = Sprites(3);
+        {
+            const int n = I(2);
+            for (int i = 0; i < n; i++) {
+                SceneExporter::SoundSourceRecord r;
+                r.ObjectID = static_cast<std::int16_t>(I(300));
+                r.Level = I(5);
+                r.X = F();
+                r.Y = F();
+                r.Z = F();
+                scene.SoundSources.push_back(r);
+            }
+        }
+        {
+            const int n = I(2);
+            for (int i = 0; i < n; i++) {
+                SceneExporter::TerrainVertex t;
+                t.X = F();
+                t.Y = F();
+                t.R = I(256);
+                t.G = I(256);
+                t.B = I(256);
+                t.Dr = I(40) - 20;
+                t.Dg = I(40) - 20;
+                t.Db = I(40) - 20;
+                t.Grass = I(5);
+                scene.Terrain.push_back(t);
+            }
+        }
+        scene.PlacementLift = F();
+        {
+            const int n = I(2);
+            for (int i = 0; i < n; i++) scene.Meshes.push_back(Msh());
+        }
+        scene.CensorRects = Censors();
+        {
+            const std::string a = S(), b = S();
+            scene.Limitations = {a, b};
+        }
+        scene.MissingResources = {S()};
+        if (B()) scene.OverheadMap = Ovr();
+        scene.OverheadFeedback = Feedback();
+        scene.SkillMeters = Meters();
+        if (B()) scene.VoxelMap = Ovr();
+        if (B()) {
+            std::vector<std::vector<SceneExporter::SceneSprite>> groups;
+            groups.push_back(Sprites(3));
+            groups.emplace_back();
+            scene.Scenery = std::move(groups);
+        }
+        if (B()) {
+            const int a = I(9), b = I(9);
+            scene.NonInteractiveObjectIds = std::vector<int>{a, b};
+        }
+        if (B()) {
+            const std::uint32_t guid = Next();
+            scene.SceneryTypes = std::vector<SceneExporter::SceneryType>{{guid, S()}};
+        }
+        scene.LotThumbnail = B();
+        if (B()) scene.ThumbnailFootprintMinX = F();
+        if (B()) scene.ThumbnailFootprintMaxX = F();
+        if (B()) scene.ThumbnailFootprintMaxY = F();
+        if (B()) {
+            const auto a = static_cast<std::uint8_t>(I(256));
+            const auto b = static_cast<std::uint8_t>(I(256));
+            const auto c = static_cast<std::uint8_t>(I(256));
+            scene.RoofStories = std::vector<std::uint8_t>{a, b, c};
+        }
+        if (B()) scene.OverhangLift = Floats();
+        if (B()) {
+            const int a = I(9), b = I(9);
+            scene.FloorRooms = std::vector<int>{a, b};
+        }
+        if (B()) scene.FloorLifts = Floats();
+        scene.Delta = delta;
+        Print(scene.ToJson());
+
+        SceneExporter::DirectAnimationFrame frame;
+        frame.BaseRevision = I(1000);
+        frame.Sequence = I(1000);
+        frame.Updates = I(1000);
+        frame.TextureStart = I(50);
+        frame.Lighting = Light();
+        frame.Textures = Textures();
+        frame.Sprites = Sprites(3);
+        {
+            const int n = I(3);
+            for (int i = 0; i < n; i++) {
+                SceneExporter::DirectAnimationMesh m;
+                m.Texture = I(300);
+                m.ObjectID = I(300);
+                m.Depth = F();
+                m.Level = I(5);
+                m.Room = MaybeInt();
+                if (B()) m.FloorShadow = Zoom();
+                if (B()) m.FloorShadowNear = Zoom();
+                if (B()) m.FloorShadowFar = Zoom();
+                const int vertices = I(3);
+                for (int j = 0; j < vertices; j++) m.Vertices.push_back(V());
+                m.ShiftX = F();
+                m.ShiftY = F();
+                if (B()) m.Tint = Floats();
+                if (B()) m.Indicator = B();
+                frame.Meshes.push_back(std::move(m));
+            }
+        }
+        frame.CensorRects = Censors();
+        frame.OverheadFeedback = Feedback();
+        frame.SkillMeters = Meters();
+        if (B()) frame.VoxelMap = Ovr();
+        frame.VoxelMapUpdated = B();
+        if (B()) {
+            const int a = I(9), b = I(9);
+            frame.NonInteractiveObjectIds = std::vector<int>{a, b};
+        }
+        Print(frame.ToJson());
+    }
     std::string hex;
     for (const auto b : SceneExporter::JunctionFrames()) {
         char text[4];
