@@ -21,6 +21,7 @@ else if (args[0] == "roofs-images") RoofDump.Run(output);
 else if (args[0] == "foundations") FoundationDump.Run(output);
 else if (args[0] == "cutaway") CutawayDump.Run(output, args[1]);
 else if (args[0] == "spriteparts") SpritePartsDump.Run(output, args[1]);
+else if (args[0] == "voxel") VoxelDump.Run(output, args[1]);
 else if (args[0] == "scene") SceneDump.Run(output);
 else if (args[0] == "anim") AnimDump.Run(output, args[1]);
 else if (args[0] == "sim") SimDump.Run(output, args[1]);

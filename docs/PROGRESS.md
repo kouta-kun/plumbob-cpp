@@ -67,6 +67,8 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   **Pitfall**: the caches key on the `IffFile` address (C# keeps the key object alive, so it can never be reused); a file that is
   freed and replaced at the same address would hit stale entries. Files owned by registries live all session, but code that
   creates temporary IffFiles (tests, oracle) must keep them alive.
+- [x] SceneExporter.VoxelHull (`SceneExporter.VoxelHull.cpp`: BuildOrthoDepthMap, the 676-line hull/AO kernel with its local
+  functions as lambdas). Oracle mode `voxel <game>`: six rounds of 20-80 stamps built from real objects, pixel digest identical.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

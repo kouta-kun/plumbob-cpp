@@ -480,6 +480,23 @@ struct SceneExporter {
     static int SplitVerticalWallTexture(int leftTexture, int rightTexture, std::vector<Texture>& textures, FileMap& files,
                                         SplitTextures& splitTextures, const std::string& directory = "");
 
+    // ---- SceneExporter.VoxelHull.cs ----
+    static constexpr float OrthoDepthHalfStep = 1.0f / 97.97959f;
+    struct VoxelStamp {
+        const SimsEngine::Formats::IffFile* File = nullptr;
+        std::uint16_t GroupId = 0;
+        const SimsEngine::Formats::Objd* Definition = nullptr;  // compared by identity like the C# reference
+        int Direction = 0;
+        std::optional<std::vector<std::int16_t>> DynamicSpriteFlags;
+        float OriginX = 0, OriginY = 0, OriginZ = 0;
+        int Level = 1;
+        float GroundAoScale = 1.0f;
+        bool IsFoliage = false;
+    };
+    static OverheadMapRecord BuildOrthoDepthMap(int lotSize, int cameraOrientation, const std::vector<VoxelStamp>& stamps,
+                                                const std::function<float(float, float)>& elevation = nullptr,
+                                                const std::function<float(float, float)>& foundationLift = nullptr);
+
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);
 };

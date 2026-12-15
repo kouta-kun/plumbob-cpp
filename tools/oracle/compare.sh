@@ -41,6 +41,7 @@ if [[ -n "$game" ]]; then
   check world world "$game"
   check cutaway cutaway "$game"
   check spriteparts spriteparts "$game"
+  check voxel voxel "$game"
   check roofs roofs "$game"
   check sim sim "$game"
   check anim anim "$game"
