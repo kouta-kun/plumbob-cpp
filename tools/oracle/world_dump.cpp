@@ -24,6 +24,7 @@
 #include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsEngine/World/LotGrass.hpp"
 #include "SimsEngine/World/LotPool.hpp"
+#include "SimsEngine/World/LotRoofCoverage.hpp"
 #include "SimsEngine/World/LotRoadMarkings.hpp"
 #include "SimsEngine/World/LotRoof.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
@@ -32,6 +33,7 @@
 #include "SimsEngine/World/LotWalls.hpp"
 #include "SimsEngine/World/LotWater.hpp"
 #include "SimsEngine/World/RoofCellMesh.hpp"
+#include "SimsEngine/World/RoofFootprint.hpp"
 #include "SimsEngine/World/RoofGrid.hpp"
 #include "SimsEngine/World/RoofShade.hpp"
 #include "SimsEngine/World/RoofShapeMesh.hpp"
@@ -943,9 +945,50 @@ void Poses(const std::string& game) {
         }
     }
 }
-}  // namespace
+void Covered(const IffFile& lot, const std::string& name) {
+    const auto levels =
+        LotRoofCoverage::Build(lot, std::max(2, LotTiles::BuiltStories(lot)), std::vector<Simulation::XObject*>{});
+    for (const auto& [level, coverage] : levels) {
+        Init();
+        B(coverage->Classic().has_value());
+        A(coverage->Size());
+        for (int row = 0; row < coverage->Size(); row++)
+            for (int column = 0; column < coverage->Size(); column++) {
+                B(coverage->Has(row, column));
+                B(coverage->HasShaped(row, column));
+            }
+        for (int x = 0; x < 64; x++)
+            for (int y = 0; y < 64; y++) B(coverage->UnderUpperFloor(x, y));
+        A(static_cast<std::int64_t>(coverage->Roofs().size()));
+        for (std::size_t i = 0; i < coverage->Roofs().size() && i < 40; i++) {
+            const auto roof = coverage->Roofs()[i];
+            RoofValue(roof);
+            for (const auto& cut : coverage->Cuts(roof)) {
+                F(cut.A);
+                F(cut.B);
+                F(cut.C);
+            }
+            const float dormerBase = roof.Shape == RoofShape::Dormer ? coverage->DormerBase(roof, 0.5f) : 0;
+            F(dormerBase);
+            Geometry(coverage->Shape(roof, 0.5f, dormerBase, 0.15f));
+            if (roof.Shape == RoofShape::Dormer) {
+                A(coverage->DormerFrontWall(roof, 0.5f));
+                F(coverage->DormerRiseForWindow(roof, 0.5f, 64, 90).value_or(-1));
+            }
+            F(coverage->SurfaceHeight(roof, roof.X + roof.Width / 2.0f, roof.Y + roof.Depth / 2.0f, 0.5f)
+                  .value_or(-99));
+        }
+        for (int i = 0; i < 60; i++) {
+            const int x = 2 + R(58);
+            const int y = 2 + R(58);
+            F(coverage->HostHeight(x + 0.5f, y + 0.25f, 0.5f));
+            RoofValue(coverage->PlaceDormer(level, x, y, 0.5f));
+        }
+        Done(name + N(level));
+    }
+}
 
-void DumpWorld(const std::string& game) {
+std::vector<std::string> Houses(const std::string& game) {
     std::vector<std::string> houses;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(game)) {
         const auto name = entry.path().filename().string();
@@ -954,8 +997,52 @@ void DumpWorld(const std::string& game) {
             houses.push_back(entry.path().string());
     }
     std::ranges::sort(houses);
+    return houses;
+}
+}  // namespace
+
+void DumpCoverage(const std::string& game) {
+    seed = 21;
+    for (int n = 0; n < 600; n++) {
+        Init();
+        const int size = 6 + R(20);
+        const int density = 1 + R(9);
+        std::vector<bool> mask(size * size);
+        std::vector<bool> blocked(size * size);
+        for (std::size_t i = 0; i < mask.size(); i++) {
+            mask[i] = R(10) < density;
+            blocked[i] = R(12) == 0;
+        }
+        for (const auto& r : RoofFootprint::Cover(mask, size,
+                                                  n % 2 == 0 ? std::nullopt : std::optional(blocked))) {
+            A(r.X);
+            A(r.Y);
+            A(r.Width);
+            A(r.Depth);
+            A(r.Facing);
+        }
+        Done("cover" + N(n));
+    }
+    for (const auto& path : Houses(game)) {
+        Out("HOUSE " + path.substr(game.size()));
+        seed = 31;
+        std::optional<IffFile> opened;
+        Try("open", [&] { opened.emplace(IffFile::Open(path)); });
+        if (!opened) continue;
+        const IffFile& lot = *opened;
+        Try("plain", [&] { Covered(lot, "plain"); });
+        Try("gable", [&] {
+            auto plan = LotRoofPlan::Read(lot);
+            plan.SetAuto(AutoRoofStyle::Gable);
+            for (int i = 0; i < 6; i++) plan.Add(RandomRoof(50));
+            Covered(plan.WriteTo(lot), "gable");
+        });
+    }
+}
+
+void DumpWorld(const std::string& game) {
     const auto wallpaper = WallpaperCatalog::Open(game);
-    for (const auto& path : houses) House(path, game, wallpaper);
+    for (const auto& path : Houses(game)) House(path, game, wallpaper);
     Catalogs(game);
     Roofs();
     Maths();

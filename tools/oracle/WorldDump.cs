@@ -266,6 +266,69 @@ internal static class WorldDump
         });
     }
 
+    // Roof coverage over every house, as built and again with gable roofs chosen and a few drawn.
+    public static void Coverage(StreamWriter output, string game)
+    {
+        O = output;
+        var options = new EnumerationOptions { RecurseSubdirectories = true, MatchCasing = MatchCasing.CaseInsensitive };
+        var houses = Directory.EnumerateFiles(game, "House*.iff", options).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+        seed = 21;
+        for (var n = 0; n < 600; n++)
+        {
+            Init();
+            var size = 6 + R(20); var density = 1 + R(9);
+            var mask = new bool[size * size]; var blocked = new bool[size * size];
+            for (var i = 0; i < mask.Length; i++) { mask[i] = R(10) < density; blocked[i] = R(12) == 0; }
+            foreach (var r in RoofFootprint.Cover(mask, size, n % 2 == 0 ? null : blocked)) { A(r.X); A(r.Y); A(r.Width); A(r.Depth); A(r.Facing); }
+            Done($"cover{n}");
+        }
+        foreach (var path in houses)
+        {
+            O.WriteLine("HOUSE " + path.Substring(game.Length));
+            seed = 31;
+            IffFile lot = null!;
+            Try("open", () => lot = IffFile.Open(path));
+            if (lot is null) continue;
+            Try("plain", () => Covered(lot, "plain"));
+            Try("gable", () =>
+            {
+                var plan = LotRoofPlan.Read(lot); plan.SetAuto(AutoRoofStyle.Gable);
+                for (var i = 0; i < 6; i++) plan.Add(RandomRoof(50));
+                Covered(plan.WriteTo(lot), "gable");
+            });
+        }
+    }
+
+    private static void Covered(IffFile lot, string name)
+    {
+        var levels = LotRoofCoverage.Build(lot, Math.Max(2, LotTiles.BuiltStories(lot)), []);
+        foreach (var (level, coverage) in levels)
+        {
+            Init();
+            B(coverage.Classic is not null); A(coverage.Size);
+            for (var row = 0; row < coverage.Size; row++) for (var column = 0; column < coverage.Size; column++) { B(coverage.Has(row, column)); B(coverage.HasShaped(row, column)); }
+            for (var x = 0; x < 64; x++) for (var y = 0; y < 64; y++) B(coverage.UnderUpperFloor(x, y));
+            A(coverage.Roofs.Count);
+            foreach (var roof in coverage.Roofs.Take(40))
+            {
+                RoofValue(roof);
+                foreach (var cut in coverage.Cuts(roof)) { F(cut.A); F(cut.B); F(cut.C); }
+                var dormerBase = roof.Shape == RoofShape.Dormer ? coverage.DormerBase(roof, .5f) : 0;
+                F(dormerBase);
+                Geometry(coverage.Shape(roof, .5f, dormerBase, .15f));
+                if (roof.Shape == RoofShape.Dormer) { A(coverage.DormerFrontWall(roof, .5f)); F(coverage.DormerRiseForWindow(roof, .5f, 64, 90) ?? -1); }
+                F(coverage.SurfaceHeight(roof, roof.X + roof.Width / 2f, roof.Y + roof.Depth / 2f, .5f) ?? -99);
+            }
+            for (var i = 0; i < 60; i++)
+            {
+                var x = 2 + R(58); var y = 2 + R(58);
+                F(coverage.HostHeight(x + .5f, y + .25f, .5f));
+                RoofValue(coverage.PlaceDormer(level, x, y, .5f));
+            }
+            Done($"{name}{level}");
+        }
+    }
+
     private static void Rooms(RoomMap m)
     {
         A(m.RoomCount); B(m.HasAuthoritativeOutsideRooms); foreach (var id in m.RoomIds) { A(id); B(m.IsOutside(id)); B(m.LightControlFlag75(id)); foreach (var (x, y) in m.TilesInRoom(id)) { A(x); A(y); } Try("area", () => { A(m.RoomHalfArea(id, false)); A(m.RoomHalfArea(id, true)); }); }
