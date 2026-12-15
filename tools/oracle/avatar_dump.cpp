@@ -9,6 +9,7 @@
 #include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsEngine/Simulation/SavedLotObjectLoader.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
+#include "SimsSimulation/SimPortrait.hpp"
 
 using namespace SimsEngine;
 using namespace SimsEngine::Simulation;
@@ -126,6 +127,26 @@ void DumpAvatar(const std::string& game) {
                 std::printf("%s\n", line.c_str());
                 (*person)[PersonData::CurrentOutfit] = savedOutfit;
                 (*person)[PersonData::HandGestureLeft] = savedGesture;
+            }
+            try {
+                const auto meshes = geometry->BuildHeadMeshes(person, 1, 0, elevation, LotCamera(0, 64, 64));
+                const auto bytes = [](std::uint64_t hash, const Base::Bytes& data) {
+                    for (const auto b : data) hash = (hash ^ b) * 1099511628211ULL;
+                    return hash;
+                };
+                auto ph = bytes(14695981039346656037ULL, SimsSimulation::SimPortrait::FaceBitmap(meshes));
+                const auto icon = SimsSimulation::SimPortrait::SpeechIcon(meshes, 24);
+                ph = bytes(ph, std::get<2>(icon));
+                ph = bytes(ph, SimsSimulation::SimPortrait::PieHeadPreview(meshes, 10, 5, 1));
+                ph = bytes(ph, SimsSimulation::SimPortrait::PieHeadPreview(meshes, -20, 15, 2));
+                const auto withPortraits = SimsSimulation::SimPortrait::WithPortraits(Formats::IffFile::Open(path), meshes);
+                for (const std::uint16_t id : {2002, 2003, 2004, 2005, 2006}) {
+                    const auto* chunk = withPortraits.Find(Formats::ResourceType::Parse("BMP_"), id);
+                    ph = bytes(ph, chunk ? chunk->Data().ToArray() : Base::Bytes{});
+                }
+                std::printf("%s p%d portrait %dx%d %s\n", name.c_str(), person->Id, std::get<0>(icon), std::get<1>(icon), Hex(ph).c_str());
+            } catch (const std::exception& e) {
+                std::printf("%s p%d portrait error %s\n", name.c_str(), person->Id, "x");
             }
             const auto anchor = geometry->ResolveAnchorBoneAvatarPosition(person, "R_HAND");
             const auto strides = geometry->LocomotionStrides(person, "a2o-walk");

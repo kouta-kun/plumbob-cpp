@@ -93,6 +93,21 @@ internal static class AvatarDump
                     person[PersonData.CurrentOutfit] = savedOutfit;
                     person[PersonData.HandGestureLeft] = savedGesture;
                 }
+                try
+                {
+                    var meshes = geometry.BuildHeadMeshes(person, 1, 0, Elevation, new LotCamera(0, 64, 64));
+                    ulong Bytes(ulong hash, byte[] data) { foreach (var b in data) hash = unchecked((hash ^ b) * 1099511628211UL); return hash; }
+                    var ph = Bytes(14695981039346656037UL, SimPortrait.FaceBitmap(meshes));
+                    var icon = SimPortrait.SpeechIcon(meshes, 24);
+                    ph = Bytes(ph, icon.Rgba);
+                    ph = Bytes(ph, SimPortrait.PieHeadPreview(meshes, 10, 5, 1));
+                    ph = Bytes(ph, SimPortrait.PieHeadPreview(meshes, -20, 15, 2));
+                    var withPortraits = SimPortrait.WithPortraits(IffFile.Open(path), meshes);
+                    foreach (var id in new ushort[] { 2002, 2003, 2004, 2005, 2006 })
+                        ph = Bytes(ph, withPortraits.Find(ResourceType.Parse("BMP_"), id) is { } chunk ? chunk.Data.ToArray() : []);
+                    o.WriteLine($"{name} p{person.Id} portrait {icon.Width}x{icon.Height} {ph:x16}");
+                }
+                catch (Exception e) { o.WriteLine($"{name} p{person.Id} portrait error {e.GetType().Name}"); }
                 var anchor = geometry.ResolveAnchorBoneAvatarPosition(person, "R_HAND");
                 var strides = geometry.LocomotionStrides(person, "a2o-walk");
                 var plumbob = AvatarSceneGeometry.PlumbobColor(1, person[Motive.Mood] == 0 ? 0 : 50);
