@@ -29,6 +29,7 @@
 #include "SimsEngine/Formats/IffFile.hpp"
 #include "SimsEngine/Formats/LotArray.hpp"
 #include "SimsEngine/Simulation/ObjectPosition.hpp"
+#include "SimsEngine/World/LotWalls.hpp"
 #include "SimsEngine/World/RoomMap.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
 #include "SimsEngine/World/LotFoundation.hpp"
@@ -247,6 +248,7 @@ struct SceneExporter {
                                                          int scale = 2);
     static void KeySpeechBitmapTransparency(int width, int height, std::vector<std::uint8_t>& rgba, bool isPerson = false);
 
+    using SpriteKeyTuple = std::tuple<std::uint32_t, int, int>;
     using PartKey = std::tuple<const SimsEngine::Formats::IffFile*, std::uint16_t, std::uint16_t>;
     struct PartKeyHash {
         std::size_t operator()(const PartKey& key) const {
@@ -624,7 +626,7 @@ struct SceneExporter {
         std::vector<SceneSprite> Sprites;
     };
 
-    using SpriteKey = std::tuple<std::uint32_t, int, int>;
+    using SpriteKey = SpriteKeyTuple;
     using ShiftedSpriteMap = std::unordered_map<const void*, std::shared_ptr<SceneSprite>>;
 
     // Everything the animation passes keep between frames of one lot.
@@ -761,6 +763,37 @@ struct SceneExporter {
     static std::uint64_t MixLightingTerm(std::uint64_t value);
     static LightingStampResult LightingStamp(SimsEngine::Simulation::SimulationWorld& world);
     static bool IsPersonHiddenBehindClosedRoof(SimsEngine::Simulation::SimulationWorld& world, SimsEngine::Simulation::XPerson& person);
+
+    // ---- SceneExporter.WallsAndGhosts.cs: placement and cursor ghosts ----
+    static void WriteGhostAssetFiles(const std::string& directory, Kept& kept, const FileMap& files);
+    static std::optional<int> ResolveGhostSubtileRoom(const SimsEngine::World::RoomMap* roomMap, Base::Vector3 origin,
+                                                      const SimsEngine::Simulation::XObject* source);
+    static bool AppendDgrpGhostSprites(const SimsEngine::Content::ObjectEntry& entry, std::uint32_t guid, std::int16_t objectId,
+                                       std::int16_t graphic, Base::Vector3 origin, int direction, int level, const LotCamera& camera,
+                                       std::int16_t house, std::optional<int> subtileRoom, bool contained, bool litLightSource,
+                                       const std::vector<std::int16_t>* dynamicSpriteFlags, std::vector<Texture>& textures,
+                                       FileMap& files, Base::Dictionary<SpriteKeyTuple, int, TupleHash>& spriteTextures,
+                                       Base::Dictionary<SpriteKeyTuple, int, TupleHash>& spriteDepthTextures,
+                                       std::vector<SceneSprite>& sprites);
+    static Base::Json FinalizeGhostObject(const std::string& directory, Kept& kept, int cameraOrientation,
+                                          const std::vector<Texture>& textures, FileMap& files, const std::vector<SceneSprite>& sprites);
+    static bool TryBuildPlacementGhost(const SimsEngine::Content::ObjectRegistry& registry,
+                                       SimsEngine::Simulation::SimulationWorld& world, std::int16_t house, AnimationState& state,
+                                       std::int64_t revision, const std::string& directory,
+                                       const std::vector<SimsEngine::Simulation::XObject*>& entities, int viewLevel,
+                                       int cameraOrientation, int lotSize, std::optional<Base::Json>& ghost);
+    static bool TryBuildWallPaintGhost(const SimsEngine::Formats::IffFile& lot, SimsEngine::Simulation::SimulationWorld& world,
+                                       const std::string& gameRoot, const std::string& directory, AnimationState& state,
+                                       std::int64_t revision, int wallLevel, const std::string& wallMode,
+                                       SimsEngine::World::LotWalls& previewWalls,
+                                       const std::set<std::tuple<int, int, int, int>>& changedWalls, int cameraOrientation,
+                                       int lotSize, std::optional<Base::Json>& wallPreview);
+    static bool TryBuildCursorGhost(const SimsEngine::Content::ObjectRegistry& registry,
+                                    SimsEngine::Simulation::SimulationWorld& world, std::int16_t house, AnimationState& state,
+                                    std::int64_t revision, const std::string& directory, std::uint32_t guid, std::int16_t objectId,
+                                    std::int16_t graphic, SimsEngine::Simulation::ObjectPosition position, int direction,
+                                    int cameraOrientation, int lotSize, const std::vector<std::int16_t>* dynamicSpriteFlags,
+                                    std::optional<Base::Json>& ghost);
 
     static bool DynamicFlagsSequenceEqual(const std::optional<std::vector<std::int16_t>>& left,
                                           const std::optional<std::vector<std::int16_t>>& right);
