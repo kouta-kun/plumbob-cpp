@@ -766,6 +766,24 @@ struct SceneExporter {
     static std::vector<std::uint8_t> Upscale2xRgba(const std::vector<std::uint8_t>& src, int w, int h);
     static std::vector<std::uint8_t> Upscale2xDepth(const std::vector<std::uint8_t>& src, int w, int h);
 
+    // ---- SceneExporter.Scenery.cs ----
+    struct SceneryPrototypes {
+        std::optional<std::vector<std::vector<SceneSprite>>> Prototypes;
+        std::optional<std::vector<SceneryType>> Types;
+    };
+    using SpriteTextureMap = Base::Dictionary<std::tuple<std::uint32_t, int, int>, int, TupleHash>;
+    using FloorShadowAt = std::function<std::optional<ZoomImage>(std::optional<int>, int, int, int, float, float, float)>;
+    static std::vector<std::uint32_t> BiomeFallbackFloraGuids(std::int16_t house, int terrainType);
+    static bool IsEligibleWildScenery(const SimsEngine::Content::ObjectRegistry& registry, const SimsEngine::Content::ObjectEntry& lead,
+                                      int terrainType);
+    static SceneryPrototypes BuildSceneryPrototypes(
+        SimsEngine::Simulation::SimulationWorld& world, const SimsEngine::Content::ObjectRegistry& registry, const LotCamera& camera,
+        std::int16_t house, int terrainType, int outsideLightByte, const PartMap& shadowParts,
+        SimsNative::Plugins::IPluginObjectSpriteModifier* spriteModifier, int spriteVariant, std::vector<Texture>& textures,
+        FileMap& files, SpriteTextureMap& spriteTextures, SpriteTextureMap& spriteDepthTextures, const FloorShadowAt& floorShadowAt);
+    // Keyed by registry address (the C# ConditionalWeakTable): keep the registry alive while its parts are in use.
+    static std::shared_ptr<const PartMap> GetShadowParts(const SimsEngine::Content::ObjectRegistry& registry);
+
     // The roof/floor/wall data the shelter queries need, kept per lot file (the C# ConditionalWeakTable).
     struct ShelterCacheEntry {
         const SimsEngine::Formats::IffFile* Lot = nullptr;

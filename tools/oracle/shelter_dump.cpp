@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -12,6 +13,7 @@
 #include "SimsEngine/Formats/IffFile.hpp"
 #include "SimsEngine/Simulation/SavedLotObjectLoader.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
+#include "Base/Text.hpp"
 #include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
@@ -155,6 +157,51 @@ void DumpShelter(const std::string& game) {
                 }
             }
             std::printf("%s\n", line.c_str());
+        }
+        {
+            const int houseNumber = std::atoi(name.c_str() + 5);
+            const auto shadowParts = SceneExporter::GetShadowParts(*registry);
+            for (const int terrain : {SceneExporter::TerrainType(static_cast<std::int16_t>(houseNumber)), 3, 1, 5})
+                for (const bool withModifier : {false, true}) {
+                    std::vector<SceneExporter::Texture> textures;
+                    SceneExporter::FileMap files;
+                    SceneExporter::SpriteTextureMap spriteTextures, depthTextures;
+                    RecordingModifier modifier;
+                    modifier.name = name + " scenery" + std::to_string(terrain);
+                    const SimsSimulation::LotCamera camera(houseNumber % 4, 64, 64);
+                    const auto result = SceneExporter::BuildSceneryPrototypes(
+                        *world, *registry, camera, static_cast<std::int16_t>(houseNumber), terrain, 200, *shadowParts,
+                        withModifier ? &modifier : nullptr, withModifier ? 3 : 0, textures, files, spriteTextures, depthTextures,
+                        [](std::optional<int> id, int brightness, int light, int zoom, float x, float y, float) {
+                            std::optional<SceneExporter::ZoomImage> zoomImage;
+                            if (id && *id % 2 == 0) {
+                                SceneExporter::ZoomImage z;
+                                z.Texture = *id * 7 + zoom;
+                                z.X = x * 3 + static_cast<float>(brightness);
+                                z.Y = y * 5 + static_cast<float>(light);
+                                z.Width = 5;
+                                z.Height = 6;
+                                zoomImage = z;
+                            }
+                            return zoomImage;
+                        });
+                    std::printf("%s scenery terrain %d mod %s groups %s textures %zu\n", name.c_str(), terrain,
+                                withModifier ? "True" : "False",
+                                result.Prototypes ? std::to_string(result.Prototypes->size()).c_str() : "null", textures.size());
+                    if (result.Prototypes)
+                        for (std::size_t g = 0; g < result.Prototypes->size(); g++) {
+                            std::printf("%s  type %s\n", name.c_str(), (*result.Types)[g].ToJson().ToString().c_str());
+                            for (const auto& sprite : (*result.Prototypes)[g])
+                                std::printf("%s   %s\n", name.c_str(), sprite.ToJson().ToString().c_str());
+                        }
+                    for (const auto& t : textures)
+                        std::printf("%s  tex %s %d %d %s\n", name.c_str(), t.File.c_str(), t.Width, t.Height, t.Encoding.c_str());
+                    std::vector<std::pair<std::string, SceneExporter::ByteArray>> sortedFiles;
+                    for (const auto& [key, bytes] : files) sortedFiles.emplace_back(key, bytes);
+                    std::ranges::sort(sortedFiles, [](const auto& a, const auto& b) { return Base::CompareOrdinal(a.first, b.first) < 0; });
+                    for (const auto& [key, bytes] : sortedFiles)
+                        std::printf("%s  file %s %s\n", name.c_str(), key.c_str(), DigestOf(bytes.get()).c_str());
+                }
         }
         for (const char* type : {"FLRm", "WALm"}) {
             const auto chunkType = ResourceType::Parse(type);

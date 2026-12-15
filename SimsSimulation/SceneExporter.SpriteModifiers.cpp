@@ -35,8 +35,7 @@ std::optional<SceneExporter::PluginSpriteOverrides> SceneExporter::BuildPluginSp
 
         std::string name;
         if (obj->TypeRecord && obj->TypeRecord->Name) name = *obj->TypeRecord->Name;
-        else if (!entry->Chunk->Label.empty()) name = entry->Chunk->Label;
-        else if (const auto catalog = entry->CatalogString(0, 1)) name = *catalog;
+        else name = entry->Chunk->Label;  // never null in the C#, so its CatalogString fallback is unreachable
         bool isBuildFoliage = entry->Definition[ObjdField::BuildModeType] == 4;
         if (!isBuildFoliage && entry->Definition[ObjdField::MasterId] != 0) {
             const auto alternative = registry.FindAlternativeType(*entry);

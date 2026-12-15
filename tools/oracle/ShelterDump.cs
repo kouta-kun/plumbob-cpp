@@ -11,6 +11,7 @@ using SimsSimulation;
 sealed class RecordingModifier(StreamWriter o, string name) : IPluginObjectSpriteModifier
 {
     static ulong Fnv(ulong h, ulong v) => (h ^ v) * 1099511628211UL;
+    public static string DigestOf(byte[]? bytes) => Digest(bytes);
     static string Digest(byte[]? bytes)
     {
         if (bytes is null) return "null";
@@ -96,6 +97,36 @@ static class ShelterDump
                      (Func<XObject, Vector3>)(obj => new Vector3(obj.Position.X / 16f, obj.Position.Y / 16f, obj.Position.Height * 0.25f)),
                      (Func<XObject?, bool>)(_ => false)]);
                 o.WriteLine($"{name} overrides {orientation} " + (overrides is null ? "null" : string.Join(",", overrides.Select(p => $"{p.Key.ObjectId}/{p.Key.SpriteIndex}={p.Value.MediumRgba[0]}"))));
+            }
+            {
+                var scenery = typeof(SceneExporter).GetMethod("BuildSceneryPrototypes", BindingFlags.NonPublic | BindingFlags.Static)!;
+                var getShadowParts = typeof(SceneExporter).GetMethod("GetShadowParts", BindingFlags.NonPublic | BindingFlags.Static)!;
+                var jsonOptions = (System.Text.Json.JsonSerializerOptions)typeof(SceneExporter).GetField("Json", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+                var houseNumber = short.Parse(new string(name.Where(char.IsDigit).ToArray()));
+                foreach (var terrain in new[] { SceneExporter.TerrainType(houseNumber), 3, 1, 5 })
+                foreach (var withModifier in new[] { false, true })
+                {
+                    var textures = new List<SceneExporter.Texture>();
+                    var files = new Dictionary<string, byte[]>();
+                    var spriteTextures = new Dictionary<(uint Guid, int SpriteId, int Frame), int>();
+                    var depthTextures = new Dictionary<(uint Guid, int SpriteId, int Frame), int>();
+                    var modifier = withModifier ? new RecordingModifier(o, $"{name} scenery{terrain}") : null;
+                    var shadowAt = (Func<int?, int, int, int, float, float, float, SceneExporter.ZoomImage?>)((id, brightness, light, zoom, x, y, z) =>
+                        id is int v && v % 2 == 0 ? new SceneExporter.ZoomImage(v * 7 + zoom, x * 3 + brightness, y * 5 + light, 5, 6, null) : null);
+                    var result = scenery.Invoke(null, [world, registry, new LotCamera(houseNumber % 4, 64, 64), houseNumber, terrain, 200,
+                        getShadowParts.Invoke(null, [registry])!, modifier, withModifier ? 3 : 0, textures, files, spriteTextures, depthTextures, shadowAt])!;
+                    var protos = (SceneExporter.SceneSprite[][]?)result.GetType().GetField("Item1")!.GetValue(result);
+                    var types = (SceneExporter.SceneryType[]?)result.GetType().GetField("Item2")!.GetValue(result);
+                    o.WriteLine($"{name} scenery terrain {terrain} mod {withModifier} groups {(protos is null ? "null" : protos.Length.ToString())} textures {textures.Count}");
+                    if (protos is not null)
+                        for (var g = 0; g < protos.Length; g++)
+                        {
+                            o.WriteLine($"{name}  type {System.Text.Json.JsonSerializer.Serialize(types![g], jsonOptions)}");
+                            foreach (var sprite in protos[g]) o.WriteLine($"{name}   {System.Text.Json.JsonSerializer.Serialize(sprite, jsonOptions)}");
+                        }
+                    foreach (var t in textures) o.WriteLine($"{name}  tex {t.File} {t.Width} {t.Height} {t.Encoding}");
+                    foreach (var pair in files.OrderBy(p => p.Key, StringComparer.Ordinal)) o.WriteLine($"{name}  file {pair.Key} {RecordingModifier.DigestOf(pair.Value)}");
+                }
             }
             foreach (var type in new[] { "FLRm", "WALm" })
             {
