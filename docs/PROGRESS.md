@@ -101,6 +101,8 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   Caveat: per-person state and the registry instance table are keyed by address (C# weak tables); keep worlds/registries alive.
 - [x] FanSeasonsGround (compiled; covered later by `lotscene`) and SimPortrait (`SimPortrait.cpp`; avatar oracle extended with face bitmap, speech icon,
   two pie-head previews and WithPortraits chunks for 217 Sims: 4,346 lines identical).
+- [x] ObjectCatalog rendering half (`ObjectCatalog.Render.cpp/.hpp`: RenderedIcon, RenderedDialogPreview, RenderWallObject, GenerateProductSpeechIcon,
+  FitSpeechImage; `catalogart` oracle over all 5,309 objects incl. FitSpeechImage at 3 sizes: identical). Catalog pages/plugin catalog objects still to port.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,
   CapturedGroupObject and the plugin sprite-modifier types), which live in LotBuilder/SpriteModifiers. Port those
