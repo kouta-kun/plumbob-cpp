@@ -554,6 +554,24 @@ struct SceneExporter {
         std::optional<CutawaySceneDelta> Delta;
         Base::Json ToJson() const;
     };
+    // AnimatedJsonPayload (the non-direct animation frame); Meshes are the C# anonymous objects, already written as JSON.
+    struct AnimatedJsonPayload {
+        std::int64_t BaseRevision = 0, Sequence = 0, Updates = 0;
+        int TextureStart = 0;
+        std::optional<SceneLighting::State> Lighting;
+        std::vector<std::string> MissingResources;
+        std::vector<Texture> Textures;
+        std::vector<SceneSprite> Sprites;
+        std::vector<Base::Json> Meshes;
+        std::vector<CensorRect> CensorRects;
+        std::optional<std::vector<OverheadFeedbackRecord>> OverheadFeedback;
+        std::optional<std::vector<SkillMeterRecord>> SkillMeters;
+        std::optional<OverheadMapRecord> VoxelMap;
+        bool VoxelMapCleared = false;
+        std::optional<std::vector<int>> NonInteractiveObjectIds;
+        Base::Json ToJson() const;
+    };
+    static Base::Json AnimatedMeshJson(const Mesh& mesh, float shiftX, float shiftY);
     // FullJsonPayload for a built scene (the client wire format).
     static Base::Json BuildJsonScene(const ExportedLotScene& payload);
     struct DirectAnimationMesh {
@@ -930,7 +948,7 @@ struct SceneExporter {
     static inline const SimsEngine::Formats::ResourceType FlrmType = SimsEngine::Formats::ResourceType::Parse("FLRm");
     static inline const SimsEngine::Formats::ResourceType WalmType = SimsEngine::Formats::ResourceType::Parse("WALm");
     // What the C# `object Build` returns: null, the written scene path, or the direct animation frame.
-    using BuildResult = std::variant<std::monostate, std::string, std::shared_ptr<DirectAnimationFrame>>;
+    using BuildResult = std::variant<std::monostate, std::string, std::shared_ptr<DirectAnimationFrame>, Base::Json>;
     // The optional trailing parameters of Build, with the C# defaults.
     struct BuildOptions {
         bool ShowLoweredPortals = false;

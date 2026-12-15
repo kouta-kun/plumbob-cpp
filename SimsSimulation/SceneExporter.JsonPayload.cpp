@@ -1,5 +1,6 @@
 // SceneExporter.WallsAndGhosts.cs / SceneExporter.LotBuilder.cs: the wire payloads (FullJsonPayload, AnimatedJsonPayload)
 // the exporter writes for the client, with the System.Text.Json rules the C# attributes ask for.
+#include "Base/Base64.hpp"
 #include "Base/Json.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
@@ -101,6 +102,46 @@ Json SceneExporter::BuildJsonScene(const ExportedLotScene& payload) {
     }
     if (payload.FloorRooms) json.Set("floorRooms", NumbersJson(*payload.FloorRooms));
     if (payload.FloorLifts) json.Set("floorLifts", NumbersJson(*payload.FloorLifts));
+    return json;
+}
+
+Json SceneExporter::AnimatedMeshJson(const Mesh& mesh, float shiftX, float shiftY) {
+    const auto Shadow = [](const std::optional<ZoomImage>& zoom) { return zoom ? zoom->ToJson() : Json(); };
+    return Json::Object({{"texture", mesh.Texture},
+                         {"objectID", mesh.ObjectID},
+                         {"depth", mesh.Depth},
+                         {"level", mesh.Level},
+                         {"room", mesh.Room ? Json(*mesh.Room) : Json()},
+                         {"floorShadow", Shadow(mesh.FloorShadow)},
+                         {"floorShadowNear", Shadow(mesh.FloorShadowNear)},
+                         {"floorShadowFar", Shadow(mesh.FloorShadowFar)},
+                         {"tint", mesh.Tint ? NumbersJson(*mesh.Tint) : Json()},
+                         {"indicator", mesh.Indicator ? Json(*mesh.Indicator) : Json()},
+                         {"vertices", Json::RawString(Base::ToBase64(PackVertices(mesh.Vertices, shiftX, shiftY)))}});
+}
+
+// AnimatedJsonPayload: the properties in declaration order; the JsonIgnore(WhenWritingNull/Default) members are left out.
+Json SceneExporter::AnimatedJsonPayload::ToJson() const {
+    auto missing = Json::Array();
+    for (const auto& text : MissingResources) missing.Add(Json(text));
+    auto meshes = Json::Array();
+    for (const auto& mesh : Meshes) meshes.Add(mesh);
+    auto json = Json::Object({{"schemaVersion", 1},
+                              {"baseRevision", static_cast<long long>(BaseRevision)},
+                              {"sequence", static_cast<long long>(Sequence)},
+                              {"updates", static_cast<long long>(Updates)},
+                              {"textureStart", TextureStart},
+                              {"lighting", Lighting ? SceneLighting::ToJson(*Lighting) : Json()},
+                              {"missingResources", std::move(missing)},
+                              {"textures", ListJson(Textures)},
+                              {"sprites", ListJson(Sprites)},
+                              {"meshes", std::move(meshes)},
+                              {"censorRects", ListJson(CensorRects)}});
+    if (OverheadFeedback) json.Set("overheadFeedback", ListJson(*OverheadFeedback));
+    if (SkillMeters) json.Set("skillMeters", ListJson(*SkillMeters));
+    if (VoxelMap) json.Set("voxelMap", VoxelMap->ToJson());
+    if (VoxelMapCleared) json.Set("voxelMapCleared", true);
+    if (NonInteractiveObjectIds) json.Set("nonInteractiveObjectIds", NumbersJson(*NonInteractiveObjectIds));
     return json;
 }
 

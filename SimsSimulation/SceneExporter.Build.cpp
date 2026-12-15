@@ -27,6 +27,7 @@
 #include "SimsEngine/World/LotTiles.hpp"
 #include "SimsSimulation/EntityTransform.hpp"
 #include "SimsSimulation/FanSeasonsGround.hpp"
+#include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 #include "SimsEngine/Simulation/FanSeasons.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
@@ -2416,7 +2417,7 @@ SceneExporter::BuildResult SceneExporter::Build(
         return HeadSeekGeometry{Base::Vector2(actorRegistration->X, actorRegistration->Z), Base::Vector2(headFakeRegistration->X, headFakeRegistration->Z),
                                 targetPoint};
     };
-    std::unordered_set<std::tuple<int, int, int>, TupleHash> shadowedObjectTiles;
+    ShadowedObjectTiles shadowedObjectTiles;
     const std::uint32_t traceSpriteGuid = [] {
         const char* text = std::getenv("SIMS_NATIVE_TRACE_SPRITE_GUID");
         if (text == nullptr) return 0u;
@@ -2555,7 +2556,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     }
                 }
                 if (!hasCachedShadow ||
-                    shadowedObjectTiles.insert({level, static_cast<int>(std::floor(origin.X)), static_cast<int>(std::floor(origin.Y))}).second) {
+                    shadowedObjectTiles.Add(std::make_tuple(level, static_cast<int>(std::floor(origin.X)), static_cast<int>(std::floor(origin.Y))))) {
                     sprites.insert(sprites.end(), cachedSprites.begin(), cachedSprites.end());
                 } else {
                     for (const auto& cs : cachedSprites) {
@@ -2757,7 +2758,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             kept.ObjectSprites.Set(id, std::move(cached));
         }
         if (objectEmittedShadow &&
-            !shadowedObjectTiles.insert({level, static_cast<int>(std::floor(origin.X)), static_cast<int>(std::floor(origin.Y))}).second) {
+            !shadowedObjectTiles.Add(std::make_tuple(level, static_cast<int>(std::floor(origin.X)), static_cast<int>(std::floor(origin.Y))))) {
             for (std::size_t k = emitStart; k < sprites.size(); k++) {
                 if (sprites[k].FloorShadow) {
                     sprites[k].FloorShadow.reset();
@@ -3979,6 +3980,327 @@ SceneExporter::BuildResult SceneExporter::Build(
                 for (auto& [gableTexture, list] : gableVertices) MakeRoofMesh(gableTexture, std::move(list), level, gableMaterial);
             }
         }
+    }
+    if (lotThumbnail && !animating && house != 99) {
+        RoofCoverageByLevel coverageByLevel;
+        if (prebuiltRoofCoverage) {
+            for (const auto& [coverageLevel, coverage] : *prebuiltRoofCoverage) coverageByLevel.Set(coverageLevel, coverage);
+        }
+        EmitThumbnailAmbientOcclusion(lot, world, registry, lotSize, viewLevel, camera, heights, baseHeight, [&](int tx, int ty) { return IsInThumbnailLot(tx, ty); },
+                                      prebuiltRoofCoverage ? &coverageByLevel : nullptr, shadowedObjectTiles, textures, files, sprites, meshes, meshVertices);
+    }
+
+    std::vector<SceneLighting::Light> lights;
+    std::vector<SceneLighting::Window> windows;
+    const std::vector<SceneLighting::Light>* cachedLights = nullptr;
+    const std::vector<SceneLighting::Window>* cachedWindows = nullptr;
+    Lap("avatars");
+    if (useSubTickCache) {
+        cachedLights = &*kept.CachedSubTickLights;
+        cachedWindows = &*kept.CachedSubTickWindows;
+    } else {
+        const auto EmitWindowCells = [&](int wx, int wy, int wLevel, int wDirection, int wPlacement) {
+            if (wx < 0 || wy < 0 || wx >= Size || wy >= Size || wLevel < 1) return;
+            if ((wDirection & 1) != 0 || (wPlacement & 0x0f) == 0) {
+                windows.push_back(SceneLighting::Window{wx, wy, wLevel, -1});
+                return;
+            }
+            const int wDir = (wDirection & 7) >> 1;
+            for (int bit = 0; bit < 4; bit++) {
+                if ((wPlacement & (1 << bit)) == 0) continue;
+                const int side = (wDir + bit) & 3;
+                windows.push_back(SceneLighting::Window{wx, wy, wLevel, side});
+                int nx, ny;
+                switch (side) {
+                    case 0: nx = wx; ny = wy - 1; break;
+                    case 1: nx = wx + 1; ny = wy; break;
+                    case 2: nx = wx; ny = wy + 1; break;
+                    default: nx = wx - 1; ny = wy; break;
+                }
+                if (nx >= 0 && ny >= 0 && nx < Size && ny < Size) windows.push_back(SceneLighting::Window{nx, ny, wLevel, (side + 2) & 3});
+            }
+        };
+        std::optional<Base::HashSet<std::int16_t>> emittedFireplaces;
+        for (XObject* item : world.WalkOrder) {
+            if (SceneLighting::IsWindow(*item))
+                EmitWindowCells(item->Position.X >> 4, item->Position.Y >> 4, item->Position.Height, (*item)[ObjectData::Direction], (*item)[ObjectData::WallPlacementFlags]);
+            if (!SceneLighting::IsLightSource(*item) || Hidden(item->Position.Height) || LotGeometry::IsBasement(item->Position.Height) != viewingBasement) continue;
+            const auto fireKind = SceneLighting::FireKind(*item);
+            float lightX = static_cast<float>(item->Position.X) / 16.f;
+            float lightY = static_cast<float>(item->Position.Y) / 16.f;
+            int strength = SceneLighting::LightStrength(*item, fireKind);
+            if (fireKind == SceneLighting::FireLightKind::Fireplace) {
+                if (emittedFireplaces && emittedFireplaces->Contains(item->Id)) continue;
+                if (!emittedFireplaces) emittedFireplaces.emplace();
+                float sumX = 0.f, sumY = 0.f;
+                int count = 0;
+                int maxStrength = 0;
+                for (XObject* member : world.MultiTileMembers(item)) {
+                    emittedFireplaces->Add(member->Id);
+                    if (!SceneLighting::IsLightSource(*member) || Hidden(member->Position.Height) || LotGeometry::IsBasement(member->Position.Height) != viewingBasement) continue;
+                    sumX += static_cast<float>(member->Position.X) / 16.f;
+                    sumY += static_cast<float>(member->Position.Y) / 16.f;
+                    count++;
+                    maxStrength = std::max(maxStrength, SceneLighting::LightStrength(*member, fireKind));
+                }
+                if (count > 0) {
+                    lightX = sumX / static_cast<float>(count);
+                    lightY = sumY / static_cast<float>(count);
+                    strength = maxStrength;
+                }
+                const auto [fx, fy] = LotGeometry::FootprintOffset((*item)[ObjectData::Direction]);
+                lightX += (static_cast<float>(fx) / 16.f) * 0.38f;
+                lightY += (static_cast<float>(fy) / 16.f) * 0.38f;
+            }
+            const float altitude = EntityTransform::StoryBase(item->Position.Height) + (Elevation(lightX, lightY) + Lift(lightX, lightY, item->Position.Height)) / 40 +
+                                   SceneLighting::LightLiftFor(fireKind);
+            const auto point = camera.Project(lightX, lightY, altitude * 40);
+            const auto toward = camera.CameraPoint(lightX, lightY);
+            lights.push_back(SceneLighting::Light{point.X, point.Y, toward.X + toward.Y + 0.8f * altitude, strength, item->Position.Height,
+                                                  fireKind != SceneLighting::FireLightKind::None});
+        }
+        if (!hasLiveObjects && world.SavedLotObjects) {
+            for (const auto& saved : world.SavedLotObjects->Objects()) {
+                if (!saved.Decoded || (saved.Decoded->Data.at(static_cast<std::size_t>(ObjectData::FlagField2)) & 0x4000) == 0) continue;
+                if (world.ObjectById(saved.ObjectId) != nullptr) continue;
+                const auto& state = *saved.Decoded;
+                EmitWindowCells(state.Values0x108.at(4) >> 4, state.Values0x108.at(5) >> 4, state.Value0x110 & 0xff,
+                                state.Data.at(static_cast<std::size_t>(ObjectData::Direction)), state.Data.at(static_cast<std::size_t>(ObjectData::WallPlacementFlags)));
+            }
+        }
+        if (animating && directAnimation) {
+            kept.CachedSubTickLights = lights;
+            kept.CachedSubTickWindows = windows;
+            kept.LastAnimatedUpdates = updates;
+        }
+    }
+
+    const auto activeOverhead = world.ActiveOverheadFeedback();
+    std::vector<OverheadFeedbackRecord> overheadFeedback;
+    overheadFeedback.reserve(activeOverhead.size());
+    for (const auto& evt : activeOverhead) {
+        const auto found = personBasePoints.find(evt.PersonId);
+        if (found == personBasePoints.end()) continue;
+        const auto& [ptX, ptY, ptLevel] = found->second;
+        const char* kind;
+        switch (evt.Kind) {
+            case OverheadFeedbackKind::Currency: kind = "currency"; break;
+            case OverheadFeedbackKind::SkillUp: kind = "skillUp"; break;
+            case OverheadFeedbackKind::Magenta: kind = "magenta"; break;
+            default: kind = "currency"; break;
+        }
+        const int remaining = std::max(0, evt.ExpiresAtTick - world.Clock.Ticks);
+        OverheadFeedbackRecord record;
+        record.ObjectID = evt.PersonId;
+        record.Kind = kind;
+        record.Text = evt.Text;
+        record.BackgroundRgb = evt.BackgroundRgb;
+        record.ForegroundRgb = evt.ForegroundRgb;
+        record.Delta = evt.Delta;
+        record.X = ptX;
+        record.Y = ptY;
+        record.Level = ptLevel;
+        record.StackIndex = evt.StackIndex;
+        record.RemainingTicks = remaining;
+        overheadFeedback.push_back(std::move(record));
+    }
+
+    if (animating) {
+        bool voxelMapUpdated = false;
+        if (nextObjectPositions) kept.LastObjectPositions = std::move(*nextObjectPositions);
+        if (voxelStamps != nullptr) {
+            if (!kept.CachedVoxelStamps || kept.CachedVoxelLotSize != lotSize || kept.CachedVoxelCameraOrientation != camera.Orientation() ||
+                !VoxelStampsStructureEqual(kept.CachedVoxelStamps, *voxelStamps)) {
+                if (!voxelStamps->empty()) {
+                    kept.CachedVoxelMap = BuildOrthoDepthMap(lotSize, camera.Orientation(), *voxelStamps, Elevation,
+                                                             foundation ? std::function<float(float, float)>([&](float x, float y) { return Lift(x, y); }) : nullptr);
+                } else {
+                    kept.CachedVoxelMap.reset();
+                }
+                kept.CachedVoxelLotSize = lotSize;
+                kept.CachedVoxelCameraOrientation = camera.Orientation();
+                kept.CachedVoxelBaseHeight = baseHeight;
+                kept.CachedVoxelHeights = heights;
+                kept.CachedVoxelStamps = *voxelStamps;
+                voxelMapUpdated = true;
+            }
+        }
+        Lap("animation");
+        if (ProfileEnabled && sequence % 60 == 0) std::cerr << "Animation phases (ms):" << lapText << std::endl;
+        const bool animatingInMemory = InMemorySessionAssets::IsInMemoryPath(directory);
+        for (const auto& [name, bytes] : files) {
+            const std::string target = Base::Path::Combine(directory, name);
+            if (!kept.Written.Add(name) && (!animatingInMemory || InMemorySessionAssets::ContainsFile(target))) continue;
+            if (animatingInMemory) InMemorySessionAssets::StoreFile(target, *bytes);
+            else Base::WriteAllBytes(target, *bytes);
+        }
+        const float dx = kept.ShiftX;
+        const float dy = kept.ShiftY;
+        const std::size_t lightCount = cachedLights != nullptr ? cachedLights->size() : lights.size();
+        std::vector<SceneLighting::Light> shiftedLights;
+        shiftedLights.reserve(lightCount);
+        for (std::size_t i = 0; i < lightCount; i++) {
+            SceneLighting::Light light = cachedLights != nullptr ? (*cachedLights)[i] : lights[i];
+            light.X = light.X + dx;
+            light.Y = light.Y + dy;
+            shiftedLights.push_back(light);
+        }
+        std::optional<SceneLighting::State> animatedLighting;
+        if (baseLighting) {
+            animatedLighting = *baseLighting;
+            animatedLighting->Lights = std::move(shiftedLights);
+            animatedLighting->Windows = cachedWindows != nullptr ? *cachedWindows : windows;
+        }
+        const int baseTextureCount = kept.BaseTextureCount;
+        const int newTextureCount = static_cast<int>(textures.size()) - baseTextureCount;
+        std::vector<Texture> animatedTextures;
+        if (newTextureCount > 0) animatedTextures.assign(textures.begin() + baseTextureCount, textures.end());
+
+        // The C# reuses the shifted sprite records of the previous frame when the shift is unchanged; the values are
+        // the same either way, so each frame builds them afresh.
+        std::vector<SceneSprite> animatedSprites;
+        if (!sprites.empty()) {
+            std::vector<std::pair<float, int>> order;
+            order.reserve(sprites.size());
+            for (std::size_t i = 0; i < sprites.size(); i++) {
+                if (sprites[i].ObjectID <= 0) continue;
+                order.emplace_back(sprites[i].Depth, static_cast<int>(i));
+            }
+            // Array.Sort of (float, int) tuples: float.CompareTo puts NaN first, then the index breaks ties.
+            std::sort(order.begin(), order.end(), [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+                const bool aNaN = std::isnan(a.first), bNaN = std::isnan(b.first);
+                if (aNaN != bNaN) return aNaN;
+                if (!aNaN && a.first != b.first) return a.first < b.first;
+                return a.second < b.second;
+            });
+            animatedSprites.reserve(order.size());
+            for (const auto& entry : order) {
+                SceneSprite shifted = sprites[static_cast<std::size_t>(entry.second)];
+                shifted.X = shifted.X + dx;
+                shifted.Y = shifted.Y + dy;
+                animatedSprites.push_back(std::move(shifted));
+            }
+        }
+        kept.ShiftedSpritesX = dx;
+        kept.ShiftedSpritesY = dy;
+
+        int dynamicMeshCount = 0;
+        for (const auto& mesh : meshes)
+            if (mesh.ObjectID > 0) dynamicMeshCount++;
+        const auto ShiftAnimationShadow = [&](const std::optional<ZoomImage>& shadow) -> std::optional<ZoomImage> {
+            if (!shadow) return std::nullopt;
+            ZoomImage shifted = *shadow;
+            shifted.X = shadow->X + dx;
+            shifted.Y = shadow->Y + dy;
+            return shifted;
+        };
+        std::vector<CensorRect> shiftedCensors;
+        shiftedCensors.reserve(censorRects.size());
+        for (const auto& rect : censorRects) {
+            CensorRect shifted = rect;
+            shifted.X = rect.X + dx;
+            shifted.Y = rect.Y + dy;
+            shiftedCensors.push_back(shifted);
+        }
+        std::optional<std::vector<OverheadFeedbackRecord>> shiftedOverhead;
+        if (!overheadFeedback.empty()) {
+            shiftedOverhead.emplace();
+            for (const auto& o : overheadFeedback) {
+                OverheadFeedbackRecord shifted = o;
+                shifted.X = o.X + dx;
+                shifted.Y = o.Y + dy;
+                shiftedOverhead->push_back(std::move(shifted));
+            }
+        }
+        std::optional<std::vector<SkillMeterRecord>> shiftedMeters;
+        if (!skillMeters.empty()) {
+            shiftedMeters.emplace();
+            for (const auto& m : skillMeters) {
+                SkillMeterRecord shifted = m;
+                shifted.X = m.X + dx;
+                shifted.Y = m.Y + dy;
+                shiftedMeters->push_back(shifted);
+            }
+        }
+        std::optional<std::vector<int>> nonInteractiveArr;
+        if (nonInteractiveIds.Count() != 0) {
+            nonInteractiveArr.emplace();
+            for (const int id : nonInteractiveIds) nonInteractiveArr->push_back(id);
+        }
+        if (directAnimation) {
+            auto frame = std::make_shared<DirectAnimationFrame>();
+            frame->BaseRevision = revision;
+            frame->Sequence = sequence;
+            frame->Updates = updates;
+            frame->TextureStart = baseTextureCount;
+            frame->Lighting = std::move(animatedLighting);
+            frame->Textures = std::move(animatedTextures);
+            frame->Sprites = std::move(animatedSprites);
+            frame->Meshes.reserve(static_cast<std::size_t>(dynamicMeshCount));
+            for (const auto& mesh : meshes) {
+                if (mesh.ObjectID <= 0) continue;
+                DirectAnimationMesh direct;
+                direct.Texture = mesh.Texture;
+                direct.ObjectID = mesh.ObjectID;
+                direct.Depth = mesh.Depth;
+                direct.Level = mesh.Level;
+                direct.Room = mesh.Room;
+                direct.FloorShadow = ShiftAnimationShadow(mesh.FloorShadow);
+                direct.FloorShadowNear = ShiftAnimationShadow(mesh.FloorShadowNear);
+                direct.FloorShadowFar = ShiftAnimationShadow(mesh.FloorShadowFar);
+                direct.Vertices = mesh.Vertices;
+                direct.ShiftX = dx;
+                direct.ShiftY = dy;
+                direct.Tint = mesh.Tint;
+                direct.Indicator = mesh.Indicator;
+                frame->Meshes.push_back(std::move(direct));
+            }
+            frame->CensorRects = std::move(shiftedCensors);
+            frame->OverheadFeedback = std::move(shiftedOverhead);
+            frame->SkillMeters = std::move(shiftedMeters);
+            frame->VoxelMap = kept.CachedVoxelMap;
+            frame->VoxelMapUpdated = voxelMapUpdated;
+            frame->NonInteractiveObjectIds = std::move(nonInteractiveArr);
+            return BuildResult(std::move(frame));
+        }
+
+        AnimatedJsonPayload payload;
+        payload.BaseRevision = revision;
+        payload.Sequence = sequence;
+        payload.Updates = updates;
+        payload.TextureStart = baseTextureCount;
+        payload.Lighting = std::move(animatedLighting);
+        {
+            std::vector<std::string> sortedMissing;
+            for (const auto& name : missingResources) sortedMissing.push_back(name);
+            std::sort(sortedMissing.begin(), sortedMissing.end());
+            payload.MissingResources = std::move(sortedMissing);
+        }
+        payload.Textures = std::move(animatedTextures);
+        payload.Sprites = std::move(animatedSprites);
+        for (const auto& mesh : meshes) {
+            if (mesh.ObjectID <= 0) continue;
+            Mesh shifted;
+            shifted.Texture = mesh.Texture;
+            shifted.ObjectID = mesh.ObjectID;
+            shifted.Depth = mesh.Depth;
+            shifted.Level = mesh.Level;
+            shifted.Room = mesh.Room;
+            shifted.FloorShadow = ShiftAnimationShadow(mesh.FloorShadow);
+            shifted.FloorShadowNear = ShiftAnimationShadow(mesh.FloorShadowNear);
+            shifted.FloorShadowFar = ShiftAnimationShadow(mesh.FloorShadowFar);
+            shifted.Tint = mesh.Tint;
+            shifted.Indicator = mesh.Indicator;
+            shifted.Vertices = mesh.Vertices;
+            payload.Meshes.push_back(AnimatedMeshJson(shifted, dx, dy));
+        }
+        payload.CensorRects = std::move(shiftedCensors);
+        payload.OverheadFeedback = std::move(shiftedOverhead);
+        payload.SkillMeters = std::move(shiftedMeters);
+        if (voxelMapUpdated) payload.VoxelMap = kept.CachedVoxelMap;
+        payload.VoxelMapCleared = voxelMapUpdated && !kept.CachedVoxelMap;
+        payload.NonInteractiveObjectIds = std::move(nonInteractiveArr);
+        return BuildResult(payload.ToJson());
     }
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
