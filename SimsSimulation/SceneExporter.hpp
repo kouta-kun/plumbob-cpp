@@ -11,6 +11,7 @@
 #include <optional>
 #include <functional>
 #include <span>
+#include <set>
 #include <tuple>
 #include <string>
 #include <utility>
@@ -22,6 +23,9 @@
 #include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsEngine/Formats/DrawGroup.hpp"
 #include "SimsEngine/Formats/IffFile.hpp"
+#include "SimsEngine/Formats/LotArray.hpp"
+#include "SimsEngine/Simulation/ObjectPosition.hpp"
+#include "SimsEngine/World/RoomMap.hpp"
 #include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
 #include "SimsEngine/World/RoofGrid.hpp"
@@ -30,6 +34,8 @@
 
 namespace SimsEngine::Simulation {
 class SimulationWorld;
+class XObject;
+class XPerson;
 }
 
 namespace SimsSimulation {
@@ -344,6 +350,59 @@ struct SceneExporter {
     static std::optional<FlatImage> FlattenWallObject(const std::vector<std::uint8_t>& rgba, int width, int height);
     static std::pair<std::vector<std::uint8_t>, int> ComposeDormerFront(const std::vector<std::uint8_t>& siding, int width,
                                                                         int height, const FlatImage& window, int sill);
+
+
+    // ---- SceneExporter.WallsAndGhosts.cs: small shared helpers ----
+    static std::optional<SimsEngine::Formats::LotArray> ReadArray(const SimsEngine::Formats::IffFile& lot, int id);
+    static std::optional<SimsEngine::Formats::LotArray> ReadWalls(const SimsEngine::Formats::IffFile& lot, int level);
+    static std::vector<float> ReadHeights(const SimsEngine::Formats::IffFile& lot);
+    static std::vector<std::int16_t> TerrainHeights(const SimsEngine::Formats::IffFile& lot, int lotSize);
+    static std::vector<std::uint8_t> ReadGrass(const SimsEngine::Formats::IffFile& lot);
+    static std::vector<std::uint16_t> ReadFloors(const SimsEngine::Formats::IffFile& lot, int level);
+    static std::uint16_t WallStyle0(Base::ByteSpan tile);
+    static std::uint16_t WallStyle1(Base::ByteSpan tile);
+    static std::uint16_t WallPattern(Base::ByteSpan tile, int slot);
+    static SimsEngine::Simulation::XObject* ContainmentParent(SimsEngine::Simulation::SimulationWorld& world,
+                                                              SimsEngine::Simulation::XObject& entity);
+    static bool HeadSlotTargets(SimsEngine::Simulation::SimulationWorld& world, SimsEngine::Simulation::XPerson& owner,
+                                const SimsEngine::Simulation::XObject* attached);
+    static Base::Vector3 ResolveObjectPosition(
+        SimsEngine::Simulation::XObject& entity, SimsEngine::Simulation::XObject* container,
+        const std::function<Base::Vector3(const SimsEngine::Simulation::ObjectPosition&)>& rootPosition,
+        const std::function<Base::Vector3(SimsEngine::Simulation::XPerson&)>& headPosition,
+        const std::function<Base::Vector3(SimsEngine::Simulation::XObject&, int)>& authoredSlotPosition,
+        const std::function<Base::Vector3(SimsEngine::Simulation::XPerson&)>& handPosition = nullptr,
+        const std::function<Base::Vector3(SimsEngine::Simulation::XPerson&)>& pelvisPosition = nullptr,
+        const std::function<Base::Vector3(SimsEngine::Simulation::XPerson&)>& headAttachmentPosition = nullptr);
+    static bool IsHierarchyContained(const SimsEngine::Simulation::XObject* entity);
+    static std::pair<float, float> RotateCardinalOffset(int direction, float dx, float dy);
+    static std::pair<float, float> SpriteDepth(const LotCamera& camera, Base::Vector3 centre, Base::Vector3 offset);
+
+    // ---- SceneExporter.CutawayAndAnimation.cs: cutaway masks and elevation ----
+    using Mask = std::vector<std::uint8_t>;
+    static Mask CutawayMatrix(const SimsEngine::World::RoomMap& rooms, const LotCamera& camera, int lotSize,
+                              const std::set<std::uint16_t>& selectedRooms,
+                              const std::set<std::pair<int, int>>& extraTiles, int zoom = 2,
+                              const std::function<float(int, int)>& altitudePixels = nullptr);
+    static std::uint16_t CutawayProbeRoom(const SimsEngine::World::RoomMap& rooms, const LotCamera& camera, int lotSize,
+                                          int tileX, int tileY, int zoom = 2);
+    struct EdgeOwnerResult {
+        int X, Y, Side;
+    };
+    static EdgeOwnerResult EdgeOwner(int x, int y, int neighbourX, int neighbourY);
+    static bool DynamicSpriteVisible(int spriteId, int dynamicBase, int dynamicCount, const std::vector<std::int16_t>* flags);
+    static int TerrainType(std::int16_t house);
+    static float HeightAtArray(const std::vector<float>& heights, int x, int y);
+    static float ElevationAt(const std::vector<float>& heights, float baseHeight, float x, float y);
+    static std::optional<Mask> ComputeCutawayMask(
+        const SimsEngine::World::RoomMap* rooms, const LotCamera& camera, int lotSize, const std::string& wallMode,
+        std::optional<std::pair<int, int>> cutawayTile, const std::vector<std::uint16_t>* cutawayRooms,
+        std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom, const std::vector<float>& heights,
+        float baseHeight, bool raiseHoveredWalls = false, const SimsEngine::Formats::LotArray* viewLevelWalls = nullptr,
+        const SimsEngine::World::LotFoundation* foundation = nullptr);
+    static void ApplyWallpaperCutawayRaise(Mask& mask, const SimsEngine::Formats::LotArray& viewLevelWalls,
+                                           const SimsEngine::World::RoomMap& rooms, const LotCamera& camera, int lotSize,
+                                           int wtX, int wtY);
 
     // BuiltStories of the lot and the world's objects.
     static int Stories(const SimsEngine::Formats::IffFile& lot, const SimsEngine::Simulation::SimulationWorld* world = nullptr);

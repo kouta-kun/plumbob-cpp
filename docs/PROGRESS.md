@@ -54,6 +54,12 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   `SameAsGround` flag because the C# returns the same object when nothing overhangs; it is not covered by the oracle yet.
 - [x] SceneExporter.Roofs (`SceneExporter.Roofs.cpp`: siding/wall-face flattening, dormer composition, BMP average, board
   tinting, roof outline/shade tables). Oracle mode `roofs-images` (random pictures, 741 lines) identical.
+- [x] Exporter batch 0 (dependency map order): lot array readers and wall-style helpers (`SceneExporter.WallsAndGhosts.cpp`:
+  ReadArray/ReadWalls/ReadHeights/TerrainHeights/ReadGrass/ReadFloors, WallStyle0/1, WallPattern, ContainmentParent,
+  HeadSlotTargets, ResolveObjectPosition, RotateCardinalOffset, SpriteDepth) and the cutaway masks
+  (`SceneExporter.CutawayAndAnimation.cpp`: CutawayMatrix, CutawayProbeRoom, EdgeOwner, DynamicSpriteVisible, TerrainType,
+  HeightAtArray, ElevationAt, ComputeCutawayMask, ApplyWallpaperCutawayRaise). Oracle mode `cutaway <game>` (every house, 344,426
+  lines: array hashes, 40 random masks per level and orientation, probe rooms) identical; compare.sh runs it with a game.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,
