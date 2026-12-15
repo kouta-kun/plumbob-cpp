@@ -242,3 +242,36 @@ Plugin API use (SimsNative.Plugins): NeighborhoodExport, ObjectCatalog, PluginCh
 
 Four C# plugins (CcBrowser, Lighting, Seasons, SmartFreeWill) load through the plugin ABI. The simulation can run without them (stubs), but Seasons and Lighting change what is drawn and the lot lighting, so the game as shipped needs them ported as shared libraries (docs/PLUGINS.md). Not before the host exists.
 
+
+## 7. Analysis of `SceneExporter.Build` (2026-12-15)
+
+`Build` is lines 22-4727 of `SceneExporter.LotBuilder.cs` (4,706 lines). Measured from the source:
+
+- **Shape.** About 4,000 lines are straight-line statements at the top level of the method over **135 shared locals**. The **32 local functions total only about 700 lines**; the largest are `EmitRuntimeSlotSprites` (260), `EmitDynamicWorldObject` (82), `BuildAvatar` (79), `FloorShadowTexture` (66), `ObjectPosition` (29), `SlotPosition` (25). Each captures between 0 and 10 locals. The only captured variables they assign are `altitude` (EmitRuntimeSlotSprites), `maxX/maxY/minX/minY` (IncludeSprite/IncludeShadowMax) and a few slot-position caches (ObjectPosition). The rest of the captured state is read, or mutated through methods (dictionaries, lists).
+- **Call graph between them is small and shallow**: ObjectPosition <-> SlotPosition (mutual recursion), ObjectPosition -> RootPosition/WallMountExtra, EmitDynamicWorldObject -> EmitRuntimeSlotSprites -> ObjectPosition/ResolveSubtileRoom/AvatarElevation, BuildAvatar -> AvatarElevation/Hidden, IsObjectTileInThumbnailLot -> IsInThumbnailLot, FloorShadowAt -> FloorShadowTexture. No other recursion.
+- **Constructs that behave differently in C++** (found by searching the source): 
+  - *Hoisting*: C# local functions can be called before their textual definition. Four are (BuildAvatar, RootPosition, SlotPosition, ResolveSubtileRoom), and ObjectPosition/SlotPosition call each other. C++ lambdas cannot. Fix: declare those with `std::function` before first use and assign them at the C# definition point (they only capture variables declared earlier; this has to be checked for each).
+  - *Closures capture variables, not values*: a C++ `[&]` lambda has the same semantics, as long as the lambda does not outlive the function. None escapes `Build` except the `Select/Where` lambdas, which run inside it. Lambdas passed to LINQ-style calls (34 block-bodied, ~125 one-liners) become loops or `std::` algorithms; evaluation order and laziness (deferred `Select` enumerated twice) need a look at each.
+  - *`Parallel.ForEach` (file writes, line 4224) and `Parallel.For` (height-map rows, line 4358)*: iterations are independent (distinct files; distinct rows), so sequential loops give the same result.
+  - *Sorting*: `Array.Sort(order, 0, count)` on `(float Depth, int Index)` is a total order (Index is unique) so it is deterministic and `std::sort` matches. `GroupBy(...).MaxBy(count)` keeps the *first* group on ties (first occurrence order), which must be reproduced by hand.
+  - *`unchecked` casts* (12): `(ushort)` of an int wraps; C++ `static_cast<uint16_t>` does too.
+  - *Exceptions*: 8 `catch` blocks, all around resource reads (`InvalidDataException`, `ResourceFormatException`, `ArgumentException`) and file cleanup; the C++ readers already throw equivalent types, so they translate directly.
+  - *Dictionaries with tuple keys* (about 80 Dictionary/HashSet uses; the iteration order only matters in 2 `foreach` over keys): `Base::Dictionary` keeps insertion order like .NET; tuple keys need a hash functor each.
+  - *Value types*: records and tuples copy in C#; `with { }` (28 uses) becomes copy-then-assign.
+  - *Profiling* (`Lap`, `Stopwatch`) is dropped.
+- **Nothing here uses `yield`, `async`, `goto`, `dynamic`, `ref` locals or `stackalloc` of unmanaged memory** (only `ReadOnlySpan` over constant tables).
+
+### Options considered
+
+| Option | What it is | Verdict |
+|---|---|---|
+| **A. One function, local functions as `[&]` lambdas, same order as the C#** | Mirror the C# literally, in 8-10 sections committed separately (the file is only compiled once a section ends at a statement boundary, with an unfinished tail stubbed). | **Recommended.** Same closure semantics, so semantic drift is minimal; future C# changes can be applied line by line (the stated goal). Costs: a very long function (compile time of that one file, maybe 30-60 s at -O0; acceptable), and hoisting fix-ups for 5 functions. |
+| B. State struct with the 135 locals as fields and local functions as methods | Refactor into a class. | Better for compile time and debugging, but every later C# change must be translated twice (a local becomes `ctx.x`) and a captured-variable bug (shadowing, a local re-declared in an inner scope) would hide. Rejected unless A proves unworkable. |
+| C. Split `Build` in the C# first | Refactor the C# into methods. | Changes the reference implementation; the user's C# keeps evolving. Not wanted. |
+
+### How semantic drift will be caught
+
+1. A `lotscene` oracle mode runs `Build` on every house of the game (the `sim` mode already loads them) for several views (levels, wall modes, cutaway, roofs on/off, animating/retain, thumbnail) in both C# and C++ and compares the **entire scene JSON plus all files written** (textures are hashed).
+2. The sections are checked as they are added, using the partial output (records emitted so far) before the whole method exists: the first sections (heights, floors, walls) are visible in the output before the objects section is ported.
+3. Everything `Build` calls (batches 0-6) has its own oracle mode first, so a mismatch in `Build` is in `Build` itself.
+4. Build with `-Wshadow -Wuninitialized -Wmaybe-uninitialized`: C# local functions capturing variables declared later is the main way a lambda translation goes wrong silently.
