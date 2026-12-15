@@ -78,3 +78,18 @@ TEST_CASE("Sha256 matches the standard test vectors") {
     const std::string million(1000000, 'a');
     CHECK(hex(million) == "CDC76E5C9914FB9281A1C7E284D73E67F1809A48A497200E046D39CCC7112CD0");
 }
+
+#include "Base/Sha1.hpp"
+
+TEST_CASE("Sha1 matches the standard test vectors") {
+    const auto hex = [](std::string_view text) {
+        return Base::Sha1::ToHex(Base::Sha1::Hash(Base::ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size())));
+    };
+    CHECK(hex("") == "DA39A3EE5E6B4B0D3255BFEF95601890AFD80709");
+    CHECK(hex("abc") == "A9993E364706816ABA3E25717850C26C9CD0D89D");
+    CHECK(hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "84983E441C3BD26EBAAE4AA1F95129E5E54670F1");
+    const std::string million(1000000, 'a');
+    CHECK(hex(million) == "34AA973CD4C4DAA4F61EEB2BDBAD27316534016F");
+    const std::string text = "abc";
+    CHECK(Base::Sha1::ShortHex(Base::ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size())) == "A9993E364706");
+}
