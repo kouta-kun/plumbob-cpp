@@ -1,0 +1,234 @@
+#pragma once
+
+// AvatarSceneGeometry.cs: poses the Sims' meshes and projects them into scene parts. One instance per object
+// registry. Written in slices (see docs/PROGRESS.md); the declarations of a slice are added with its code.
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "Base/Collections.hpp"
+#include "Base/Memory.hpp"
+#include "Base/Numerics.hpp"
+#include "Base/Text.hpp"
+#include "SimsEngine/Character/Pose.hpp"
+#include "SimsEngine/Content/CharacterSearchPath.hpp"
+#include "SimsEngine/Content/ObjectRegistry.hpp"
+#include "SimsEngine/Formats/AnimationCurves.hpp"
+#include "SimsEngine/Formats/CharacterData.hpp"
+#include "SimsEngine/Formats/MeshFile.hpp"
+#include "SimsEngine/Simulation/FanRainwear.hpp"
+#include "SimsEngine/Simulation/PersonAgeCategory.hpp"
+#include "SimsEngine/Simulation/WorldEntities.hpp"
+#include "SimsSimulation/AvatarAnimations.hpp"
+#include "SimsSimulation/LotCamera.hpp"
+#include "SimsSimulation/SceneExporter.hpp"
+
+namespace SimsSimulation {
+
+class AvatarSceneGeometry {
+public:
+    using Vertex = SceneExporter::Vertex;
+    using VertexArena = SceneExporter::VertexArena;
+    using VertexBuffer = std::shared_ptr<std::vector<Vertex>>;
+
+    struct Part {
+        std::shared_ptr<const Base::Bytes> Texture;
+        std::string TextureHash;
+        std::string Encoding;
+        int Width = 0;
+        int Height = 0;
+        VertexBuffer Vertices;
+        bool IgnoreRoomLighting = false;
+    };
+    struct CensorBounds {
+        float X = 0, Y = 0, Width = 0, Height = 0, Depth = 0;
+    };
+    struct PosedHeadMesh {
+        std::vector<Base::Vector3> Positions;
+        std::vector<Base::Vector3> Normals;
+        std::vector<Base::Vector2> UVs;
+        std::vector<bool> OnHead;
+        std::vector<std::tuple<int, int, int>> Faces;
+        std::shared_ptr<const Base::Bytes> Texture;
+        std::optional<Base::Vector3> HeadPivot;
+        float HeadHeight = 0;
+        std::optional<Base::Vector3> HeadOrigin;
+        float HeadScale = 1;
+    };
+
+    // The caches are keyed by registry address (the C# uses a ConditionalWeakTable): keep registries alive.
+    static std::shared_ptr<AvatarSceneGeometry> For(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
+
+    bool HasHandPropMesh(std::uint32_t guid);
+    // indicatorKind: 1 = selected (green-to-red by mood), 2 = date (G/B swapped), 3 = celebrity (gold).
+    static std::tuple<std::uint8_t, std::uint8_t, std::uint8_t> PlumbobColor(int indicatorKind, int mood);
+
+    // The helper types are public only so that their members can be defined in the .cpp.
+    struct TextureSource {
+        std::shared_ptr<const Base::Bytes> Bytes;
+        std::string Sha1Hex;
+        std::string Encoding;
+        int Width = 0, Height = 0;
+        std::string FileName;
+    };
+    using TexturePointer = std::shared_ptr<const TextureSource>;
+    struct AppearanceSource {
+        const SimsEngine::Formats::Appearance* Appearance = nullptr;
+        const SimsEngine::Content::CharacterFile* File = nullptr;
+        const SimsEngine::Formats::CharacterData* Data = nullptr;
+        SimsEngine::Content::CharacterSearchPath::Pointer Path;
+    };
+    struct AnimationSource {
+        const SimsEngine::Formats::Animation* Animation = nullptr;
+        SimsEngine::Formats::AnimationCurves Curves;
+    };
+    struct SkateMesh {
+        std::vector<Base::Vector3> Positions;
+        std::vector<Base::Vector2> UVs;
+        std::vector<Base::Vector3> Normals;
+        std::vector<std::tuple<int, int, int>> Corners;  // (Position, UV, Normal)
+        TexturePointer Texture;
+    };
+    struct SkateFrame {
+        std::optional<std::vector<float>> Translation;
+        std::optional<std::vector<float>> Rotation;
+    };
+    struct SkateSideFrame {
+        std::optional<std::string> SlotJoint;
+        std::optional<SkateFrame> Slot;
+        std::optional<std::string> FootJoint;
+        std::optional<SkateFrame> Foot;
+    };
+    struct SkateSkeletonFrames {
+        std::optional<std::string> Age;
+        std::optional<std::map<std::string, std::optional<SkateSideFrame>>> Frames;
+    };
+    struct SkateAttachmentFrames {
+        int SchemaVersion = 0;
+        std::optional<std::string> CoordinateSystem;
+        std::optional<std::map<std::string, std::optional<SkateSkeletonFrames>>> Skeletons;
+    };
+    struct HandPropBinding {
+        std::string Stem;
+        std::string Bone;
+        Base::Matrix4x4 AdultMatrix;
+        Base::Matrix4x4 ChildMatrix;
+    };
+
+    struct SkeletonInfo {
+        explicit SkeletonInfo(const SimsEngine::Formats::Skeleton& skeleton);
+        const SimsEngine::Formats::Skeleton* Data;
+        std::unordered_set<std::string> BoneSet;
+        Base::Dictionary<std::string, int, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> IndexByNameIgnoreCase;
+        std::unordered_map<std::string, int> IndexByNameOrdinal;
+        std::string Signature;
+    };
+    struct SkeletonMeshMap {
+        std::optional<std::vector<int>> BoneIndices;
+        std::optional<std::string> MissingBoneName;
+    };
+    struct MeshBindingLayout {
+        explicit MeshBindingLayout(const SimsEngine::Formats::Mesh& mesh);
+        const SkeletonMeshMap& ResolveSkeleton(const SimsEngine::Formats::Mesh& mesh, const SimsEngine::Formats::Skeleton& skeleton,
+                                               AvatarSceneGeometry& owner);
+        bool HasInvalidBoneIndex = false;
+        std::vector<int> BoneForVertex;
+        std::vector<int> BlendBoneForVertex;
+        std::vector<float> BlendWeightForVertex;
+        std::vector<int> BlendVertexForVertex;
+        std::vector<bool> IsLeftFootVertex;
+        std::vector<bool> IsRightFootVertex;
+        std::vector<bool> IsHeadBoneVertex;
+        std::vector<int> FlatFaceIndices;
+        std::vector<std::tuple<int, int, int>> FacesTuples;
+        std::unordered_map<const SimsEngine::Formats::Skeleton*, SkeletonMeshMap> SkeletonMaps;
+    };
+
+    struct PersonGeometryState {
+        std::optional<Base::Vector3> HeadPosition, HeadAttachmentPosition, HandPosition, LeftHandPosition, PelvisPosition;
+        std::optional<Base::Vector3> HeadSeekRegistration, HeadFakeRegistration, AvatarRootPosition;
+        std::optional<float> AvatarRootDirection;
+        std::optional<CensorBounds> Censor;
+        std::tuple<std::int64_t, float, float, float, int, int> LastTickRoot{};  // Updates, RootX, RootY, RootDirection, Level, ControlState
+        std::tuple<std::int64_t, float, float, float, int, int> PrevTickRoot{};
+    };
+
+private:
+    AvatarSceneGeometry(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
+
+    SkeletonInfo& GetSkeletonInfo(const SimsEngine::Formats::Skeleton& skeleton);
+    MeshBindingLayout& GetMeshLayout(const SimsEngine::Formats::Mesh& mesh);
+    PersonGeometryState& StateFor(SimsEngine::Simulation::XPerson* person) { return personStates_[person]; }
+    PersonGeometryState* TryStateFor(SimsEngine::Simulation::XPerson* person);
+
+    // Slice 1: files, textures, plumbob, skates and hand props.
+    std::shared_ptr<const AnimationSource> ResolveAnimation(const std::string& name);
+    std::optional<std::string> BodyFallback(const std::string& name);
+    std::optional<std::string> BodyFallbackByMarker(const std::string& marker);
+    std::optional<AppearanceSource> HeadFallback(const std::string& name);
+    std::optional<AppearanceSource> HeadFallbackByMarker(const std::string& marker);
+    static std::string PersonFallbackMarker(SimsEngine::Simulation::XPerson* person);
+    static std::string Category(const std::string& name);
+    const SimsEngine::Formats::Mesh& ReadMesh(const SimsEngine::Content::CharacterSearchPath::Pointer& path, const std::string& name);
+    std::shared_ptr<const SimsEngine::Formats::Mesh> ReadMeshUncached(const SimsEngine::Content::CharacterSearchPath::Pointer& path,
+                                                                      const std::string& name);
+    static TexturePointer CreateSolidWhiteTexture();
+    TexturePointer ReadTexture(const std::optional<std::string>& name);
+    void AddHeadIndicatorPart(SimsEngine::Simulation::XPerson* person, int indicatorKind, const SimsEngine::Character::BonePose& head,
+                              const Base::Matrix4x4& facingMatrix, const Base::Matrix4x4& parentRootTransform, const LotCamera& camera,
+                              std::vector<Part>& parts, VertexArena* vertexArena, float subTickAlpha = 0.f);
+    void AddSkateParts(SimsEngine::Simulation::XPerson* person, std::vector<Part>& parts,
+                       const std::map<std::string, std::vector<Base::Vector3>>& footPositions, float tileX, float tileY, float altitude,
+                       const LotCamera& camera, VertexArena* vertexArena);
+    static Base::Vector3 SourcePositionNative(Base::Vector3 source);
+    static Base::Matrix4x4 BoneMatrix(const SimsEngine::Character::BonePose& bone);
+    static Base::Matrix4x4 SourceFrameMatrix(const std::optional<SkateFrame>& frame);
+    const SkateAttachmentFrames& ReadSkateAttachmentFrames();
+    const std::unordered_map<std::uint32_t, HandPropBinding>& ReadHandPropBindings();
+    void AddHandPropParts(SimsEngine::Simulation::XPerson* person, const std::vector<std::uint32_t>& heldPropGuids,
+                          const SkeletonInfo& skeletonInfo, const std::vector<Base::Matrix4x4>& boneMatrices,
+                          const Base::Matrix4x4& facingMatrix, const Base::Matrix4x4& rootTransform, const LotCamera& camera,
+                          std::vector<Part>& parts, VertexArena* vertexArena);
+    std::shared_ptr<const SkateMesh> ReadSkateMesh(const std::string& stem);
+    static SkateMesh ParseSkateObj(const std::string& source, const std::string& stem, TexturePointer texture);
+    static const SimsEngine::Content::CharacterFile& Find(const SimsEngine::Content::CharacterSearchPath& path, const std::string& name,
+                                                          const std::vector<std::string>& extensions);
+    static std::string NormalizeAppearance(const std::string& name);
+
+    // Slice 2 onward declares its members here.
+
+    std::mutex instanceLock_;
+    std::string gameRoot_;
+    const SimsEngine::Content::ObjectRegistry* registry_;
+    SimsEngine::Content::CharacterSearchPath::Pointer skins_;
+    SimsEngine::Content::CharacterSearchPath::Pointer textures_;
+    Base::Dictionary<std::string, AppearanceSource, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> appearances_;
+    Base::Dictionary<std::string, std::shared_ptr<const SimsEngine::Formats::Mesh>, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> meshes_;
+    std::map<std::pair<const SimsEngine::Content::CharacterSearchPath*, std::string>, std::shared_ptr<const SimsEngine::Formats::Mesh>> meshesByName_;
+    Base::Dictionary<std::string, TexturePointer, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> textureCache_;
+    std::optional<Base::Dictionary<std::string, std::string>> textureStemByLower_;
+    std::optional<bool> fanSeasonsInstalled_;
+    std::shared_ptr<SimsEngine::Simulation::FanRainwear::Catalog> fanRainwearCatalog_;
+    std::map<std::tuple<std::uint8_t, std::uint8_t, std::uint8_t>, std::pair<std::shared_ptr<const Base::Bytes>, std::string>> plumbobTextures_;
+    Base::Dictionary<std::string, std::shared_ptr<const SkateMesh>, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> skateMeshes_;
+    std::optional<SkateAttachmentFrames> skateAttachmentFrames_;
+    std::optional<std::unordered_map<std::uint32_t, HandPropBinding>> handPropBindings_;
+    Base::Dictionary<std::string, std::shared_ptr<const AnimationSource>, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> animations_;
+    AvatarAnimations::IndexPointer sharedIndex_;
+    SimsEngine::Content::CharacterSearchPath::Pointer animationPath_;
+    std::vector<const SimsEngine::Formats::Skeleton*> skeletons_;
+    std::vector<SkeletonInfo*> uniqueSkeletons_;
+    std::unordered_map<const SimsEngine::Formats::Skeleton*, std::unique_ptr<SkeletonInfo>> skeletonInfos_;
+    std::unordered_map<const SimsEngine::Formats::Mesh*, std::unique_ptr<MeshBindingLayout>> meshLayouts_;
+    std::unordered_map<SimsEngine::Simulation::XPerson*, PersonGeometryState> personStates_;
+};
+
+}  // namespace SimsSimulation

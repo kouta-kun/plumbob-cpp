@@ -94,6 +94,10 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   need a `Kept`, so `lotscene` covers them.
 - [x] PlacementGhost / WallPaintGhost from a written scene file (`SceneExporter.SceneGhosts.cpp`). `scene` oracle now also runs 120 generated scene files
   through both (incl. missing-property exceptions): 6,745 lines identical.
+- [~] AvatarSceneGeometry in slices (`AvatarSceneGeometry.hpp/.cpp`, `Base::Sha1` with test). Slice 1 compiled, no oracle yet (the oracle needs `Build`):
+  construction/caches, ResolveAnimation, fallbacks, ReadMesh/ReadTexture, PlumbobColor, head indicator, skate and hand-prop parts + metadata
+  parsing, Find/NormalizeAppearance. Left: head/body strings + head seek + anchors + strides (slice 2), PrepareRootTransform + outfit templates (3),
+  ResolveEffectiveParts (4), Build (5).
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,
