@@ -554,6 +554,8 @@ struct SceneExporter {
         std::optional<CutawaySceneDelta> Delta;
         Base::Json ToJson() const;
     };
+    // FullJsonPayload for a built scene (the client wire format).
+    static Base::Json BuildJsonScene(const ExportedLotScene& payload);
     struct DirectAnimationMesh {
         int Texture = 0;
         int ObjectID = 0;

@@ -21,6 +21,10 @@
 #include "SimsSimulation/EntityTransform.hpp"
 #include "SimsSimulation/FanSeasonsGround.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
+#include "SimsSimulation/AvatarSceneGeometry.hpp"
+#include <numbers>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace SimsSimulation {
 
@@ -57,7 +61,164 @@ struct HeadSeekClosure {
     std::function<float(int, int, int, float, float, int)> WallMountExtra;
     Base::HashSet<int> nonInteractiveIds;
     Base::HashSet<std::string> missingResources;
+
+    // ---- avatar and object positions (C# locals captured by BuildAvatar / ObjectPosition / SlotPosition) ----
+    using PartList = std::shared_ptr<const std::vector<AvatarSceneGeometry::Part>>;
+    std::shared_ptr<AvatarSceneGeometry> avatarGeometry;
+    Base::Dictionary<std::int16_t, PartList> avatarParts;
+    SceneExporter::VertexArena* avatarVertexArena = nullptr;
+    Base::HashSet<std::int16_t> buildingAvatars;
+    XPerson* selectedPerson = nullptr;
+    std::optional<Base::Dictionary<std::int16_t, std::vector<std::uint32_t>>> heldPropGuidsByPerson;
+    std::unordered_map<XObject*, Base::Vector3> objectPositions;
+    std::unordered_set<XObject*> resolvingContainment;
+    std::array<float, 9> slotHeightOffsets{0.f, 2.5f, 4.f, 4.05f, 0.f, 0.f, 0.f, 4.f, 0.f};
+
+    void BuildAvatar(XPerson& person, bool refreshPose = false, bool poseOnly = false);
+    Base::Vector3 ObjectPosition(XObject& entity);
+    Base::Vector3 RootPosition(const SimsEngine::Simulation::ObjectPosition& tile);
+    Base::Vector3 SlotPosition(XObject& container, int index);
 };
+
+void HeadSeekClosure::BuildAvatar(XPerson& person, bool refreshPose, bool poseOnly) {
+    if (!refreshPose && avatarParts.ContainsKey(person.Id)) return;
+    PartList previousParts;
+    const bool hadPreviousParts = avatarParts.TryGetValue(person.Id, previousParts);
+    if (refreshPose) avatarParts.Remove(person.Id);
+    if (!buildingAvatars.Add(person.Id)) {
+        if (refreshPose && hadPreviousParts) avatarParts.Set(person.Id, previousParts);
+        if (!refreshPose) avatarParts.Set(person.Id, std::make_shared<const std::vector<AvatarSceneGeometry::Part>>());
+        return;
+    }
+    struct Release {
+        Base::HashSet<std::int16_t>& set;
+        std::int16_t id;
+        ~Release() { set.Remove(id); }
+    } release{buildingAvatars, person.Id};
+    try {
+        std::optional<Base::Vector3> attachmentRoot;
+        std::optional<float> inheritedRootDirection;
+        XObject* parent = SceneExporter::ContainmentParent(*world, person);
+        Base::Vector2 appPos;
+        float appDir = 0;
+        if (world->OffLotTransit.TryGetApproachingPersonVisual(person.Id, animating ? subTickAlpha : 0.f, appPos, appDir)) {
+            const float appAlt = EntityTransform::StoryBase(person.Position.Height) + AvatarElevation(appPos.X, appPos.Y, person.Position.Height) / 40.f;
+            attachmentRoot = Base::Vector3(appPos.X, appPos.Y, appAlt);
+            inheritedRootDirection = appDir;
+            if (appPos.X < 1.1f || appPos.Y < 1.1f || appPos.X > static_cast<float>(lotSize) - 1.1f || appPos.Y > static_cast<float>(lotSize) - 1.1f)
+                nonInteractiveIds.Add(person.Id);
+        } else if (person[ObjectData::SlotHierNumber] == 2 && dynamic_cast<XPerson*>(parent) != nullptr &&
+                   SceneExporter::HeadSlotTargets(*world, *static_cast<XPerson*>(parent), &person) &&
+                   static_cast<XPerson*>(parent)->Position.Height >= 1 &&
+                   (!Hidden(static_cast<XPerson*>(parent)->Position.Height) ||
+                    (static_cast<XPerson*>(parent)->Position.Height == LotGeometry::OffsetLevel(viewLevel, 1) &&
+                     (*static_cast<XPerson*>(parent))[PersonData::WalkingUpStairs] != 0))) {
+            XPerson& parentPerson = *static_cast<XPerson*>(parent);
+            BuildAvatar(parentPerson, refreshPose, poseOnly);
+            if (const auto headPosition = avatarGeometry->HeadPosition(&parentPerson)) {
+                attachmentRoot = *headPosition;
+                inheritedRootDirection = avatarGeometry->RootDirection(&parentPerson);
+            }
+        }
+
+        // headIndicatorKind: 1=selected plumbbob, 2=date plumbbob, 3=fame star.
+        bool headSlotOccupied = false;
+        if (person.Slots.size() > 2 && person.Slots[2] != 0) {
+            for (XObject* item : world->WalkOrder) {
+                if (item != &person && (*item)[ObjectData::SlotHierNumber] == 2 && SceneExporter::ContainmentParent(*world, *item) == &person &&
+                    SceneExporter::HeadSlotTargets(*world, person, item)) {
+                    headSlotOccupied = true;
+                    break;
+                }
+            }
+        }
+        const int headIndicatorKind =
+            headSlotOccupied || !allowPlumbbob ? 0
+            : selectedPerson != nullptr && person.Id == selectedPerson->Id ? 1
+            : selectedPerson != nullptr && (*selectedPerson)[PersonData::AutoFollowHotDate] > 0 &&
+                    (*selectedPerson)[PersonData::AutoFollowHotDate] == person.Id ? 2
+            : person[PersonData::FameStarPower09] >= 10 ? 3 : 0;
+
+        AvatarSceneGeometry::BuildOptions buildOptions;
+        buildOptions.AttachmentRoot = attachmentRoot;
+        buildOptions.InheritedRootDirection = inheritedRootDirection;
+        buildOptions.HeadIndicatorKind = headIndicatorKind;
+        buildOptions.SubTickAlpha = animating ? subTickAlpha : 0.f;
+        buildOptions.Updates = updates;
+        buildOptions.CareerHost = world->CareerHost;
+        if (heldPropGuidsByPerson) buildOptions.HeldPropGuids = heldPropGuidsByPerson->Find(person.Id);
+        buildOptions.PoseOnly = poseOnly;
+        buildOptions.Arena = avatarVertexArena;
+        const int personLevel = person.Position.Height;
+        auto built = std::make_shared<const std::vector<AvatarSceneGeometry::Part>>(avatarGeometry->Build(
+            &person, personLevel, cameraOrientation, [this, personLevel](float x, float y) { return AvatarElevation(x, y, personLevel); },
+            *camera, buildOptions));
+        avatarParts.Set(person.Id, poseOnly && hadPreviousParts ? previousParts : built);
+    } catch (...) {
+        if (refreshPose && hadPreviousParts) avatarParts.Set(person.Id, previousParts);
+        throw;
+    }
+}
+
+Base::Vector3 HeadSeekClosure::RootPosition(const SimsEngine::Simulation::ObjectPosition& tile) {
+    const float fx = static_cast<float>(tile.X) / 16.f, fy = static_cast<float>(tile.Y) / 16.f;
+    return Base::Vector3(fx, fy, EntityTransform::StoryBase(tile.Height) + (Elevation(fx + 0.5f, fy + 0.5f) + Lift(fx, fy, tile.Height)) / 40);
+}
+
+Base::Vector3 HeadSeekClosure::ObjectPosition(XObject& entity) {
+    if (const auto cached = objectPositions.find(&entity); cached != objectPositions.end()) return cached->second;
+    if (!resolvingContainment.insert(&entity).second) return RootPosition(entity.Position);
+    struct Release {
+        std::unordered_set<XObject*>& set;
+        XObject* entity;
+        ~Release() { set.erase(entity); }
+    } release{resolvingContainment, &entity};
+    XObject* container = SceneExporter::ContainmentParent(*world, entity);
+    if (container == nullptr && entity[ObjectData::ContainerId] != 0) container = world->ObjectById(entity[ObjectData::ContainerId]);
+    const auto position = SceneExporter::ResolveObjectPosition(
+        entity, container,
+        [this, &entity](const SimsEngine::Simulation::ObjectPosition& tile) {
+            return RootPosition(tile) + Base::Vector3(0.f, 0.f,
+                                                      WallMountExtra(static_cast<std::uint16_t>(entity[ObjectData::FlagField2]),
+                                                                     entity[ObjectData::WallPlacementFlags], entity[ObjectData::Direction],
+                                                                     static_cast<float>(tile.X) / 16.f, static_cast<float>(tile.Y) / 16.f, tile.Height) / 40.f);
+        },
+        [this](XPerson& person) { return avatarParts.ContainsKey(person.Id) ? avatarGeometry->HeadPosition(&person).value_or(SlotPosition(person, 1)) : SlotPosition(person, 1); },
+        [this](XObject& parent, int slotIndex) { return SlotPosition(parent, slotIndex); },
+        [this](XPerson& person) { return avatarParts.ContainsKey(person.Id) ? avatarGeometry->HandPosition(&person).value_or(SlotPosition(person, 0)) : SlotPosition(person, 0); },
+        [this](XPerson& person) { return avatarParts.ContainsKey(person.Id) ? avatarGeometry->PelvisPosition(&person).value_or(SlotPosition(person, 2)) : SlotPosition(person, 2); },
+        [this](XPerson& person) {
+            return avatarParts.ContainsKey(person.Id) ? avatarGeometry->HeadAttachmentPosition(&person).value_or(SlotPosition(person, 3)) : SlotPosition(person, 3);
+        });
+    objectPositions.emplace(&entity, position);
+    return position;
+}
+
+Base::Vector3 HeadSeekClosure::SlotPosition(XObject& container, int index) {
+    const Base::Vector3 origin = ObjectPosition(container);
+    if (index < 0) return origin;
+    const auto& defSlots = container.DefinitionSlots;
+    int matchedSlotIndex = -1;
+    int matchIndex = 0;
+    for (std::size_t slot = 0; slot < defSlots.size(); slot++) {
+        if (defSlots[slot].Type != 0) continue;
+        if (matchIndex == index) {
+            matchedSlotIndex = static_cast<int>(slot);
+            break;
+        }
+        matchIndex++;
+    }
+    if (matchedSlotIndex < 0) return origin;
+    const auto& item = defSlots[static_cast<std::size_t>(matchedSlotIndex)];
+    float height;
+    switch (item.Height) {
+        case 1: case 2: case 3: case 4: case 8: height = slotHeightOffsets[static_cast<std::size_t>(item.Height - 1)]; break;
+        case 0: case 5: case 6: case 7: case 9: height = item.Z; break;
+        default: throw Base::InvalidDataException("Invalid object containment slot height");
+    }
+    const auto [rotatedX, rotatedY] = SceneExporter::RotateCardinalOffset(container[ObjectData::Direction], item.X / 16.f, item.Y / 16.f);
+    return origin + Base::Vector3(rotatedX, rotatedY, dynamic_cast<XPerson*>(&container) != nullptr ? 0.f : height / 5);
+}
 
 }  // namespace
 
@@ -2123,6 +2284,126 @@ SceneExporter::BuildResult SceneExporter::Build(
         }
         wallSpriteEnd = static_cast<int>(sprites.size());
     }
+    if (cutawayDeltaOnly) {
+        const std::function<Base::Json(const ExportedLotScene&)> buildJsonScene = [](const ExportedLotScene& scene) { return BuildJsonScene(scene); };
+        auto delta = CommitCutawayDelta(kept, *retain, revision, directory, sprites, wallSpriteStart, wallSpriteEnd, textures, files, cutawayMask,
+                                        wallAdjacentTiles, viewLevelWalls, cutawayWallPairs, cutawayDiagonalTiles, objectStyles, wallObjectKinds,
+                                        wallObjectIds, savedDoors, cutawayTile, cutawayRooms, cutawaySim, cutawayZoom, raiseHoveredWalls,
+                                        *exportedWallTextures, *exportedWallJunctionTextures, *exportedWallJunctionDepthTextures,
+                                        *exportedWallDepthTextures, *exportedWallStripTextures, *exportedWallSplitTextures, buildJsonScene);
+        if (!delta) return std::monostate{};
+        return *delta;
+    }
+
+    [[maybe_unused]] const float mediumUnitHeight = static_cast<float>(std::sqrt(64 * 64 / 2.0) * std::cos(std::numbers::pi / 6));
+    self->avatarGeometry = AvatarSceneGeometry::For(gameRoot, &registry);
+    AvatarSceneGeometry& avatarGeometry = *self->avatarGeometry;
+    [[maybe_unused]] auto& avatarParts = self->avatarParts;
+    self->avatarVertexArena = animating && directAnimation && retain != nullptr ? &retain->AvatarVertices : nullptr;
+    if (self->avatarVertexArena != nullptr) self->avatarVertexArena->BeginFrame();
+    XPerson*& selectedPerson = self->selectedPerson;
+    if (allowPlumbbob && world[SimulationGlobal::SimlessBuildMode] == 0) {
+        const std::int16_t effectiveSelectedId = authoritativeSelectedPersonId ? *authoritativeSelectedPersonId : world[SimulationGlobal::SelectedPersonID];
+        XPerson* byId = effectiveSelectedId > 0 ? dynamic_cast<XPerson*>(world.ObjectById(effectiveSelectedId)) : nullptr;
+        if (byId != nullptr) {
+            selectedPerson = byId;
+        } else if (!authoritativeSelectedPersonId) {
+            for (XObject* candidate : world.WalkOrder) {
+                auto* flagged = dynamic_cast<XPerson*>(candidate);
+                if (flagged != nullptr && (flagged->Flags & 2u) != 0) {
+                    selectedPerson = flagged;
+                    break;
+                }
+            }
+        }
+    }
+    for (XObject* walkItem : world.WalkOrder) {
+        if (dynamic_cast<XPerson*>(walkItem) != nullptr || (*walkItem)[ObjectData::Hidden] != 0) continue;
+        if ((*walkItem)[ObjectData::ContainerId] == 0 && (*walkItem)[ObjectData::ParentId] == 0) continue;
+        const std::uint32_t walkGuid = static_cast<std::uint32_t>(walkItem->TypeRecord ? walkItem->TypeRecord->Key : 0);
+        if (walkGuid == 0 || !avatarGeometry.HasHandPropMesh(walkGuid)) continue;
+        XObject* holderObject = SceneExporter::ContainmentParent(world, *walkItem);
+        if (holderObject == nullptr && (*walkItem)[ObjectData::ContainerId] != 0) holderObject = world.ObjectById((*walkItem)[ObjectData::ContainerId]);
+        auto* holder = dynamic_cast<XPerson*>(holderObject);
+        if (holder == nullptr) continue;
+        if (!self->heldPropGuidsByPerson) self->heldPropGuidsByPerson.emplace();
+        auto* list = self->heldPropGuidsByPerson->Find(holder->Id);
+        if (list == nullptr) {
+            self->heldPropGuidsByPerson->Set(holder->Id, std::vector<std::uint32_t>{});
+            list = self->heldPropGuidsByPerson->Find(holder->Id);
+        }
+        list->push_back(walkGuid);
+    }
+    if (!lotThumbnail) {
+        for (XObject* walkEntry : world.WalkOrder) {
+            auto* person = dynamic_cast<XPerson*>(walkEntry);
+            if (person == nullptr) continue;
+            if (world.OffLotTransit.IsHiddenVehiclePassenger(person->Id)) continue;
+            const bool visibleOnStairs = person->Position.Height == LotGeometry::OffsetLevel(viewLevel, 1) && (*person)[PersonData::WalkingUpStairs] != 0;
+            if (person->Position.X < 0 || person->Position.Y < 0 || person->Position.Height < 1 ||
+                (Hidden(person->Position.Height) && !visibleOnStairs) || (*person)[ObjectData::Hidden] != 0)
+                continue;
+            if (hideInteriorPeople && SceneExporter::IsPersonHiddenBehindClosedRoof(world, *person)) continue;
+            self->BuildAvatar(*person);
+        }
+    }
+    world.HeadSeekGeometryResolver = [st](XPerson* actor, XObject* target) -> std::optional<HeadSeekGeometry> {
+        HeadSeekClosure& c = *st;
+        AvatarSceneGeometry& geometry = *c.avatarGeometry;
+        if (actor->AnimatorHeadSeekRegistrationsAvailable.has_value() && !*actor->AnimatorHeadSeekRegistrationsAvailable) return std::nullopt;
+        try {
+            c.BuildAvatar(*actor, true, true);
+        } catch (const Base::InvalidDataException&) {
+            geometry.ClearHeadSeekRegistrations(actor);
+            c.missingResources.Add("sim:" + std::to_string(actor->Id) + ":head-seek-pose");
+            return std::nullopt;
+        } catch (const SimsEngine::Formats::ResourceFormatException&) {
+            geometry.ClearHeadSeekRegistrations(actor);
+            c.missingResources.Add("sim:" + std::to_string(actor->Id) + ":head-seek-pose");
+            return std::nullopt;
+        } catch (const Base::ArgumentException&) {
+            geometry.ClearHeadSeekRegistrations(actor);
+            c.missingResources.Add("sim:" + std::to_string(actor->Id) + ":head-seek-pose");
+            return std::nullopt;
+        }
+        if ((actor->AnimatorHeadSeekRegistrationsAvailable.has_value() && !*actor->AnimatorHeadSeekRegistrationsAvailable)) return std::nullopt;
+        const auto actorRegistration = geometry.HeadSeekRegistration(actor);
+        if (!actorRegistration) return std::nullopt;
+        const auto headFakeRegistration = geometry.HeadFakeRegistration(actor);
+        if (!headFakeRegistration) return std::nullopt;
+
+        Base::Vector2 targetPoint;
+        if (auto* targetPerson = dynamic_cast<XPerson*>(target)) {
+            if (actor != targetPerson) {
+                try {
+                    c.BuildAvatar(*targetPerson, true, true);
+                } catch (const Base::InvalidDataException&) {
+                    geometry.ClearHeadSeekRegistrations(targetPerson);
+                    c.missingResources.Add("sim:" + std::to_string(targetPerson->Id) + ":head-seek-pose");
+                    return std::nullopt;
+                } catch (const SimsEngine::Formats::ResourceFormatException&) {
+                    geometry.ClearHeadSeekRegistrations(targetPerson);
+                    c.missingResources.Add("sim:" + std::to_string(targetPerson->Id) + ":head-seek-pose");
+                    return std::nullopt;
+                } catch (const Base::ArgumentException&) {
+                    geometry.ClearHeadSeekRegistrations(targetPerson);
+                    c.missingResources.Add("sim:" + std::to_string(targetPerson->Id) + ":head-seek-pose");
+                    return std::nullopt;
+                }
+            }
+            const auto targetRegistration = geometry.HeadSeekRegistration(targetPerson);
+            if (!targetRegistration) return std::nullopt;
+            targetPoint = Base::Vector2(targetRegistration->X, targetRegistration->Z);
+        } else {
+            // HeadSeekGeometry uses avatar (X, Z) = lot (Y, X).
+            c.objectPositions.clear();
+            c.resolvingContainment.clear();
+            const Base::Vector3 targetPosition = c.ObjectPosition(*target);
+            targetPoint = Base::Vector2(targetPosition.Y, targetPosition.X);
+        }
+        return HeadSeekGeometry{Base::Vector2(actorRegistration->X, actorRegistration->Z), Base::Vector2(headFakeRegistration->X, headFakeRegistration->Z),
+                                targetPoint};
+    };
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
