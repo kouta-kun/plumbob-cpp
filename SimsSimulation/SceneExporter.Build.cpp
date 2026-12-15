@@ -1690,13 +1690,399 @@ SceneExporter::BuildResult SceneExporter::Build(
                     }
                 }
             Lap("wallTiles");
+            for (int v = 0; v < lotSize; v++)
+                for (int u = 0; u < lotSize; u++) {
+                    const auto [sourceX, sourceY] = camera.SourceTile(u, v);
+                    if (sourceX < 0 || sourceY < 0 || sourceX >= lotSize || sourceY >= lotSize) continue;
+                    const auto WallTexture = [&](std::uint16_t pattern, const WallStyleArt& styleArt, int frame, bool isDownFace, int zoom, bool sealTop = false) {
+                        return ResolveWallTexture(wallArtwork.get(), gameRoot, lotWallMap, dynamicWallFiles, pattern, styleArt, frame, isDownFace, zoom, textures,
+                                                  files, wallTextures, &missingResources, sealTop);
+                    };
+                    const auto Cutaway = [&](int otherX, int otherY) {
+                        return wallLevel == viewLevel && cutawayMask && otherX >= 0 && otherY >= 0 && otherX < lotSize && otherY < lotSize &&
+                               (*cutawayMask)[static_cast<std::size_t>(sourceY * lotSize + sourceX)] &&
+                               (*cutawayMask)[static_cast<std::size_t>(otherY * lotSize + otherX)];
+                    };
+                    const bool down = wallMode == "down" && wallLevel == viewLevel;
+                    const auto IsWindowEdge = [&](int ownerX, int ownerY, int side, std::uint16_t storedStyle) {
+                        int kind = 0;
+                        wallObjectKinds.TryGetValue({wallLevel, ownerX, ownerY, side}, kind);
+                        return kind == 2 || (!hasLiveObjects && (storedStyle == 4 || storedStyle == 9 || storedStyle == 10 || storedStyle == 11 ||
+                                                                 (storedStyle >= 16 && storedStyle <= 22)));
+                    };
+                    const auto Zoom = [&](std::uint16_t pattern, const WallStyleArt& wallStyle, int zoom, float scale,
+                                          const std::array<std::array<int, 4>, 4>& rectangles, int configuration, int artFace, bool isDown2,
+                                          bool sealTop = false) -> std::optional<ZoomImage> {
+                        const int art = WallTexture(pattern, wallStyle, artFace, isDown2, zoom, sealTop);
+                        if (art < 0) return std::nullopt;
+                        const auto& medium = WallRectangles()[static_cast<std::size_t>(artFace)];
+                        const auto& zoomed = rectangles[static_cast<std::size_t>(artFace)];
+                        return ZoomImage{art, static_cast<float>(zoomed[0]) / scale - static_cast<float>(medium[0]),
+                                         static_cast<float>(zoomed[1]) / scale - static_cast<float>(medium[1]), static_cast<float>(zoomed[2]) / scale,
+                                         static_cast<float>(zoomed[3]) / scale, ArchitectureDepthFn(configuration, art)};
+                    };
+                    const auto RoomFor = [&](int tileX, int tileY, int subX, int subY) -> std::optional<int> {
+                        if (!wallRooms) return std::nullopt;
+                        if (tileX >= 0 && tileY >= 0 && tileX < wallRooms->Width && tileY < wallRooms->Height)
+                            return wallRooms->RoomAtPosition(tileX * 16 + subX, tileY * 16 + subY);
+                        return wallRooms->RoomAt(tileX, tileY);
+                    };
+                    const auto AddFace = [&](int face, int neighbourX, int neighbourY) {
+                        if (!IsInThumbnailLot(sourceX, sourceY) && !IsInThumbnailLot(neighbourX, neighbourY)) return;
+                        // ARRY wall tiles store structural styles on the edge-owning tile, while each side's wallpaper lives on the facing tile.
+                        const auto [ownerX, ownerY, side] = EdgeOwner(sourceX, sourceY, neighbourX, neighbourY);
+                        if (ownerX < 0 || ownerY < 0 || ownerX >= lotSize || ownerY >= lotSize) return;
+                        const auto owner = walls->Element(ownerX, ownerY);
+                        // ARRY wall cell bytes: [0]=segment flags, [2..3]=wall styles, [4..7]=wallpaper patterns per face.
+                        if ((owner[0] & (side == 0 ? 1 : 2)) == 0) return;
+                        const auto sourceTile = walls->Element(sourceX, sourceY);
+                        const int patternSlot = neighbourX < sourceX ? 4 : neighbourX > sourceX ? 7 : neighbourY < sourceY ? 5 : 6;
+                        const std::uint16_t pattern = WallPattern(sourceTile, patternSlot);
+                        const std::uint16_t storedStyle = side == 0 ? WallStyle0(owner) : WallStyle1(owner);
+                        const std::uint16_t style = NormalizedWallStyle(storedStyle);
+                        const bool faceDown = style != ScaffoldWallStyle && (down || (style == 1 && Cutaway(neighbourX, neighbourY)));
+                        if (faceDown && IsDoorEdge(ownerX, ownerY, side, storedStyle)) return;
+                        const bool sealTop = !faceDown && style == 1 &&
+                                             (side == 0 ? CoveredByUpperSide0(ownerX, ownerY) || CoveredByGableSide(0, ownerX, ownerY)
+                                                        : CoveredByUpperSide1(ownerX, ownerY) || CoveredByGableSide(1, ownerX, ownerY));
+                        std::optional<WallStyleArt> objectStyle;
+                        {
+                            WallStyleArt found;
+                            if (objectStyles.TryGetValue({wallLevel, ownerX, ownerY, side}, found)) objectStyle = found;
+                        }
+                        const WallStyleArt wallStyle = faceDown && IsWindowEdge(ownerX, ownerY, side, storedStyle) ? WallStyleArt::Base(1)
+                                                                                                                    : ResolveWallStyle(style, objectStyle);
+                        const int texture = WallTexture(pattern, wallStyle, face, faceDown, 1, sealTop);
+                        if (texture < 0) return;
+                        const float altitude = (Elevation(static_cast<float>(sourceX), static_cast<float>(sourceY)) +
+                                                EdgeLift(sourceX, sourceY, neighbourX, neighbourY, wallLevel)) / 40.f +
+                                               EntityTransform::StoryBase(wallLevel);
+                        const auto interval = camera.SpriteDepthCamera(static_cast<float>(u), static_cast<float>(v), altitude);
+                        const auto point = camera.ProjectCamera(static_cast<float>(u), static_cast<float>(v), altitude * 40);
+                        const auto& rectangle = WallRectangles()[static_cast<std::size_t>(face)];
+                        const int sourceDirection = camera.SourceWallDirection(face);
+                        int faceSubX, faceSubY;
+                        switch (sourceDirection) {
+                            case 0: faceSubX = 2; faceSubY = 8; break;
+                            case 1: faceSubX = 8; faceSubY = 2; break;
+                            case 2: faceSubX = 13; faceSubY = 8; break;
+                            default: faceSubX = 8; faceSubY = 13; break;
+                        }
+                        const std::optional<int> faceRoom = wallRooms && sourceX >= 0 && sourceY >= 0 && sourceX < wallRooms->Width && sourceY < wallRooms->Height
+                                                                ? std::optional<int>(wallRooms->RoomAtPosition(sourceX * 16 + faceSubX, sourceY * 16 + faceSubY))
+                                                                : (wallRooms ? std::optional<int>(wallRooms->RoomAt(sourceX, sourceY)) : std::nullopt);
+                        SceneSprite sprite;
+                        sprite.Texture = texture;
+                        sprite.X = point.X - 34 + static_cast<float>(rectangle[0]);
+                        sprite.Y = point.Y - 158 + static_cast<float>(rectangle[1]);
+                        sprite.Width = rectangle[2];
+                        sprite.Height = rectangle[3];
+                        sprite.Flip = false;
+                        sprite.ObjectID = 0;
+                        sprite.Depth = camera.DepthOrderCamera(static_cast<float>(u), static_cast<float>(v)) - 0.5f;
+                        sprite.Layer = 1;
+                        sprite.DepthTexture = ArchitectureDepthFn(face + 4, texture);
+                        sprite.DepthNear = interval.first;
+                        sprite.DepthFar = interval.second;
+                        if (style == 1) sprite.Wall = WallSide{sourceX, sourceY, wallLevel, sourceDirection, 0, std::nullopt, std::nullopt};
+                        sprite.Level = wallLevel;
+                        sprite.Room = faceRoom;
+                        sprite.ArchitectureDepth = WallDepth{sourceX, sourceY, wallLevel, face + 4};
+                        sprite.Near = Zoom(pattern, wallStyle, 2, 2.f, NearWallRectangles(), face, face, faceDown, sealTop);
+                        sprite.Far = Zoom(pattern, wallStyle, 0, 0.5f, FarWallRectangles(), face + 8, face, faceDown, sealTop);
+                        sprites.push_back(std::move(sprite));
+                    };
+                    // ARRY segment bits 0x10 (horizontal) and 0x20 (vertical) encode diagonal walls.
+                    const auto AddDiagonal = [&]() {
+                        if (!IsInThumbnailLot(sourceX, sourceY)) return;
+                        const auto owner = walls->Element(sourceX, sourceY);
+                        const int sourceDiag = owner[0] & 0x30;
+                        if (!(sourceDiag == 0x10 || sourceDiag == 0x20)) return;
+                        const int cameraDiag = camera.Orientation() % 2 == 0 ? sourceDiag : sourceDiag ^ 0x30;
+                        const int face = cameraDiag == 0x10 ? 2 : 3;
+                        const auto [primarySlot, facingSide] = DiagonalFacingSlotAndSide(sourceDiag, camera.Orientation());
+                        const int secondarySlot = primarySlot == 6 ? 7 : 6;
+                        const std::uint16_t primaryPattern = WallPattern(owner, primarySlot);
+                        const std::uint16_t secondaryPattern = WallPattern(owner, secondarySlot);
+                        const std::uint16_t pattern = primaryPattern != 0 ? primaryPattern : secondaryPattern;
+                        const std::uint16_t leftPattern = secondaryPattern != 0 ? secondaryPattern : primaryPattern;
+                        const std::uint16_t storedStyle = WallStyle1(owner);
+                        const std::uint16_t style = storedStyle;
+                        const bool diagDown = style != ScaffoldWallStyle &&
+                                              (down || (wallLevel == viewLevel && IsSolidWallStyle(style) && cutawayMask &&
+                                                        (*cutawayMask)[static_cast<std::size_t>(sourceY * lotSize + sourceX)]));
+                        if (diagDown && IsDoorEdge(sourceX, sourceY, 1, storedStyle)) return;
+                        const bool sealTop = !diagDown && IsSolidWallStyle(style) && CoveredByUpperDiagonal(sourceX, sourceY, sourceDiag);
+                        const int extraDiagTop = face == 3 && sealTop ? 2 : 0;
+                        std::optional<WallStyleArt> objectStyle;
+                        {
+                            WallStyleArt found;
+                            if (objectStyles.TryGetValue({wallLevel, sourceX, sourceY, 1}, found)) objectStyle = found;
+                        }
+                        const WallStyleArt wallStyle = diagDown && IsWindowEdge(sourceX, sourceY, 1, storedStyle) ? WallStyleArt::Base(1)
+                                                                                                                  : ResolveWallStyle(style, objectStyle);
+                        const auto DiagTexture = [&](int zoom) -> int {
+                            if (face == 3 && leftPattern != pattern) {
+                                const int leftTexture = WallTexture(leftPattern, wallStyle, face, diagDown, zoom, sealTop);
+                                const int rightTexture = WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop);
+                                return SplitVerticalWallTexture(leftTexture, rightTexture, textures, files, wallSplitTextures, directory);
+                            }
+                            return WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop);
+                        };
+                        const auto DiagZoom = [&](int zoom, float scale, const std::array<std::array<int, 4>, 4>& rectangles, int configuration) -> std::optional<ZoomImage> {
+                            const int art = DiagTexture(zoom);
+                            if (art < 0) return std::nullopt;
+                            const auto& medium = WallRectangles()[static_cast<std::size_t>(face)];
+                            const auto& zoomed = rectangles[static_cast<std::size_t>(face)];
+                            return ZoomImage{art, static_cast<float>(zoomed[0]) / scale - static_cast<float>(medium[0]),
+                                             static_cast<float>(zoomed[1]) / scale - static_cast<float>(medium[1]), static_cast<float>(zoomed[2]) / scale,
+                                             static_cast<float>(zoomed[3]) / scale + static_cast<float>(extraDiagTop), ArchitectureDepthFn(configuration, art)};
+                        };
+                        const int texture = DiagTexture(1);
+                        if (texture < 0) return;
+                        const float altitude = (Elevation(static_cast<float>(sourceX), static_cast<float>(sourceY)) + TileTop(sourceX, sourceY, wallLevel)) / 40.f +
+                                               EntityTransform::StoryBase(wallLevel);
+                        const auto interval = camera.SpriteDepthCamera(static_cast<float>(u), static_cast<float>(v), altitude);
+                        const auto point = camera.ProjectCamera(static_cast<float>(u), static_cast<float>(v), altitude * 40);
+                        const auto& rectangle = WallRectangles()[static_cast<std::size_t>(face)];
+                        // Diagonal tiles report RoomMap.NoRoom, so sample the camera-facing sub-tile half for lighting.
+                        int diagSubX, diagSubY;
+                        if (sourceDiag == 0x10) {
+                            diagSubX = primarySlot == 6 ? 4 : 12;
+                            diagSubY = primarySlot == 6 ? 4 : 12;
+                        } else {
+                            diagSubX = primarySlot == 6 ? 4 : 12;
+                            diagSubY = primarySlot == 6 ? 12 : 4;
+                        }
+                        const std::optional<int> diagRoom = wallRooms && sourceX >= 0 && sourceY >= 0 && sourceX < wallRooms->Width && sourceY < wallRooms->Height
+                                                                ? std::optional<int>(wallRooms->RoomAtPosition(sourceX * 16 + diagSubX, sourceY * 16 + diagSubY))
+                                                                : (wallRooms ? std::optional<int>(wallRooms->RoomAt(sourceX, sourceY)) : std::nullopt);
+                        SceneSprite sprite;
+                        sprite.Texture = texture;
+                        sprite.X = point.X - 34 + static_cast<float>(rectangle[0]);
+                        sprite.Y = point.Y - 158 + static_cast<float>(rectangle[1]) - static_cast<float>(extraDiagTop);
+                        sprite.Width = rectangle[2];
+                        sprite.Height = rectangle[3] + extraDiagTop;
+                        sprite.Flip = false;
+                        sprite.ObjectID = 0;
+                        sprite.Depth = camera.DepthOrderCamera(static_cast<float>(u), static_cast<float>(v)) - 0.5f;
+                        sprite.Layer = 1;
+                        sprite.DepthTexture = ArchitectureDepthFn(face + 4, texture);
+                        sprite.DepthNear = interval.first;
+                        sprite.DepthFar = interval.second;
+                        if (NormalizedWallStyle(storedStyle) == 1)
+                            sprite.Wall = WallSide{sourceX, sourceY, wallLevel, camera.SourceWallDirection(face), 0, sourceDiag, facingSide};
+                        sprite.Level = wallLevel;
+                        sprite.Room = diagRoom;
+                        sprite.ArchitectureDepth = WallDepth{sourceX, sourceY, wallLevel, face + 4};
+                        sprite.Near = DiagZoom(2, 2.f, NearWallRectangles(), face);
+                        sprite.Far = DiagZoom(0, 0.5f, FarWallRectangles(), face + 8);
+                        sprites.push_back(std::move(sprite));
+                    };
+                    const auto AddVertexCap = [&](int flags, bool isDown3, bool mixedDown, int requiredArmMask) {
+                        if (flags == 0) return;
+                        const auto corner = camera.CameraPoint(static_cast<float>(sourceX), static_cast<float>(sourceY));
+                        const int vx = static_cast<int>(std::nearbyint(corner.X));
+                        const int vy = static_cast<int>(std::nearbyint(corner.Y));
+                        struct Spec {
+                            int ArmBit = 0, EndU = 0, EndV = 0, ArtFace = 0;
+                            bool Right = false;
+                            int FarW = 0, MedW = 0, NearW = 0, PatKind = 0, PatU = 0, PatV = 0;
+                        };
+                        Spec spec;
+                        switch (flags & 0xff) {
+                            case 0x01: spec = {0x01, vx - 1, vy, 1, true, 2, 5, 11, 0, vx, vy - 1}; break;
+                            case 0x02: spec = {0x02, vx, vy - 1, 0, false, 2, 6, 12, 1, vx - 1, vy}; break;
+                            case 0x04: case 0x06: spec = {0x04, vx, vy - 1, 0, false, 3, 6, 12, 0, vx, vy}; break;
+                            case 0x08: case 0x09: spec = {0x08, vx - 1, vy, 1, true, 2, 5, 11, 1, vx, vy}; break;
+                            case 0x14: spec = {0x04, vx, vy - 1, 0, false, 2, 4, 8, 0, vx, vy}; break;
+                            case 0x18: spec = {0x08, vx - 1, vy, 1, true, 2, 4, 8, 1, vx, vy}; break;
+                            case 0x30: spec = {0x20, vx, vy - 1, 2, false, 2, 4, 8, 2, vx - 1, vy}; break;
+                            case 0x90: spec = {0x80, vx - 1, vy, 2, true, 2, 4, 8, 2, vx, vy - 1}; break;
+                            default: break;
+                        }
+                        if (spec.ArmBit == 0 || (requiredArmMask & spec.ArmBit) == 0) return;
+                        const auto [patTileX, patTileY] = camera.SourceTile(spec.PatU, spec.PatV);
+                        if (patTileX < 0 || patTileY < 0 || patTileX >= lotSize || patTileY >= lotSize || patTileX >= walls->Rows() || patTileY >= walls->Width()) return;
+                        std::uint16_t pattern;
+                        std::optional<int> capRoom;
+                        bool sealCapTop = false;
+                        float capLift = TileTop(patTileX, patTileY, wallLevel);
+                        if (spec.PatKind == 2) {
+                            const auto diagOwner = walls->Element(patTileX, patTileY);
+                            const int sourceDiag = diagOwner[0] & 0x30;
+                            if (!(sourceDiag == 0x10 || sourceDiag == 0x20)) return;
+                            sealCapTop = !isDown3 && CoveredByUpperDiagonal(patTileX, patTileY, sourceDiag);
+                            const int primarySlot = DiagonalFacingSlotAndSide(sourceDiag, camera.Orientation()).first;
+                            const int secondarySlot = primarySlot == 6 ? 7 : 6;
+                            const std::uint16_t primaryPattern = WallPattern(diagOwner, primarySlot);
+                            const std::uint16_t secondaryPattern = WallPattern(diagOwner, secondarySlot);
+                            pattern = primaryPattern != 0 ? primaryPattern : secondaryPattern;
+                            int diagSubX, diagSubY;
+                            if (sourceDiag == 0x10) {
+                                diagSubX = primarySlot == 6 ? 4 : 12;
+                                diagSubY = primarySlot == 6 ? 4 : 12;
+                            } else {
+                                diagSubX = primarySlot == 6 ? 4 : 12;
+                                diagSubY = primarySlot == 6 ? 12 : 4;
+                            }
+                            capRoom = RoomFor(patTileX, patTileY, diagSubX, diagSubY);
+                        } else {
+                            const auto [neighX, neighY] = spec.PatKind == 0 ? camera.SourceTile(spec.PatU - 1, spec.PatV) : camera.SourceTile(spec.PatU, spec.PatV - 1);
+                            const auto [ownerX, ownerY, side] = EdgeOwner(patTileX, patTileY, neighX, neighY);
+                            if (ownerX < 0 || ownerY < 0 || ownerX >= lotSize || ownerY >= lotSize || ownerX >= walls->Rows() || ownerY >= walls->Width()) return;
+                            capLift = EdgeLift(patTileX, patTileY, neighX, neighY, wallLevel);
+                            const auto edgeOwner = walls->Element(ownerX, ownerY);
+                            if ((edgeOwner[0] & (side == 0 ? 1 : 2)) == 0) return;
+                            sealCapTop = !isDown3 && (side == 0 ? CoveredByUpperSide0(ownerX, ownerY) || CoveredByGableSide(0, ownerX, ownerY)
+                                                                : CoveredByUpperSide1(ownerX, ownerY) || CoveredByGableSide(1, ownerX, ownerY));
+                            const auto patTile = walls->Element(patTileX, patTileY);
+                            const int patternSlot = neighX < patTileX ? 4 : neighX > patTileX ? 7 : neighY < patTileY ? 5 : 6;
+                            pattern = WallPattern(patTile, patternSlot);
+                            const int sourceDirection = camera.SourceWallDirection(spec.PatKind);
+                            int faceSubX, faceSubY;
+                            switch (sourceDirection) {
+                                case 0: faceSubX = 2; faceSubY = 8; break;
+                                case 1: faceSubX = 8; faceSubY = 2; break;
+                                case 2: faceSubX = 13; faceSubY = 8; break;
+                                default: faceSubX = 8; faceSubY = 13; break;
+                            }
+                            capRoom = wallRooms && patTileX < wallRooms->Width && patTileY < wallRooms->Height
+                                          ? std::optional<int>(wallRooms->RoomAtPosition(patTileX * 16 + faceSubX, patTileY * 16 + faceSubY))
+                                          : (wallRooms ? std::optional<int>(wallRooms->RoomAt(patTileX, patTileY)) : std::nullopt);
+                        }
+                        const WallStyleArt capStyle = WallStyleArt::Base(1);
+                        const int fullTexture = WallTexture(pattern, capStyle, spec.ArtFace, isDown3, 1, sealCapTop);
+                        if (fullTexture < 0) return;
+                        const int endTexture = WallStrip(fullTexture, spec.MedW, spec.Right);
+                        const int depthSource = ArchitectureDepthFn(spec.ArtFace + 4, fullTexture);
+                        const int depthTexture = WallStrip(depthSource, spec.MedW, spec.Right);
+                        const float endAltitude = (Elevation(static_cast<float>(sourceX), static_cast<float>(sourceY)) + capLift) / 40.f + EntityTransform::StoryBase(wallLevel);
+                        const auto endPoint = camera.ProjectCamera(static_cast<float>(spec.EndU), static_cast<float>(spec.EndV), endAltitude * 40);
+                        const auto& rect = WallRectangles()[static_cast<std::size_t>(spec.ArtFace)];
+                        const int stripX = spec.Right ? rect[2] - spec.MedW : 0;
+                        const float spriteX = endPoint.X - 34 + static_cast<float>(rect[0]) + static_cast<float>(stripX);
+                        const float spriteY = endPoint.Y - 158 + static_cast<float>(rect[1]);
+                        const float depthBias = 0.01f + ((flags & 0xa0) != 0 ? 0.02f : 0.f) + (mixedDown ? 0.02f : 0.f);
+                        const auto interval = camera.SpriteDepthCamera(static_cast<float>(spec.EndU) + depthBias, static_cast<float>(spec.EndV) + depthBias, endAltitude);
+                        const auto CapZoom = [&](int zoom, float scale, int widthPx, const std::array<std::array<int, 4>, 4>& rects, int config) -> std::optional<ZoomImage> {
+                            const int full = WallTexture(pattern, capStyle, spec.ArtFace, isDown3, zoom, sealCapTop);
+                            if (full < 0) return std::nullopt;
+                            const auto& r = rects[static_cast<std::size_t>(spec.ArtFace)];
+                            const float x = endPoint.X - 34 + static_cast<float>(r[0] + (spec.Right ? r[2] - widthPx : 0)) / scale;
+                            const float y = endPoint.Y - 158 + static_cast<float>(r[1]) / scale;
+                            const int strip = WallStrip(full, widthPx, spec.Right);
+                            const int depthFull = ArchitectureDepthFn(config, full);
+                            const int depthStrip = WallStrip(depthFull, widthPx, spec.Right);
+                            return ZoomImage{strip, x - spriteX, y - spriteY, static_cast<float>(widthPx) / scale, static_cast<float>(r[3]) / scale, depthStrip};
+                        };
+                        SceneSprite sprite;
+                        sprite.Texture = endTexture;
+                        sprite.X = spriteX;
+                        sprite.Y = spriteY;
+                        sprite.Width = spec.MedW;
+                        sprite.Height = rect[3];
+                        sprite.Flip = false;
+                        sprite.ObjectID = 0;
+                        sprite.Depth = camera.DepthOrderCamera(static_cast<float>(spec.EndU) + depthBias, static_cast<float>(spec.EndV) + depthBias) - 0.5f;
+                        sprite.Layer = 1;
+                        sprite.DepthTexture = depthTexture;
+                        sprite.DepthNear = interval.first;
+                        sprite.DepthFar = interval.second;
+                        sprite.Level = wallLevel;
+                        sprite.Room = capRoom;
+                        sprite.ArchitectureDepth = WallDepth{patTileX, patTileY, wallLevel, spec.ArtFace + 4};
+                        sprite.Near = CapZoom(2, 2.f, spec.NearW, NearWallRectangles(), spec.ArtFace);
+                        sprite.Far = CapZoom(0, 0.5f, spec.FarW, FarWallRectangles(), spec.ArtFace + 8);
+                        sprites.push_back(std::move(sprite));
+                    };
+                    const auto AddJunction = [&](int sourceFlags, bool isDown4) {
+                        if (sourceFlags == 0) return;
+                        const int flags = camera.CameraJunction(sourceFlags);
+                        const int rawFrame = JunctionFrames()[static_cast<std::size_t>(flags & 0xff)];
+                        const int frameIndex = rawFrame == 0 || rawFrame == 255 ? -1 : rawFrame - 1;
+                        if (frameIndex < 0) return;
+                        const bool useDownSheet = isDown4 && (flags & 0x50) == 0;
+                        const int texture = JunctionTexture(1, frameIndex, useDownSheet);
+                        if (texture < 0) return;
+                        const LotFoundation* wallStory = StoryFoundation(wallLevel);
+                        const float floorAltitude = (Elevation(static_cast<float>(sourceX), static_cast<float>(sourceY)) +
+                                                     (wallStory != nullptr ? wallStory->VertexLift(sourceX, sourceY) : 0.f)) / 40.f +
+                                                    EntityTransform::StoryBase(wallLevel);
+                        const float altitude = floorAltitude + (isDown4 ? 0.3f : EntityTransform::StoryHeight);
+                        const auto corner = camera.CameraPoint(static_cast<float>(sourceX), static_cast<float>(sourceY));
+                        const bool hasQuadrantMask = isDown4 && wallArtwork && wallArtwork->Find(ResourceType::Spr1, 6145) != nullptr;
+                        const float depthBias = !hasQuadrantMask && (flags & 0x40) != 0 ? 0.5f : -0.5f;
+                        const auto interval = camera.SpriteDepthCamera(corner.X + depthBias, corner.Y + depthBias, altitude);
+                        const auto point = camera.ProjectCamera(corner.X, corner.Y, altitude * 40);
+                        const auto JunctionDepth = [&](int zoom, int configuration, int art) -> int {
+                            return isDown4 ? LoweredJunctionDepth(zoom, frameIndex, useDownSheet, configuration, art) : ArchitectureDepthFn(configuration, art);
+                        };
+                        const auto JunctionZoom = [&](int zoom, float scale, std::pair<int, int> destination, int configuration) -> std::optional<ZoomImage> {
+                            const int art = JunctionTexture(zoom, frameIndex, useDownSheet);
+                            if (art < 0) return std::nullopt;
+                            return ZoomImage{art, static_cast<float>(destination.first) / scale - static_cast<float>(JunctionOrigin.first),
+                                             static_cast<float>(destination.second) / scale - static_cast<float>(JunctionOrigin.second), 64, 32,
+                                             JunctionDepth(zoom, configuration, art)};
+                        };
+                        const int junctionRoom = wallRooms && sourceX >= 0 && sourceY >= 0 && sourceX < wallRooms->Width && sourceY < wallRooms->Height
+                                                     ? static_cast<int>(wallRooms->RoomAt(sourceX, sourceY))
+                                                     : (wallRooms ? static_cast<int>(RoomMap::NoRoom) : 1);
+                        bool roofedJunction = false;
+                        if (!isDown4 && prebuiltRoofCoverage) {
+                            std::shared_ptr<LotRoofCoverage> levelRoofGrid;
+                            if (prebuiltRoofCoverage->TryGetValue(wallLevel, levelRoofGrid)) roofedJunction = IsJunctionCoveredByRoof(levelRoofGrid.get(), sourceX, sourceY, sourceFlags);
+                        }
+                        SceneSprite sprite;
+                        sprite.Texture = texture;
+                        sprite.X = point.X - 32;
+                        sprite.Y = point.Y - (isDown4 ? 15.f : 13.f);
+                        sprite.Width = 64;
+                        sprite.Height = 32;
+                        sprite.Flip = false;
+                        sprite.ObjectID = 0;
+                        sprite.Depth = camera.DepthOrderCamera(corner.X, corner.Y) - 0.5f;
+                        sprite.Layer = 1;
+                        sprite.DepthTexture = JunctionDepth(1, 19, texture);
+                        sprite.DepthNear = interval.first;
+                        sprite.DepthFar = interval.second;
+                        sprite.Level = wallLevel;
+                        sprite.Room = junctionRoom;
+                        sprite.Junction = WallJunction{sourceX, sourceY, wallLevel, sourceFlags, frameIndex, isDown4, roofedJunction};
+                        sprite.Near = JunctionZoom(2, 2.f, {4, isDown4 ? 318 : 317}, 18);
+                        sprite.Far = JunctionZoom(0, 0.5f, {1, 80}, 20);
+                        sprites.push_back(std::move(sprite));
+                    };
+                    const auto [leftX, leftY] = camera.SourceTile(u - 1, v);
+                    const auto [upX, upY] = camera.SourceTile(u, v - 1);
+                    AddFace(0, leftX, leftY);
+                    AddFace(1, upX, upY);
+                    AddDiagonal();
+                    const int rawDownJunction = downJunctions[static_cast<std::size_t>(sourceY * Size + sourceX)];
+                    const int rawUpJunction = upJunctions[static_cast<std::size_t>(sourceY * Size + sourceX)];
+                    const int downJunctionFlags = rawDownJunction != 0 ? camera.CameraJunction(rawDownJunction) : 0;
+                    const int upJunctionFlags = rawUpJunction != 0 ? camera.CameraJunction(rawUpJunction) : 0;
+                    AddVertexCap(upJunctionFlags, false, false, upJunctionFlags);
+                    if (downJunctionFlags != 0) AddVertexCap(downJunctionFlags | upJunctionFlags, true, upJunctionFlags != 0, downJunctionFlags);
+                    AddJunction(rawDownJunction, true);
+                    const int rawTopJunction = topUpJunctions[static_cast<std::size_t>(sourceY * Size + sourceX)];
+                    if (!(std::has_single_bit(static_cast<unsigned>(rawTopJunction)) && UpperWallMeetsVertex(sourceX, sourceY))) AddJunction(rawTopJunction, false);
+                }
+        }
+        wallSpriteEnd = static_cast<int>(sprites.size());
+    }
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
     (void)IsObjectTileInThumbnailLot; (void)Lap; (void)terrain; (void)meshVertices; (void)missingResources; (void)sprites; (void)meshes;
     (void)TileSpriteLightByte; (void)HeightAt; (void)TileTop; (void)EdgeLift; (void)RoofLift; (void)RoofCellLift; (void)AvatarElevation;
     (void)WallMountExtra; (void)nonInteractiveIds; (void)speechImageTextures; (void)spriteTextures; (void)spriteDepthTextures;
-    (void)FloorShadowAtFn; (void)IsWallObjectLowered; (void)directory; (void)lapText; (void)subTickAlpha;
+    (void)FloorShadowAtFn; (void)IsWallObjectLowered; (void)directory; (void)lapText; (void)subTickAlpha; (void)wallSpriteStart; (void)wallSpriteEnd; (void)exportedStaticMeshes;
+    (void)thumbFootprintMinX; (void)thumbFootprintMaxX; (void)thumbFootprintMinY; (void)thumbFootprintMaxY; (void)exportedWallTextures;
+    (void)exportedWallJunctionTextures; (void)exportedWallJunctionDepthTextures; (void)exportedWallDepthTextures; (void)exportedWallStripTextures;
+    (void)exportedWallSplitTextures; (void)prebuiltRoofGrids; (void)prebuiltRoofCoverage; (void)totalLotStories; (void)cutawayWallPairs;
+    (void)cutawayDiagonalTiles; (void)objectStyles; (void)wallObjectKinds; (void)wallObjectIds; (void)savedDoors; (void)wallAdjacentTiles;
+    (void)viewLevelWalls; (void)fanGroundKey; (void)stairwellKey; (void)upperFoundation;
     return std::monostate{};
 }
 
