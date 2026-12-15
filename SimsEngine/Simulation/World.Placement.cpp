@@ -836,10 +836,11 @@ FootprintBounds SimulationWorld::PlacementFootprintBounds(XObject* item, ObjectP
     const int direction = (*item)[ObjectData::Direction] & 7;
     const int rotation = (8 - direction) / 2;
     FootprintBounds bounds;
-    bounds.MinX = at.X + half - extents[(rotation + 1) % 4];
-    bounds.MinY = at.Y + half - extents[(rotation + 2) % 4];
-    bounds.MaxX = at.X - half + extents[(rotation + 3) % 4];
-    bounds.MaxY = at.Y - half + extents[rotation % 4];
+    // The C# record's positional order is (MaxX, MaxY, MinX, MinY).
+    bounds.MaxX = at.X + half - extents[(rotation + 1) % 4];
+    bounds.MaxY = at.Y + half - extents[(rotation + 2) % 4];
+    bounds.MinX = at.X - half + extents[(rotation + 3) % 4];
+    bounds.MinY = at.Y - half + extents[rotation % 4];
     return bounds;
 }
 

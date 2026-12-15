@@ -49,6 +49,8 @@ void DumpSound(const std::string& game, const std::string& sessionDirectory, con
 // world_dump.cpp
 void DumpCoverage(const std::string& root);
 void DumpWorld(const std::string& root);
+// sim_dump.cpp
+void DumpSim(const std::string& game);
 
 namespace {
 
@@ -729,6 +731,8 @@ int main(int argc, char** argv) {
         DumpCoverage(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "world") {
         DumpWorld(argv[2]);
+    } else if (argc >= 3 && std::string(argv[1]) == "sim") {
+        DumpSim(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "content") {
         DumpContent(argv[2]);
     } else {

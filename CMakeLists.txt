@@ -37,7 +37,7 @@ add_library(sims_engine STATIC ${SIMS_ENGINE_SOURCES})
 target_link_libraries(sims_engine PUBLIC plumbob_base)
 
 add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
-    tools/oracle/sound_dump.cpp)
+    tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp)
 target_link_libraries(sims_dump PRIVATE sims_engine)
 
 enable_testing()

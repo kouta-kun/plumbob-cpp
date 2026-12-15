@@ -35,6 +35,7 @@ if [[ -n "$game" ]]; then
   check content content "$game"
   check world world "$game"
   check roofs roofs "$game"
+  check sim sim "$game"
   # Each side decodes into its own directory; the C# run also writes the list of names both use.
   dotnet "$oracle" sound "$game" "$out/session-csharp" "$out/sound.names" >"$out/sound.csharp"
   "$build/sims_dump" sound "$game" "$out/session-cpp" "$out/sound.names" >"$out/sound.cpp"
