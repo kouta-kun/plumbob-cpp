@@ -58,3 +58,23 @@ TEST_CASE("Json writes objects in order, compact or indented") {
     CHECK(object.ToString() == R"({"b":1,"a":[true,null,"x"],"e":{}})");
     CHECK(object.ToString(true) == "{\n  \"b\": 1,\n  \"a\": [\n    true,\n    null,\n    \"x\"\n  ],\n  \"e\": {}\n}");
 }
+
+#include "Base/Sha256.hpp"
+
+TEST_CASE("Sha256 matches the standard test vectors") {
+    const auto hex = [](std::string_view text) {
+        Base::Sha256 hasher;
+        hasher.Append(text);
+        return Base::Sha256::ToHex(hasher.Finish());
+    };
+    CHECK(hex("") == "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855");
+    CHECK(hex("abc") == "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD");
+    CHECK(hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+          "248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1");
+    Base::Sha256 split;
+    split.Append(std::string_view("abcdbcdecdefdefgefghfghighijhijk"));
+    split.Append(std::string_view("ijkljklmklmnlmnomnopnopq"));
+    CHECK(Base::Sha256::ToHex(split.Finish()) == "248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1");
+    const std::string million(1000000, 'a');
+    CHECK(hex(million) == "CDC76E5C9914FB9281A1C7E284D73E67F1809A48A497200E046D39CCC7112CD0");
+}

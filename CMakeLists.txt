@@ -27,6 +27,7 @@ add_library(plumbob_base STATIC
   Base/File.cpp
   Base/Number.cpp
     Base/Json.cpp
+  Base/Sha256.cpp
   Base/Zlib.cpp
   Base/Path.cpp
   Base/Text.cpp
