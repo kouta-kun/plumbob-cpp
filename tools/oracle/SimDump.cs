@@ -108,7 +108,8 @@ internal static class SimDump
             State(o, $"{name} t0", world);
             var control = new SimulationClockControl(1, 1, 1);
             var done = 0;
-            foreach (var target in new[] { 30, 200 })
+            var ticks = int.TryParse(Environment.GetEnvironmentVariable("SIM_TICKS"), out var parsedTicks) ? parsedTicks : 200;
+            foreach (var target in new[] { 30, ticks })
             {
                 try
                 {

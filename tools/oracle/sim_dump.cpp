@@ -165,7 +165,9 @@ void DumpSim(const std::string& game) {
         State(name + " t0", *world);
         const SimulationClockControl control{1, 1, 1};
         int done = 0;
-        for (const int target : {30, 200}) {
+        const char* ticksText = std::getenv("SIM_TICKS");
+        const int ticks = ticksText && *ticksText ? std::atoi(ticksText) : 200;
+        for (const int target : {30, ticks}) {
             try {
                 for (; done < target; done++) {
                     if (done == 29) Probe(world.get());
