@@ -9,6 +9,9 @@
 #include <sstream>
 
 #include "Base/Path.hpp"
+#include "SimsEngine/Formats/LotObjects.hpp"
+#include "SimsEngine/Formats/ObjectState.hpp"
+#include "SimsEngine/Formats/ObjectTypeTable.hpp"
 #include "SimsEngine/Simulation/LotGeometry.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
@@ -1232,6 +1235,233 @@ SceneExporter::BuildResult SceneExporter::Build(
                         }
                     }
             }
+            if (foundation) {
+                Base::Dictionary<std::tuple<std::uint16_t, bool>, std::optional<FoundationSide>, TupleHash> foundationSides;
+                const auto FoundationSideTexture = [&](std::uint16_t pattern, bool descending) -> std::optional<FoundationSide> {
+                    {
+                        std::optional<FoundationSide> cached;
+                        if (foundationSides.TryGetValue({pattern, descending}, cached)) return cached;
+                    }
+                    std::optional<FoundationSide> result;
+                    for (int attempt = 0; attempt < 4 && !result; attempt++) {
+                        const int art = ResolveWallTexture(wallArtwork.get(), gameRoot, lotWallMap, dynamicWallFiles, pattern, WallStyleArt::Base(1),
+                                                           attempt & 1, false, 2, textures, files, wallTextures, &missingResources);
+                        ByteArray rgba;
+                        if (art < 0 || !files.TryGetValue(textures[static_cast<std::size_t>(art)].File, rgba)) continue;
+                        const auto flat = FlattenWallFace(*rgba, textures[static_cast<std::size_t>(art)].Width, textures[static_cast<std::size_t>(art)].Height,
+                                                          attempt < 2 ? std::optional<bool>(descending) : std::nullopt);
+                        if (!flat) continue;
+                        const std::string name = "foundation-side-" + std::to_string(pattern) + "-" + std::to_string(descending ? 1 : 0) + ".rgba";
+                        files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(flat->Bytes));
+                        result = FoundationSide{static_cast<int>(textures.size()), EntityTransform::StoryHeight * flat->StoryFraction};
+                        textures.push_back(Texture{name, flat->Width, flat->Height, "rgba"});
+                    }
+                    foundationSides.Set({pattern, descending}, result);
+                    return result;
+                };
+                std::shared_ptr<RoomMap> groundRooms;
+                world.LotRoomMaps.TryGetValue(1, groundRooms);
+                const std::optional<LotArray> groundWalls = ReadWalls(lot, 1);
+                const auto Walled = [&](int x, int y, int direction) -> bool {
+                    if (!groundWalls || x < 0 || y < 0 || x >= lotSize || y >= lotSize) return false;
+                    if (direction < 0) return (groundWalls->Element(x, y)[0] & 0x30) != 0 && IsSolidWallStyle(WallStyle1(groundWalls->Element(x, y)));
+                    const auto [dx, dy] = LotFoundation::Directions[static_cast<std::size_t>(direction)];
+                    const auto [ownerX, ownerY, side] = EdgeOwner(x, y, x + dx, y + dy);
+                    if (ownerX < 0 || ownerY < 0 || ownerX >= lotSize || ownerY >= lotSize) return false;
+                    const auto owner = groundWalls->Element(ownerX, ownerY);
+                    return (owner[0] & (side == 0 ? 1 : 2)) != 0 && IsSolidWallStyle(side == 0 ? WallStyle0(owner) : WallStyle1(owner));
+                };
+                const int nearTop = FloorTexture(FoundationTopPattern, 2);
+                const int farTop = FloorTexture(FoundationTopPattern, 0);
+                FoundationTop topTextures;
+                topTextures.Texture = FloorTexture(FoundationTopPattern, 1);
+                if (nearTop >= 0) topTextures.Near = nearTop;
+                if (farTop >= 0) topTextures.Far = farTop;
+                EmitFoundations(
+                    *foundation, camera, lotSize, Elevation, topTextures, FoundationSideTexture,
+                    [&](int x, int y) -> std::optional<int> { return groundRooms ? std::optional<int>(groundRooms->RoomAt(x, y)) : std::nullopt; },
+                    [&](int x, int y) -> std::optional<int> { return groundRooms ? std::optional<int>(groundRooms->RoomAtPosition(x, y)) : std::nullopt; },
+                    IsInThumbnailLot, Walled, meshes, meshVertices);
+            }
+            if (stairwells) {
+                int soilTextures[2];
+                for (int face = 0; face < 2; face++) {
+                    const std::string name = "stairwell-soil-" + std::to_string(face) + ".rgba";
+                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(StairwellSoil(face == 0 ? 1.f : 0.74f)));
+                    soilTextures[face] = static_cast<int>(textures.size());
+                    textures.push_back(Texture{name, StairwellSoilSize, StairwellSoilSize, "rgba"});
+                }
+                const float shaftDepth = EntityTransform::StoryBase(LotGeometry::BasementLevel) * 40;
+                const auto Shaft = [&](float cornerX, float cornerY, float drop, float u, float v) {
+                    const float elevation = Elevation(cornerX, cornerY) + drop;
+                    const auto point = camera.Project(cornerX, cornerY, elevation);
+                    return Vertex{point.X, point.Y, std::clamp(camera.Depth(cornerX, cornerY, elevation / 40), 0.001f, 0.999f), u, v, 0, 1, 0};
+                };
+                std::vector<std::tuple<int, int>> orderedStairwells;
+                for (const auto& tile : *stairwells) orderedStairwells.push_back(tile);
+                std::sort(orderedStairwells.begin(), orderedStairwells.end());
+                for (const auto& [x, y] : orderedStairwells) {
+                    const auto centre = camera.Project(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, 0);
+                    struct Edge {
+                        int Ax, Ay, Bx, By, Nx, Ny;
+                    };
+                    const Edge edges[4] = {{x, y, x, y + 1, x - 1, y}, {x, y, x + 1, y, x, y - 1},
+                                           {x + 1, y, x + 1, y + 1, x + 1, y}, {x, y + 1, x + 1, y + 1, x, y + 1}};
+                    for (const Edge& e : edges) {
+                        if (stairwells->Contains({e.Nx, e.Ny})) continue;
+                        if (camera.Project(static_cast<float>(e.Ax + e.Bx) * 0.5f, static_cast<float>(e.Ay + e.By) * 0.5f, 0).Y >= centre.Y) continue;
+                        const float rows = EntityTransform::StoryHeight;
+                        const float ax = static_cast<float>(e.Ax), ay = static_cast<float>(e.Ay), bx = static_cast<float>(e.Bx), by = static_cast<float>(e.By);
+                        const std::vector<Vertex> vertices = {Shaft(ax, ay, 0, 0, 0),           Shaft(bx, by, 0, 1, 0),
+                                                              Shaft(bx, by, shaftDepth, 1, rows), Shaft(bx, by, shaftDepth, 1, rows),
+                                                              Shaft(ax, ay, shaftDepth, 0, rows), Shaft(ax, ay, 0, 0, 0)};
+                        Mesh mesh;
+                        mesh.Texture = soilTextures[e.Ax == e.Bx ? 0 : 1];
+                        mesh.ObjectID = 0;
+                        mesh.Depth = camera.DepthOrder(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+                        mesh.Vertices = vertices;
+                        mesh.Level = LotGeometry::BasementLevel;
+                        mesh.Unlit = true;
+                        mesh.Layer = 0;
+                        mesh.Raised = true;
+                        meshes.push_back(std::move(mesh));
+                        for (const Vertex& vertex : vertices) meshVertices.emplace_back(vertex, x, y);
+                    }
+                }
+            }
+            exportedStaticMeshes = meshes;
+        }
+
+        const ObjectTypeTable typeTable = ObjectTypeTable::Read(lot, *lot.OfType(ResourceType::Parse("objt")).front());
+        std::vector<SavedDoor> savedDoorsList;
+        Lap("floors");
+        if (!hasLiveObjects && world.SavedLotObjects) {
+            for (const LotObject& saved : world.SavedLotObjects->Objects()) {
+                if (!saved.Decoded) continue;
+                const ObjectState& state = *saved.Decoded;
+                const ObjectTypeEntry* type = nullptr;
+                for (const auto& candidateType : typeTable.Entries())
+                    if (candidateType.TypeIndex == saved.TypeIndex) {
+                        type = &candidateType;
+                        break;
+                    }
+                if (type == nullptr) continue;
+                const auto entry = registry.Find(type->Guid);
+                if (!entry) continue;
+                const auto entryType = entry->Definition[ObjdField::Type];
+                if (!(entryType == 8 || entryType == 9)) continue;
+                if (Hidden(state.Value0x110 & 0xff)) continue;
+                const float tileX = static_cast<float>(state.Values0x108[4]) / 16.f;
+                const float tileY = static_cast<float>(state.Values0x108[5]) / 16.f;
+                if (world.ObjectById(saved.ObjectId) != nullptr) continue;
+                SavedDoor door;
+                door.Entry = entry.get();
+                door.Guid = type->Guid;
+                door.Id = saved.ObjectId;
+                door.X = tileX;
+                door.Y = tileY;
+                door.TileX = state.Values0x108[4] >> 4;
+                door.TileY = state.Values0x108[5] >> 4;
+                door.Level = state.Value0x110 & 0xff;
+                door.Direction = state.Data[static_cast<std::size_t>(ObjectData::Direction)];
+                door.Flags1 = static_cast<std::uint16_t>(state.Data[static_cast<std::size_t>(ObjectData::Flags)]);
+                door.Flags2 = static_cast<std::uint16_t>(state.Data[static_cast<std::size_t>(ObjectData::FlagField2)]);
+                door.WallPlacement = state.Data[static_cast<std::size_t>(ObjectData::WallPlacementFlags)];
+                door.Graphic = state.Data[static_cast<std::size_t>(ObjectData::Graphic)];
+                door.DynamicSpriteFlags = state.Values0x34;
+                savedDoorsList.push_back(std::move(door));
+            }
+        }
+        savedDoors = std::move(savedDoorsList);
+        // objectStyles and wallObjectKinds start empty here (the C# replaces them with new dictionaries).
+        const auto AddObjectStyle = [&](int level, int tileX, int tileY, int flags2, int wallPlacement, int direction, int wallStyle,
+                                        const std::shared_ptr<const IffFile>& file, const Objd& definition) {
+            if ((flags2 & 0xc000) == 0 || wallStyle == 0) return;
+            const int kind = (flags2 & 0x8000) != 0 ? 1 : (flags2 & 0x4000) != 0 ? 2 : 0;
+            WallStyleArt art;
+            if (wallStyle > 21 && wallStyle < 256) {
+                // OBJD field 81 holds the base SPR# ID for custom door/window wall mask cutouts (up/down x 3 zooms).
+                if (definition.Fields().size() <= 81) return;
+                const std::uint16_t spriteBase = definition.Fields()[81];
+                if (spriteBase == 0) return;
+                art = WallStyleArt{file, spriteBase, 0};
+            } else {
+                art = WallStyleArt::Base(static_cast<std::uint16_t>(wallStyle));
+            }
+            const int dir = (direction & 7) >> 1;
+            const auto Apply = [&](int side) {
+                switch (side & 3) {
+                    case 0:
+                        objectStyles.Set({level, tileX, tileY, 1}, art);
+                        if (kind != 0) wallObjectKinds.Set({level, tileX, tileY, 1}, kind);
+                        break;
+                    case 1:
+                        if (tileX + 1 < Size) {
+                            objectStyles.TryAdd({level, tileX + 1, tileY, 0}, art);
+                            if (kind != 0) wallObjectKinds.TryAdd({level, tileX + 1, tileY, 0}, kind);
+                        }
+                        break;
+                    case 2:
+                        if (tileY + 1 < Size) {
+                            objectStyles.TryAdd({level, tileX, tileY + 1, 1}, art);
+                            if (kind != 0) wallObjectKinds.TryAdd({level, tileX, tileY + 1, 1}, kind);
+                        }
+                        break;
+                    case 3:
+                        objectStyles.Set({level, tileX, tileY, 0}, art);
+                        if (kind != 0) wallObjectKinds.Set({level, tileX, tileY, 0}, kind);
+                        break;
+                }
+            };
+            if ((wallPlacement & 1) != 0) Apply(dir);
+            if ((wallPlacement & 2) != 0) Apply(dir + 1);
+            if ((wallPlacement & 4) != 0) Apply(dir + 2);
+            if ((wallPlacement & 8) != 0) Apply(dir + 3);
+        };
+        Lap("savedObjects");
+        for (XObject* item : world.WalkOrder) {
+            if (dynamic_cast<XPerson*>(item) != nullptr || Hidden(item->Position.Height)) continue;
+            const auto itemFlags1 = static_cast<std::uint16_t>((*item)[ObjectData::Flags]);
+            const auto itemFlags = static_cast<std::uint16_t>((*item)[ObjectData::FlagField2]);
+            const int itemStyle = item->Definition.at(static_cast<std::size_t>(ObjdField::WallStyle));
+            const auto itemGuid = static_cast<std::uint32_t>(item->TypeRecord ? item->TypeRecord->Key : 0);
+            const auto itemEntry = registry.Find(itemGuid);
+            const int itemTileX = item->Position.X >> 4;
+            const int itemTileY = item->Position.Y >> 4;
+            const int itemWallPlacement = (*item)[ObjectData::WallPlacementFlags];
+            const int itemDirection = (*item)[ObjectData::Direction];
+            if (itemEntry)
+                AddObjectStyle(item->Position.Height, itemTileX, itemTileY, itemFlags, itemWallPlacement, itemDirection, itemStyle, itemEntry->File,
+                               itemEntry->Definition);
+            if (IsWallObjectLowered(item->Position.Height, itemTileX, itemTileY, itemFlags1, itemFlags, itemWallPlacement, itemDirection,
+                                    world.ChangedCodeTypeGuids.Contains(itemGuid)))
+                wallObjectIds.Add(item->Id);
+        }
+        if (!hasLiveObjects && world.SavedLotObjects) {
+            for (const LotObject& saved : world.SavedLotObjects->Objects()) {
+                if (!saved.Decoded || Hidden(saved.Decoded->Value0x110 & 0xff)) continue;
+                const ObjectState& state = *saved.Decoded;
+                if (world.ObjectById(saved.ObjectId) != nullptr) continue;
+                const ObjectTypeEntry* type = nullptr;
+                for (const auto& candidate : typeTable.Entries())
+                    if (candidate.TypeIndex == saved.TypeIndex) {
+                        type = &candidate;
+                        break;
+                    }
+                const auto entry = type == nullptr ? nullptr : registry.Find(type->Guid);
+                if (!entry) continue;
+                const int savedLevel = state.Value0x110 & 0xff;
+                const int savedTileX = state.Values0x108[4] >> 4;
+                const int savedTileY = state.Values0x108[5] >> 4;
+                if (savedLevel == viewLevel && ((state.Data[static_cast<std::size_t>(ObjectData::Flags)] & 0x400) != 0 ||
+                                                (state.Data[static_cast<std::size_t>(ObjectData::FlagField2)] & 0xc000) != 0))
+                    MarkCutawaySensitiveNeighborhood(savedTileX, savedTileY);
+                AddObjectStyle(savedLevel, savedTileX, savedTileY, state.Data[static_cast<std::size_t>(ObjectData::FlagField2)],
+                               state.Data[static_cast<std::size_t>(ObjectData::WallPlacementFlags)], state.Data[static_cast<std::size_t>(ObjectData::Direction)],
+                               entry->Definition[ObjdField::WallStyle], entry->File, entry->Definition);
+            }
+        }
+        Lap("walkorder");
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;

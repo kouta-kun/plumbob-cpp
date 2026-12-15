@@ -278,13 +278,10 @@ struct SceneExporter {
         int Texture = 0;
         float HeightMeters = 0;
     };
-    // The vertex of a mesh and the tile it came from.
-    struct MeshVertex {
-        Vertex Value;
-        int TileX = 0;
-        int TileY = 0;
-    };
+    // The vertex of a mesh and the tile it came from: (Vertex, TileX, TileY).
+    using MeshVertexList = std::vector<std::tuple<Vertex, int, int>>;
     static float FoundationAreaLift(const SimsEngine::World::LotFoundation* foundation, int left, int top, int right, int bottom);
+    static constexpr int StairwellSoilSize = 32;
     static std::vector<std::uint8_t> StairwellSoil(float shade);
     // The C# returns the ground foundation itself when nothing overhangs; SameAsGround says so.
     struct UpperFoundationResult {
@@ -303,7 +300,7 @@ struct SceneExporter {
                                 const std::function<std::optional<int>(int, int)>& room,
                                 const std::function<std::optional<int>(int, int)>& roomAtPosition,
                                 const std::function<bool(int, int)>& include, const std::function<bool(int, int, int)>& walled,
-                                std::vector<Mesh>& meshes, std::vector<MeshVertex>& meshVertices);
+                                std::vector<Mesh>& meshes, MeshVertexList& meshVertices);
     // ---- SceneExporter.Roofs.cs ----
     static std::vector<std::uint8_t> RoofStories(const SimsEngine::Formats::IffFile& lot, int lotSize, int stories);
     struct FlatWallFace {
@@ -818,7 +815,6 @@ struct SceneExporter {
     static std::vector<std::uint8_t> ApplyPropRootAo(const std::vector<std::uint8_t>& src, int width, int height);
     using ShadowedObjectTiles = Base::HashSet<std::tuple<int, int, int>, TupleHash>;
     using RoofCoverageByLevel = Base::Dictionary<int, std::shared_ptr<const SimsEngine::World::LotRoofCoverage>>;
-    using MeshVertexList = std::vector<std::tuple<Vertex, int, int>>;
     static void EmitThumbnailAmbientOcclusion(
         const SimsEngine::Formats::IffFile& lot, SimsEngine::Simulation::SimulationWorld& world,
         const SimsEngine::Content::ObjectRegistry& registry, int lotSize, int viewLevel, const LotCamera& camera,

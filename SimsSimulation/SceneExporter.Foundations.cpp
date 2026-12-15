@@ -25,7 +25,6 @@ constexpr float WallCornerReachLeft = 5.0f / 32.0f;
 constexpr float WallCornerReachRight = 9.0f / 64.0f;
 constexpr float WallDiagonalEndReach = 1.0f / 8.0f;
 constexpr float UnderWallSideDepthBias = -0.0001f;
-constexpr int StairwellSoilSize = 32;
 
 using VertexLists = Base::Dictionary<int, std::vector<Vertex>>;
 
@@ -155,7 +154,7 @@ void SceneExporter::EmitFoundations(const LotFoundation& foundation, const LotCa
                                     const std::function<std::optional<int>(int, int)>& room,
                                     const std::function<std::optional<int>(int, int)>& roomAtPosition,
                                     const std::function<bool(int, int)>& include, const std::function<bool(int, int, int)>& walled,
-                                    std::vector<Mesh>& meshes, std::vector<MeshVertex>& meshVertices) {
+                                    std::vector<Mesh>& meshes, MeshVertexList& meshVertices) {
     using Base::Vector2;
     using Base::Vector3;
     const auto point = [&](float x, float y, float lift) { return Vector3(x, y, ground(x, y) + lift); };
@@ -216,7 +215,7 @@ void SceneExporter::EmitFoundations(const LotFoundation& foundation, const LotCa
         if (sideOf) mesh.FoundationSide = std::vector<int>{tileX, tileY, *sideOf};
         if (topHalf) mesh.FoundationTop = std::vector<int>{tileX, tileY, *topHalf};
         meshes.push_back(std::move(mesh));
-        for (const auto& vertex : vertices) meshVertices.push_back({vertex, tileX, tileY});
+        for (const auto& vertex : vertices) meshVertices.emplace_back(vertex, tileX, tileY);
     };
 
     const auto tileUv = [&](float a, float b) { return camera.TexturePoint(0.5f + (a - b) * 0.5f, (a + b) * 0.5f); };
