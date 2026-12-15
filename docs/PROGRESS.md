@@ -22,7 +22,8 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   DirectPackOverlay, EntityTransform, FamilyBudget, LotCamera, MenuTextSources, NeighborhoodFamilies,
   Neighborhoods, SceneDepth, SceneLighting, SimCareerCatalog, TerrainColors, TravelFilter.
 - [x] `Base/Numerics.hpp`: Vector2/3, Quaternion and Matrix4x4 operations, float-exact against .NET 9 (FMA placement
-  found empirically; documented in PORTING.md). `Matrix4x4.Invert` is not ported yet (only OutfitMesh needs it).
+  found empirically; documented in PORTING.md). The pose sampler keeps its own non-fused lerp (`SampledLerp`);
+  the `world` oracle mode caught the mix-up. `Matrix4x4.Invert` is not ported yet (only OutfitMesh needs it).
 - [x] `Base::DotNetSort` (exact copy of .NET's introsort for `List.Sort(Comparison)`), `Base::Zlib` (system zlib),
   SpriteArt. New oracle modes `sort` and `leaf` (the `leaf` mode compiles simple C# SimsSimulation files straight
   into the oracle project via `<Compile Include>`): both identical to the C#.

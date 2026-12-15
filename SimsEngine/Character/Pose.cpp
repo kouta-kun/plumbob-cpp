@@ -52,6 +52,8 @@ Quaternion CreateFromAxisAngle(Vector3 axis, float angle) {
 
 constexpr Quaternion Identity{0, 0, 0, 1};
 
+// The animation sampler lerps as a + (b - a) * t, without fused multiply-adds (not what Vector3.Lerp does).
+Vector3 SampledLerp(Vector3 a, Vector3 b, float t) { return a + (b - a) * t; }
 Quaternion Negate(Quaternion q) { return {-q.X, -q.Y, -q.Z, -q.W}; }
 
 struct Local {
@@ -456,12 +458,12 @@ PoseList Pose::Sample(const Skeleton& skeleton, const Animation& animation, cons
             if (At(motion.Integers, 2) >= 0) {
                 const Vector3 from = Translation(curves, motion, motionFirst, animation.Name);
                 const Vector3 to = Translation(curves, motion, motionSecond, animation.Name);
-                sampledTranslation = Lerp(from, to, motionWeight);
+                sampledTranslation = SampledLerp(from, to, motionWeight);
             }
             const Vector3 translation = At(motion.Integers, 2) >= 0
                                             ? (!canBlend || practiceWeight >= 1.0f
                                                    ? sampledTranslation
-                                                   : Lerp(current.Translation, sampledTranslation, practiceWeight))
+                                                   : SampledLerp(current.Translation, sampledTranslation, practiceWeight))
                                             : current.Translation;
             Quaternion sampledRotation = current.Rotation;
             if (At(motion.Integers, 3) >= 0) {
