@@ -6,6 +6,7 @@
 #include "Base/Path.hpp"
 #include "SimsSimulation/AtomicSaveCommitter.hpp"
 #include "SimsSimulation/BitmapCodec.hpp"
+#include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/Neighborhoods.hpp"
 #include "SimsSimulation/TerrainColors.hpp"
@@ -97,4 +98,45 @@ TEST_CASE("TerrainColor lerp truncates like the C#") {
     CHECK(mid.R == 127);
     CHECK(mid.G == 50);
     CHECK(mid.B == 127);
+}
+
+TEST_CASE("InMemorySessionAssets keeps files and scenes under enabled roots") {
+    const std::string root = Scratch("memory");
+    const std::string other = Scratch("memory-other");
+    InMemorySessionAssets::EnableRoot(root);
+    CHECK(InMemorySessionAssets::IsInMemoryPath(Base::Path::Combine(root, "a/b.bin")));
+    CHECK_FALSE(InMemorySessionAssets::IsInMemoryPath(other));
+    const std::string a = Base::Path::Combine(root, "a.bin");
+    InMemorySessionAssets::StoreFile(a, {1, 2, 3});
+    CHECK(InMemorySessionAssets::ContainsFile(a));
+    CHECK(InMemorySessionAssets::FileExists(a));
+    REQUIRE(InMemorySessionAssets::TryReadBytes(a));
+    CHECK(InMemorySessionAssets::TryReadBytes(a)->size() == 3);
+    CHECK_FALSE(InMemorySessionAssets::TryReadBytes(Base::Path::Combine(root, "missing")));
+    int built = 0;
+    for (int revision : {1, 5, 9}) {
+        const std::string path = Base::Path::Combine(root, "scene-" + std::to_string(revision) + ".json");
+        InMemorySessionAssets::StoreScene<int>(path, std::make_shared<const int>(revision), [&built, revision] {
+            built++;
+            return InMemorySessionAssets::Bytes(static_cast<std::size_t>(revision), 7);
+        });
+    }
+    CHECK(built == 0);  // serialized on first read
+    const std::string five = Base::Path::Combine(root, "scene-5.json");
+    CHECK(InMemorySessionAssets::TryReadBytes(five)->size() == 5);
+    CHECK(InMemorySessionAssets::TryReadBytes(five)->size() == 5);
+    CHECK(built == 1);
+    REQUIRE(InMemorySessionAssets::TryGetPayload<int>(five));
+    CHECK(*InMemorySessionAssets::TryGetPayload<int>(five) == 5);
+    CHECK_FALSE(InMemorySessionAssets::TryGetPayload<double>(five));
+    CHECK(InMemorySessionAssets::TotalDirectBytesIn(root) == 3 + 5);
+    InMemorySessionAssets::PruneOldScenes(root, 5);
+    CHECK_FALSE(InMemorySessionAssets::ContainsFile(Base::Path::Combine(root, "scene-1.json")));
+    CHECK(InMemorySessionAssets::ContainsFile(five));
+    InMemorySessionAssets::RetainOnly(root, {});
+    CHECK_FALSE(InMemorySessionAssets::ContainsFile(a));
+    CHECK(InMemorySessionAssets::ContainsFile(five));
+    InMemorySessionAssets::DisableAndClearRoot(root);
+    CHECK_FALSE(InMemorySessionAssets::IsInMemoryPath(root));
+    CHECK_FALSE(InMemorySessionAssets::ContainsFile(five));
 }
