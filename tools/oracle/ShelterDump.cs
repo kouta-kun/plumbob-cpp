@@ -2,9 +2,45 @@ using System.Reflection;
 using SimsEngine.Content;
 using SimsEngine.Formats;
 using SimsEngine.Simulation;
+using System.Numerics;
+using SimsNative.Plugins;
 using SimsSimulation;
 
 // Shelter cache, roof footprint queries, lot material maps and PackVertices, per saved house.
+// Records what the sprite-modifier hook is given and answers for every second part.
+sealed class RecordingModifier(StreamWriter o, string name) : IPluginObjectSpriteModifier
+{
+    static ulong Fnv(ulong h, ulong v) => (h ^ v) * 1099511628211UL;
+    static string Digest(byte[]? bytes)
+    {
+        if (bytes is null) return "null";
+        var h = 14695981039346656037UL;
+        foreach (var b in bytes) h = Fnv(h, b);
+        return $"{bytes.Length}:{h:x16}";
+    }
+    public int SpriteVariant => 3;
+    public bool SelectsObject(PluginObjectSpriteMember c) => c.Guid % 2 == 0;
+    public IReadOnlyList<PluginObjectSpriteOverride?>? TransformObjectGroup(int cameraOrientation,
+        IReadOnlyList<PluginObjectSpriteMember> members, IReadOnlyList<PluginObjectSpritePart> parts)
+    {
+        o.WriteLine($"{name} group cam {cameraOrientation} members {members.Count} parts {parts.Count}");
+        foreach (var m in members)
+            o.WriteLine($"{name}  member {m.ObjectId} {m.LeadObjectId} {m.Guid} {m.Name} {m.IsBuildFoliage} {m.Outside} {m.Sheltered} " +
+                        $"{BitConverter.SingleToUInt32Bits(m.Origin.X):x8} {BitConverter.SingleToUInt32Bits(m.Origin.Y):x8} " +
+                        $"{BitConverter.SingleToUInt32Bits(m.Origin.Z):x8} {m.Direction} {m.Graphic}");
+        var result = new List<PluginObjectSpriteOverride?>();
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var p = parts[i];
+            o.WriteLine($"{name}  part {p.MemberIndex} {p.SpriteIndex} {p.NearX} {p.NearY} {p.NearW} {p.NearH} {p.Flip} " +
+                        $"{BitConverter.SingleToUInt32Bits(p.DepthNear):x8} {BitConverter.SingleToUInt32Bits(p.DepthFar):x8} " +
+                        $"{Digest(p.NearRgba)} {Digest(p.NearDepth)} {p.MedW} {p.MedH} {p.FarW} {p.FarH} {p.HasNear} {p.HasFar}");
+            result.Add(i % 2 == 0 ? new PluginObjectSpriteOverride([(byte)i, 1, 2, 3], null, null, null, null, null) : null);
+        }
+        return result;
+    }
+}
+
 static class ShelterDump
 {
     static ulong Fnv(ulong h, ulong v) => (h ^ v) * 1099511628211UL;
@@ -52,6 +88,15 @@ static class ShelterDump
                         if (hit) footCount++;
                     }
             o.WriteLine($"{name} footprint {footCount} {foot:x16}");
+            var buildOverrides = typeof(SceneExporter).GetMethod("BuildPluginSpriteOverrides", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Public)!;
+            for (var orientation = 0; orientation < 4; orientation++)
+            {
+                var overrides = (Dictionary<(short ObjectId, int SpriteIndex), PluginObjectSpriteOverride>?)buildOverrides.Invoke(null,
+                    [lot, world, registry, new LotCamera(orientation, 64, 64), 64, new RecordingModifier(o, $"{name} mod{orientation}"),
+                     (Func<XObject, Vector3>)(obj => new Vector3(obj.Position.X / 16f, obj.Position.Y / 16f, obj.Position.Height * 0.25f)),
+                     (Func<XObject?, bool>)(_ => false)]);
+                o.WriteLine($"{name} overrides {orientation} " + (overrides is null ? "null" : string.Join(",", overrides.Select(p => $"{p.Key.ObjectId}/{p.Key.SpriteIndex}={p.Value.MediumRgba[0]}"))));
+            }
             foreach (var type in new[] { "FLRm", "WALm" })
             {
                 var chunkType = ResourceType.Parse(type);

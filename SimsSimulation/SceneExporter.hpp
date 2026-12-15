@@ -747,6 +747,25 @@ struct SceneExporter {
         const RoofCoverageByLevel* roofGrids, const ShadowedObjectTiles& shadowedObjectTiles, std::vector<Texture>& textures,
         FileMap& files, std::vector<SceneSprite>& sprites, std::vector<Mesh>& meshes, MeshVertexList& meshVertices);
 
+    // ---- SceneExporter.SpriteModifiers.cs ----
+    struct CapturedGroupObject {
+        SimsNative::Plugins::PluginObjectSpriteMember Member;
+        SimsEngine::Content::ObjectRegistry::Entry Entry;
+        std::optional<std::vector<std::int16_t>> DynamicFlags;
+    };
+    using PluginSpriteOverrides =
+        Base::Dictionary<std::tuple<std::int16_t, int>, SimsNative::Plugins::PluginObjectSpriteOverride, TupleHash>;
+    static std::optional<PluginSpriteOverrides> BuildPluginSpriteOverrides(
+        const SimsEngine::Formats::IffFile& lot, SimsEngine::Simulation::SimulationWorld& world,
+        const SimsEngine::Content::ObjectRegistry& registry, const LotCamera& camera, int lotSize,
+        SimsNative::Plugins::IPluginObjectSpriteModifier* modifier,
+        const std::function<Base::Vector3(SimsEngine::Simulation::XObject&)>& objectPosition,
+        const std::function<bool(const SimsEngine::Simulation::XObject*)>& isContained);
+    static std::vector<SimsNative::Plugins::PluginObjectSpritePart> CaptureGroupParts(const std::vector<CapturedGroupObject>& members,
+                                                                                      const LotCamera& camera, float mediumUnitHeight);
+    static std::vector<std::uint8_t> Upscale2xRgba(const std::vector<std::uint8_t>& src, int w, int h);
+    static std::vector<std::uint8_t> Upscale2xDepth(const std::vector<std::uint8_t>& src, int w, int h);
+
     // The roof/floor/wall data the shelter queries need, kept per lot file (the C# ConditionalWeakTable).
     struct ShelterCacheEntry {
         const SimsEngine::Formats::IffFile* Lot = nullptr;

@@ -81,6 +81,8 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   ObjectSpriteCacheKey/CachedObjectSprites, voxel-stamp/dynamic-flag/cutaway-room equality helpers, ExportedLotScene, CutawaySceneDelta,
   DirectAnimationMesh/Frame with ToJson. `scene` oracle extended (60 rounds of each record); 6,505 lines identical.
   `Kept.ShiftedSprites` uses pointer-keyed shared_ptr maps; revisit when Build is ported.
+- [x] SceneExporter.SpriteModifiers (`SceneExporter.SpriteModifiers.cpp`): BuildPluginSpriteOverrides, CaptureGroupParts, Upscale2x*. `shelter` oracle
+  now also runs a recording plugin modifier over every house at 4 camera orientations: 125,601 lines (54,847 captured parts) identical.
   `RoofFootprintOutline` has no oracle check yet.
 - Finding: Scenery (406 lines) cannot be ported on its own: it calls GetPartRgbaBytes/GetPartDepthBytes, ReadDgrpPart,
   CachedGroup, DynamicSpriteVisible, RotateCardinalOffset, SpriteDepth, CaptureGroupParts (+ DepthFrame/IndexedFrame,

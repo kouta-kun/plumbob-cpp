@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "SimsEngine/Formats/IffFile.hpp"
 #include "SimsEngine/Simulation/SavedLotObjectLoader.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
+#include "SimsSimulation/LotCamera.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
 using namespace SimsEngine;
@@ -19,6 +21,54 @@ using namespace SimsEngine::Simulation;
 using SimsSimulation::SceneExporter;
 
 namespace {
+std::string BitsOf(float v) {
+    std::uint32_t b;
+    std::memcpy(&b, &v, 4);
+    char t[16];
+    std::snprintf(t, sizeof t, "%08x", b);
+    return t;
+}
+template <class V>
+std::string DigestOf(const V* bytes) {
+    if (bytes == nullptr) return "null";
+    std::uint64_t h = 14695981039346656037ULL;
+    for (const auto b : *bytes) h = (h ^ b) * 1099511628211ULL;
+    char t[40];
+    std::snprintf(t, sizeof t, "%zu:%016llx", bytes->size(), static_cast<unsigned long long>(h));
+    return t;
+}
+struct RecordingModifier : SimsNative::Plugins::IPluginObjectSpriteModifier {
+    std::string name;
+    int SpriteVariant() override { return 3; }
+    bool SelectsObject(const SimsNative::Plugins::PluginObjectSpriteMember& c) override { return c.Guid % 2 == 0; }
+    std::optional<std::vector<std::optional<SimsNative::Plugins::PluginObjectSpriteOverride>>> TransformObjectGroup(
+        int cameraOrientation, const std::vector<SimsNative::Plugins::PluginObjectSpriteMember>& members,
+        const std::vector<SimsNative::Plugins::PluginObjectSpritePart>& parts) override {
+        std::printf("%s group cam %d members %zu parts %zu\n", name.c_str(), cameraOrientation, members.size(), parts.size());
+        for (const auto& m : members)
+            std::printf("%s  member %d %d %u %s %s %s %s %s %s %s %d %d\n", name.c_str(), m.ObjectId, m.LeadObjectId, m.Guid,
+                        m.Name.c_str(), m.IsBuildFoliage ? "True" : "False", m.Outside ? "True" : "False",
+                        m.Sheltered ? "True" : "False", BitsOf(m.Origin.X).c_str(), BitsOf(m.Origin.Y).c_str(),
+                        BitsOf(m.Origin.Z).c_str(), m.Direction, m.Graphic);
+        std::vector<std::optional<SimsNative::Plugins::PluginObjectSpriteOverride>> result;
+        for (std::size_t i = 0; i < parts.size(); i++) {
+            const auto& p = parts[i];
+            std::printf("%s  part %d %d %d %d %d %d %s %s %s %s %s %d %d %d %d %s %s\n", name.c_str(), p.MemberIndex, p.SpriteIndex,
+                        p.NearX, p.NearY, p.NearW, p.NearH, p.Flip ? "True" : "False", BitsOf(p.DepthNear).c_str(),
+                        BitsOf(p.DepthFar).c_str(), DigestOf(&p.NearRgba).c_str(),
+                        DigestOf(p.NearDepth ? &*p.NearDepth : nullptr).c_str(), p.MedW, p.MedH, p.FarW, p.FarH,
+                        p.HasNear ? "True" : "False", p.HasFar ? "True" : "False");
+            if (i % 2 == 0) {
+                SimsNative::Plugins::PluginObjectSpriteOverride o;
+                o.MediumRgba = {static_cast<std::uint8_t>(i), 1, 2, 3};
+                result.push_back(std::move(o));
+            } else {
+                result.push_back(std::nullopt);
+            }
+        }
+        return result;
+    }
+};
 std::uint64_t Fnv(std::uint64_t h, std::uint64_t v) { return (h ^ v) * 1099511628211ULL; }
 std::string Hex(std::uint64_t v) {
     char buffer[24];
@@ -83,6 +133,29 @@ void DumpShelter(const std::string& game) {
                     if (hit) footCount++;
                 }
         std::printf("%s footprint %d %s\n", name.c_str(), footCount, Hex(foot).c_str());
+        for (int orientation = 0; orientation < 4; orientation++) {
+            RecordingModifier modifier;
+            modifier.name = name + " mod" + std::to_string(orientation);
+            const SimsSimulation::LotCamera camera(orientation, 64, 64);
+            const auto overrides = SceneExporter::BuildPluginSpriteOverrides(
+                *lot, *world, *registry, camera, 64, &modifier,
+                [](XObject& obj) {
+                    return Base::Vector3{static_cast<float>(obj.Position.X) / 16.f, static_cast<float>(obj.Position.Y) / 16.f,
+                                         static_cast<float>(obj.Position.Height) * 0.25f};
+                },
+                [](const XObject*) { return false; });
+            std::string line = name + " overrides " + std::to_string(orientation) + " ";
+            if (!overrides) line += "null";
+            else {
+                bool first = true;
+                for (const auto& [key, value] : *overrides) {
+                    line += (first ? "" : ",") + std::to_string(std::get<0>(key)) + "/" + std::to_string(std::get<1>(key)) + "=" +
+                            std::to_string(value.MediumRgba[0]);
+                    first = false;
+                }
+            }
+            std::printf("%s\n", line.c_str());
+        }
         for (const char* type : {"FLRm", "WALm"}) {
             const auto chunkType = ResourceType::Parse(type);
             const auto map = SceneExporter::ReadLotMaterialMap(*lot, chunkType);
