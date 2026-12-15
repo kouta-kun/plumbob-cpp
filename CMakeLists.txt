@@ -48,7 +48,7 @@ target_link_libraries(sims_dump PRIVATE sims_engine)
 enable_testing()
 file(GLOB_RECURSE SIMS_TEST_SOURCES CONFIGURE_DEPENDS SimsEngine.Tests/*.cpp)
 add_executable(sims_tests ${SIMS_TEST_SOURCES})
-target_link_libraries(sims_tests PRIVATE sims_engine)
+target_link_libraries(sims_tests PRIVATE sims_simulation sims_engine)
 target_include_directories(sims_tests SYSTEM PRIVATE third_party/doctest)
 # doctest includes <ciso646>, which libstdc++ 16 flags in C++20.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
