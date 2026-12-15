@@ -21,6 +21,7 @@
 #include "SimsSimulation/EntityTransform.hpp"
 #include "SimsSimulation/FanSeasonsGround.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
+#include "SimsEngine/Simulation/FanSeasons.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
 #include <numbers>
 #include <unordered_map>
@@ -427,6 +428,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     const auto HeightAt = [&](int x, int y) { return HeightAtArray(heights, x, y); };
     self->Elevation = [self](float x, float y) { return ElevationAt(self->heights, self->baseHeight, x, y); };
     const auto& Elevation = self->Elevation;
+    const auto& ClampedElevation = self->ClampedElevation;
     self->ClampedElevation = [self](float x, float y) {
         return self->Elevation(std::clamp(x, 1.f, std::max(1.f, static_cast<float>(self->lotSize) - 1.001f)),
                                std::clamp(y, 1.f, std::max(1.f, static_cast<float>(self->lotSize) - 1.001f)));
@@ -2404,6 +2406,357 @@ SceneExporter::BuildResult SceneExporter::Build(
         return HeadSeekGeometry{Base::Vector2(actorRegistration->X, actorRegistration->Z), Base::Vector2(headFakeRegistration->X, headFakeRegistration->Z),
                                 targetPoint};
     };
+    std::unordered_set<std::tuple<int, int, int>, TupleHash> shadowedObjectTiles;
+    const std::uint32_t traceSpriteGuid = [] {
+        const char* text = std::getenv("SIMS_NATIVE_TRACE_SPRITE_GUID");
+        if (text == nullptr) return 0u;
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(text, &end, 16);
+        return end != text && *end == '\0' ? static_cast<std::uint32_t>(parsed) : 0u;
+    }();
+    std::set<std::tuple<std::int16_t, std::uint16_t, int>> tracedSpriteResources;
+    const auto Hex8 = [](std::uint32_t value) {
+        char text[16];
+        std::snprintf(text, sizeof text, "%08x", value);
+        return std::string(text);
+    };
+
+    const bool useSubTickCache = animating && directAnimation && subTickAlpha > 0.f && updates == kept.LastAnimatedUpdates &&
+                                 kept.CachedNonCarriedObjectSprites && kept.CachedSubTickLights && kept.CachedSubTickWindows;
+    std::optional<std::vector<VoxelStamp>> voxelStampsStore;
+    if (!useSubTickCache && includeVoxelMap && !lotThumbnail) {
+        voxelStampsStore.emplace();
+        voxelStampsStore->reserve(kept.CachedVoxelStamps ? kept.CachedVoxelStamps->size() : 64);
+    }
+    std::vector<VoxelStamp>* const voxelStamps = voxelStampsStore ? &*voxelStampsStore : nullptr;
+    Base::HashSet<std::int16_t> ownDynamicShadowIds;
+    Base::HashSet<std::int16_t>& dynamicShadowIds = animating ? kept.DynamicShadowObjectIds : ownDynamicShadowIds;
+    const Base::Dictionary<std::int16_t, std::tuple<int, int, int>>* const prevObjectPositions = animating ? &kept.LastObjectPositions : nullptr;
+    std::optional<Base::Dictionary<std::int16_t, std::tuple<int, int, int>>> nextObjectPositions;
+    if (!useSubTickCache) nextObjectPositions.emplace();
+    const int spriteVariant = animating ? cachedSpriteVariant : (spriteModifier ? spriteModifier->SpriteVariant() : 0);
+    std::optional<PluginSpriteOverrides> ownSpriteOverrides;
+    if (!animating && spriteVariant != 0) {
+        ownSpriteOverrides = BuildPluginSpriteOverrides(
+            lot, world, registry, camera, lotSize, spriteModifier.get(), [self](XObject& entity) { return self->ObjectPosition(entity); },
+            [](const XObject* entity) { return IsHierarchyContained(entity); });
+    }
+    const PluginSpriteOverrides* spriteOverrides =
+        !animating ? (ownSpriteOverrides ? &*ownSpriteOverrides : nullptr) : (spriteVariant != 0 && kept.SpriteOverrides ? &*kept.SpriteOverrides : nullptr);
+    std::optional<Base::HashSet<std::int16_t>> ownModifiedSpriteIds;
+    const Base::HashSet<std::int16_t>* modifiedSpriteIds = nullptr;
+    if (!animating && spriteOverrides != nullptr) {
+        ownModifiedSpriteIds.emplace();
+        for (const auto& [key, unused] : *spriteOverrides) {
+            (void)unused;
+            ownModifiedSpriteIds->Add(std::get<0>(key));
+        }
+        modifiedSpriteIds = &*ownModifiedSpriteIds;
+    } else if (animating && spriteVariant != 0) {
+        modifiedSpriteIds = kept.ModifiedSpriteObjectIds ? &*kept.ModifiedSpriteObjectIds : nullptr;
+    }
+
+    const auto ResolveSubtileRoom = [&](const RoomMap* map, float tileX, float tileY, const XObject* entity = nullptr) -> std::optional<int> {
+        if (tileX < 1.f || tileY < 1.f || tileX >= static_cast<float>(lotSize) - 1.f || tileY >= static_cast<float>(lotSize) - 1.f) return RoomMap::NoRoom;
+        if (map == nullptr) return std::nullopt;
+        const int room = map->RoomAtPosition(std::clamp(static_cast<int>(tileX * 16.f), 0, map->Width * 16 - 1),
+                                             std::clamp(static_cast<int>(tileY * 16.f), 0, map->Height * 16 - 1));
+        if (room == RoomMap::NoRoom && entity != nullptr && entity->RoomWord84() >= 0 && entity->RoomWord84() != RoomMap::NoRoom) return entity->RoomWord84();
+        return room;
+    };
+    const auto RoomMapAt = [&](int level) -> const RoomMap* {
+        std::shared_ptr<RoomMap> map;
+        return world.LotRoomMaps.TryGetValue(level, map) ? map.get() : nullptr;
+    };
+
+    const auto EmitObject = [&](const ObjectEntry& entry, std::uint32_t guid, std::int16_t id, float tileX, float tileY, int level, int direction,
+                                std::int16_t graphic = 0, const std::vector<std::int16_t>* dynamicSpriteFlags = nullptr, XObject* source = nullptr,
+                                bool isDynamicShadow = false, bool suppressVoxelStamp = false,
+                                const std::optional<Base::Vector3>& explicitOrigin = std::nullopt, bool visualHidden = false) {
+        const Base::Vector3 origin =
+            explicitOrigin ? *explicitOrigin
+            : source == nullptr
+                ? Base::Vector3(tileX, tileY, EntityTransform::StoryBase(level) + (ClampedElevation(tileX + 0.5f, tileY + 0.5f) + Lift(tileX, tileY, level)) / 40)
+                : self->ObjectPosition(*source);
+        const bool contained = IsHierarchyContained(source);
+        const RoomMap* objectRooms = RoomMapAt(level);
+        const std::optional<int> subtileRoom = ResolveSubtileRoom(objectRooms, origin.X, origin.Y, source);
+        const int shadowLightByte = TileSpriteLightByte(subtileRoom);
+        const bool shadowHidden = source != nullptr && ((*source)[ObjectData::Flags] & 4) != 0;
+        const int effectiveSpriteVariant = modifiedSpriteIds != nullptr && modifiedSpriteIds->Contains(id) ? spriteVariant : 0;
+        int effectiveBuildModeType = entry.Definition[ObjdField::BuildModeType];
+        if ((effectiveBuildModeType == 0 || effectiveBuildModeType == 0xffff) && entry.Definition[ObjdField::MasterId] != 0) {
+            const auto alternative = registry.FindAlternativeType(entry);
+            effectiveBuildModeType = alternative ? alternative->Definition[ObjdField::BuildModeType] : 0;
+        }
+        const bool isPortalOrWindow = effectiveBuildModeType == 1 || effectiveBuildModeType == 2 || effectiveBuildModeType == 7 ||
+                                      entry.Definition[ObjdField::WallStyle] != 0 || (source != nullptr && SceneLighting::IsWindow(*source));
+        if (voxelStamps != nullptr && !shadowHidden && !suppressVoxelStamp && LotGeometry::IsBasement(level) == viewingBasement &&
+            entry.Definition[ObjdField::Type] != 2 && !isPortalOrWindow) {
+            const std::uint16_t selGraphic = SelectedGraphic(static_cast<std::uint16_t>(entry.Definition[ObjdField::BaseGraphic]), graphic);
+            const bool isBuildFoliage = effectiveBuildModeType == 4;
+            const bool isBuyPlant = !isBuildFoliage && entry.Definition[ObjdField::RoomSort] != 0 &&
+                                    (entry.Definition[ObjdField::FunctionFlags] & 0x20) != 0 && (entry.Definition[ObjdField::FunctionSubsort] & 0x04) != 0;
+            const float groundAoScale = FanSeasons::IsSnowDrift(entry.Guid()) ? 0.f : isBuildFoliage ? 0.90f : isBuyPlant ? 0.65f : 1.f;
+            VoxelStamp stamp;
+            stamp.File = entry.File.get();
+            stamp.GroupId = selGraphic;
+            stamp.Definition = &entry.Definition;
+            stamp.Direction = direction;
+            if (dynamicSpriteFlags != nullptr) stamp.DynamicSpriteFlags = *dynamicSpriteFlags;
+            stamp.OriginX = origin.X;
+            stamp.OriginY = origin.Y;
+            stamp.OriginZ = origin.Z;
+            stamp.Level = level;
+            stamp.GroundAoScale = groundAoScale;
+            stamp.IsFoliage = isBuildFoliage;
+            voxelStamps->push_back(std::move(stamp));
+        }
+        if (visualHidden) return;
+        const bool litLightSource = source != nullptr && (*source)[ObjectData::LightingContribution0100] != 0;
+        ObjectSpriteCacheKey cacheKey;
+        const bool canCacheObject = source != nullptr && !explicitOrigin && traceSpriteGuid == 0 && (animating || retain != nullptr);
+        const std::optional<std::vector<std::int16_t>> flagsOptional =
+            dynamicSpriteFlags != nullptr ? std::optional<std::vector<std::int16_t>>(*dynamicSpriteFlags) : std::nullopt;
+        if (canCacheObject) {
+            cacheKey.Guid = guid;
+            cacheKey.OriginX = origin.X;
+            cacheKey.OriginY = origin.Y;
+            cacheKey.OriginZ = origin.Z;
+            cacheKey.Level = level;
+            cacheKey.Direction = direction;
+            cacheKey.Graphic = graphic;
+            cacheKey.Contained = contained;
+            cacheKey.ShadowHidden = shadowHidden;
+            cacheKey.Lit = litLightSource;
+            cacheKey.SubtileRoom = subtileRoom.value_or(-1);
+            cacheKey.RoomLightByte = shadowLightByte;
+            cacheKey.CameraOrientation = camera.Orientation();
+            cacheKey.SpriteVariant = effectiveSpriteVariant;
+            cacheKey.DynamicShadow = isDynamicShadow;
+            const CachedObjectSprites* cachedObj = kept.ObjectSprites.Find(id);
+            if (cachedObj != nullptr && cachedObj->Key == cacheKey && DynamicFlagsSequenceEqual(cachedObj->DynamicFlags, flagsOptional)) {
+                const auto& cachedSprites = cachedObj->Sprites;
+                bool hasCachedShadow = false;
+                for (const auto& cached : cachedSprites) {
+                    if (cached.FloorShadow) {
+                        hasCachedShadow = true;
+                        break;
+                    }
+                }
+                if (!hasCachedShadow ||
+                    shadowedObjectTiles.insert({level, static_cast<int>(std::floor(origin.X)), static_cast<int>(std::floor(origin.Y))}).second) {
+                    sprites.insert(sprites.end(), cachedSprites.begin(), cachedSprites.end());
+                } else {
+                    for (const auto& cs : cachedSprites) {
+                        sprites.push_back(cs);
+                        if (cs.FloorShadow) {
+                            sprites.back().FloorShadow.reset();
+                            sprites.back().FloorShadowNear.reset();
+                            sprites.back().FloorShadowFar.reset();
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        const std::size_t emitStart = sprites.size();
+        const std::uint16_t baseGraphic = static_cast<std::uint16_t>(entry.Definition[ObjdField::BaseGraphic]);
+        const std::uint16_t selectedGraphic = SelectedGraphic(baseGraphic, graphic);
+        const auto* groupChunk = entry.File->Find(ResourceType::Dgrp, selectedGraphic);
+        if (groupChunk == nullptr) {
+            missingResources.Add("object:" + std::to_string(id) + ":guid:" + Hex8(guid) + ":dgrp:" + std::to_string(selectedGraphic));
+            return;
+        }
+        std::shared_ptr<const DrawGroup> group;
+        try {
+            group = CachedGroup(*entry.File, *groupChunk);
+        } catch (const SimsEngine::Formats::ResourceFormatException&) {
+            missingResources.Add("object:" + std::to_string(id) + ":guid:" + Hex8(guid) + ":dgrp-read:" + std::to_string(selectedGraphic));
+            return;
+        }
+        const DrawGroupImage* image = SelectedImage(*group, direction, camera.Orientation());
+        if (image == nullptr) {
+            missingResources.Add("object:" + std::to_string(id) + ":guid:" + Hex8(guid) + ":image:" + std::to_string(selectedGraphic) + ":direction:" +
+                                 std::to_string(direction) + ":rotation:" + std::to_string(camera.Orientation()));
+            return;
+        }
+        const DrawGroupImage* nearImage = SelectedImage(*group, direction, camera.Orientation(), 3);
+        const DrawGroupImage* farImage = SelectedImage(*group, direction, camera.Orientation(), 1);
+        const auto ReadPart = [&](const DrawGroupSprite& part, bool report) { return ReadDgrpPart(*entry.File, part, id, report ? &missingResources : nullptr); };
+        const auto PartTexture = [&](const DrawGroupSprite& part, const DepthFrame* frame, const IndexedFrame* legacy, int width, int height, int paletteId,
+                                     const std::vector<std::uint8_t>* overrideRgba = nullptr, int stageTag = 0) -> int {
+            const bool doubleAlpha = (part.Flags & 0x10) != 0;
+            const int spriteKey = part.SpriteId | (doubleAlpha ? 0x1000000 : 0) | (stageTag << 25);
+            const SpriteKey key{guid, spriteKey, part.Frame};
+            int existing = 0;
+            if (spriteTextures.TryGetValue(key, existing)) return existing;
+            ByteArray bytes = overrideRgba != nullptr ? std::make_shared<const std::vector<std::uint8_t>>(*overrideRgba)
+                                                      : GetPartRgbaBytes(*entry.File, part, frame, legacy, width, height, paletteId);
+            if (!bytes) return -1;
+            const std::string stageSuffix = stageTag > 0 ? "-f" + std::to_string(stageTag) : "";
+            const std::string baseName = "sprite-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + ".rgba";
+            const std::string name = doubleAlpha && files.ContainsKey(baseName)
+                                         ? "sprite-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + "-a2.rgba"
+                                         : baseName;
+            files.Set(name, bytes);
+            const int texture = static_cast<int>(textures.size());
+            textures.push_back(Texture{name, width, height, "rgba"});
+            spriteTextures.Set(key, texture);
+            return texture;
+        };
+        const auto PartDepth = [&](const DrawGroupSprite& part, const DepthFrame* frame, int width, int height,
+                                   const std::vector<std::uint8_t>* overrideDepth = nullptr, int stageTag = 0, float zoom = 1.f) -> std::optional<int> {
+            if (frame == nullptr) return std::nullopt;
+            const SpriteKey key{guid, part.SpriteId | (stageTag << 25), part.Frame};
+            int existing = 0;
+            if (spriteDepthTextures.TryGetValue(key, existing)) return existing;
+            ByteArray depthBytes = overrideDepth != nullptr ? std::make_shared<const std::vector<std::uint8_t>>(*overrideDepth)
+                                                            : GetPartDepthBytes(*entry.File, part, *frame);
+            if (FanSeasons::IsSnowDrift(guid))
+                depthBytes = std::make_shared<const std::vector<std::uint8_t>>(FanSeasons::LevelSnowDrift(*depthBytes, frame->Alpha, width, height, zoom));
+            const std::string stageSuffix = stageTag > 0 ? "-f" + std::to_string(stageTag) : "";
+            const std::string depthName =
+                "sprite-depth-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + ".depth8";
+            files.Set(depthName, depthBytes);
+            const int depthIndex = static_cast<int>(textures.size());
+            textures.push_back(Texture{depthName, width, height, "depth8"});
+            spriteDepthTextures.Set(key, depthIndex);
+            return depthIndex;
+        };
+        bool emittedAnySprite = false;
+        bool objectEmittedShadow = false;
+        for (std::size_t index = 0; index < image->Sprites.size(); index++) {
+            const DrawGroupSprite& sprite = image->Sprites[index];
+            if (!DynamicSpriteVisible(sprite.SpriteId, entry.Definition[ObjdField::DynamicSpritesBaseId], entry.Definition[ObjdField::NumDynamicSprites],
+                                      dynamicSpriteFlags))
+                continue;
+            const DgrpPart part = ReadPart(sprite, true);
+            const DepthFrame* frame = part.Frame;
+            const IndexedFrame* legacy = part.Legacy;
+            const int width = part.Width, height = part.Height, paletteId = part.PaletteId;
+            if (frame == nullptr && legacy == nullptr) continue;
+            if (!FrameHasPixels(width, height)) continue;
+            const SimsNative::Plugins::PluginObjectSpriteOverride* spriteOverride = nullptr;
+            if (spriteOverrides != nullptr) spriteOverride = spriteOverrides->Find({id, static_cast<int>(index)});
+            const int stageTag = spriteOverride != nullptr ? spriteVariant : 0;
+            const int texture = PartTexture(sprite, frame, legacy, width, height, paletteId, spriteOverride != nullptr ? &spriteOverride->MediumRgba : nullptr, stageTag);
+            if (texture < 0) continue;
+            const std::optional<int> depthTexture =
+                PartDepth(sprite, frame, width, height,
+                          spriteOverride != nullptr && spriteOverride->MediumDepth ? &*spriteOverride->MediumDepth : nullptr, stageTag);
+            const auto [offsetX, offsetY] = RotateCardinalOffset(direction, sprite.Offset2, sprite.Offset3);
+            const Base::Vector3 offset(offsetX, offsetY, sprite.Offset1);
+            const auto point = camera.Project(origin.X + offset.X / 16, origin.Y + offset.Y / 16, origin.Z * 40);
+            // Omit SPR2 frame origin offsets here; DGRP sprite.X/Y already include the part pivot.
+            const int spriteX = static_cast<int>(point.X + static_cast<float>(sprite.X));
+            const int spriteY = static_cast<int>(point.Y - offset.Z / 5 * mediumUnitHeight - static_cast<float>(height) + static_cast<float>(sprite.Y));
+            // DGRP zoom part offsets (other.X/Y) are already in zoom-native pixels.
+            const auto Zoom = [&](const DrawGroupImage* zoomed, float scale, const std::vector<std::uint8_t>* zoomRgbaOverride,
+                                  const std::vector<std::uint8_t>* zoomDepthOverride) -> std::optional<ZoomImage> {
+                if (zoomed == nullptr || index >= zoomed->Sprites.size()) return std::nullopt;
+                if (zoomed->Sprites.size() != image->Sprites.size() && index != 0) return std::nullopt;
+                const DrawGroupSprite& other = zoomed->Sprites[index];
+                if ((other.Flags & 1) != (sprite.Flags & 1)) return std::nullopt;
+                const DgrpPart otherPart = ReadPart(other, false);
+                if (otherPart.Frame == nullptr && otherPart.Legacy == nullptr) return std::nullopt;
+                if ((otherPart.Frame != nullptr) != (frame != nullptr)) return std::nullopt;
+                if (!FrameHasPixels(otherPart.Width, otherPart.Height)) return std::nullopt;
+                const int useStageTag = zoomRgbaOverride != nullptr ? stageTag : 0;
+                const int otherTexture = PartTexture(other, otherPart.Frame, otherPart.Legacy, otherPart.Width, otherPart.Height, otherPart.PaletteId,
+                                                     zoomRgbaOverride, useStageTag);
+                if (otherTexture < 0) return std::nullopt;
+                const std::optional<int> otherDepth = PartDepth(other, otherPart.Frame, otherPart.Width, otherPart.Height, zoomDepthOverride, useStageTag, scale);
+                if (otherDepth.has_value() != depthTexture.has_value()) return std::nullopt;
+                const float zoomedX = static_cast<float>(static_cast<int>(scale * point.X + static_cast<float>(other.X))) / scale;
+                const float zoomedY =
+                    static_cast<float>(static_cast<int>(scale * (point.Y - offset.Z / 5 * mediumUnitHeight) - static_cast<float>(otherPart.Height) +
+                                                        static_cast<float>(other.Y))) /
+                    scale;
+                return ZoomImage{otherTexture, zoomedX - static_cast<float>(spriteX), zoomedY - static_cast<float>(spriteY),
+                                 static_cast<float>(otherPart.Width) / scale, static_cast<float>(otherPart.Height) / scale, otherDepth};
+            };
+            const std::pair<float, float> depth = depthTexture ? SpriteDepth(camera, origin, offset) : std::pair<float, float>{0.f, 0.f};
+            const float sortDepth = camera.DepthOrder(origin.X + offset.X / 16, origin.Y + offset.Y / 16) + 0.001f * origin.Z + (contained ? 0.01f : 0.f);
+            if (traceSpriteGuid != 0 && guid == traceSpriteGuid && tracedSpriteResources.insert({id, selectedGraphic, direction}).second) {
+                std::fprintf(stderr,
+                             "SPRITE_TRACE guid=%08x id=%d graphic=%d dgrp=%d direction=%d camera=%d contained=%d origin=%.9g,%.9g,%.9g "
+                             "rotatedOffset=%.9g,%.9g,%.9g sortDepth=%.9g near=%.9g far=%.9g\n",
+                             guid, id, selectedGraphic, groupChunk->Id, direction, camera.Orientation(), contained ? 1 : 0, origin.X, origin.Y, origin.Z,
+                             offset.X, offset.Y, offset.Z, sortDepth, depth.first, depth.second);
+            }
+            // DGRP flag 0x4 = unlit; BuildModeType 7 = pool attachment (room 65534); house 99 = cloud lot.
+            const bool unlitSprite = (sprite.Flags & 4) != 0 || house == 99 || (litLightSource && entry.Definition[ObjdField::Type] != 8);
+            const std::optional<int> room = unlitSprite ? std::nullopt : effectiveBuildModeType == 7 ? std::optional<int>(65534) : subtileRoom;
+            std::optional<int> shadowId = ShadowId(entry, *shadowParts);
+            if (shadowId) {
+                const int turns = (((direction & 7) / 2) + camera.Orientation()) & 3;
+                shadowId = RotateShadowId(*shadowId, turns);
+            }
+            const std::int16_t shadowBrightness = static_cast<std::int16_t>(entry.Definition[ObjdField::ShadowBrightness]);
+            const bool attachShadow = !emittedAnySprite;
+            emittedAnySprite = true;
+            const auto FloorShadow = [&](int zoom) -> std::optional<ZoomImage> {
+                if (!attachShadow || !shadowId || contained || shadowHidden || entry.Definition[ObjdField::Type] == 2 || entry.Definition[ObjdField::Type] == 9)
+                    return std::nullopt;
+                const float altitude = EntityTransform::StoryBase(level) + (Elevation(origin.X + 0.5f, origin.Y + 0.5f) + Lift(origin.X, origin.Y, level)) / 40.f;
+                auto absolute = FloorShadowAtFn(shadowId, shadowBrightness, shadowLightByte, zoom, origin.X, origin.Y, altitude);
+                if (!absolute) return std::nullopt;
+                absolute->X = absolute->X - static_cast<float>(spriteX);
+                absolute->Y = absolute->Y - static_cast<float>(spriteY);
+                return absolute;
+            };
+            const auto fsMed = FloorShadow(2);
+            const auto fsNear = FloorShadow(3);
+            const auto fsFar = FloorShadow(1);
+            if (fsMed) objectEmittedShadow = true;
+            SceneSprite emitted;
+            emitted.Texture = texture;
+            emitted.X = static_cast<float>(spriteX);
+            emitted.Y = static_cast<float>(spriteY);
+            emitted.Width = width;
+            emitted.Height = height;
+            emitted.Flip = (sprite.Flags & 1) != 0;
+            emitted.ObjectID = id;
+            emitted.Depth = sortDepth;
+            emitted.Layer = 1;
+            emitted.DepthTexture = depthTexture;
+            if (depthTexture) {
+                emitted.DepthNear = depth.first;
+                emitted.DepthFar = depth.second;
+            }
+            emitted.Level = level;
+            emitted.Room = room;
+            emitted.Near = Zoom(nearImage, 2.f, spriteOverride != nullptr && spriteOverride->NearRgba ? &*spriteOverride->NearRgba : nullptr,
+                                spriteOverride != nullptr && spriteOverride->NearDepth ? &*spriteOverride->NearDepth : nullptr);
+            emitted.Far = Zoom(farImage, 0.5f, spriteOverride != nullptr && spriteOverride->FarRgba ? &*spriteOverride->FarRgba : nullptr,
+                               spriteOverride != nullptr && spriteOverride->FarDepth ? &*spriteOverride->FarDepth : nullptr);
+            emitted.Shadow = shadowId;
+            emitted.ShadowBrightness = shadowBrightness;
+            emitted.FloorShadow = fsMed;
+            emitted.FloorShadowNear = fsNear;
+            emitted.FloorShadowFar = fsFar;
+            if (isDynamicShadow) emitted.DynamicShadow = true;
+            sprites.push_back(std::move(emitted));
+        }
+        if (canCacheObject) {
+            CachedObjectSprites cached;
+            cached.Key = cacheKey;
+            if (dynamicSpriteFlags != nullptr && !dynamicSpriteFlags->empty()) cached.DynamicFlags = *dynamicSpriteFlags;
+            cached.Sprites.assign(sprites.begin() + static_cast<std::ptrdiff_t>(emitStart), sprites.end());
+            kept.ObjectSprites.Set(id, std::move(cached));
+        }
+        if (objectEmittedShadow &&
+            !shadowedObjectTiles.insert({level, static_cast<int>(std::floor(origin.X)), static_cast<int>(std::floor(origin.Y))}).second) {
+            for (std::size_t k = emitStart; k < sprites.size(); k++) {
+                if (sprites[k].FloorShadow) {
+                    sprites[k].FloorShadow.reset();
+                    sprites[k].FloorShadowNear.reset();
+                    sprites[k].FloorShadowFar.reset();
+                }
+            }
+        }
+    };
     // @@NEXT-SECTION@@
     (void)animationStart; (void)sequence; (void)updates; (void)directAnimation; (void)hideInteriorPeople; (void)allowPlumbbob;
     (void)authoritativeSelectedPersonId; (void)cachedSpriteVariant; (void)includeVoxelMap; (void)shadowParts; (void)Hidden;
@@ -2415,6 +2768,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     (void)exportedWallJunctionTextures; (void)exportedWallJunctionDepthTextures; (void)exportedWallDepthTextures; (void)exportedWallStripTextures;
     (void)exportedWallSplitTextures; (void)prebuiltRoofGrids; (void)prebuiltRoofCoverage; (void)totalLotStories; (void)cutawayWallPairs;
     (void)cutawayDiagonalTiles; (void)objectStyles; (void)wallObjectKinds; (void)wallObjectIds; (void)savedDoors; (void)wallAdjacentTiles;
+    (void)dynamicShadowIds; (void)prevObjectPositions; (void)EmitObject; (void)nextObjectPositions; (void)useSubTickCache; (void)ResolveSubtileRoom;
     (void)viewLevelWalls; (void)fanGroundKey; (void)stairwellKey; (void)upperFoundation;
     return std::monostate{};
 }
