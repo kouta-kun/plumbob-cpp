@@ -68,6 +68,20 @@ public:
     static std::shared_ptr<AvatarSceneGeometry> For(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
 
     bool HasHandPropMesh(std::uint32_t guid);
+    std::optional<Base::Vector3> HeadPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadPosition); }
+    std::optional<Base::Vector3> HeadAttachmentPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadAttachmentPosition); }
+    std::optional<Base::Vector3> HandPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HandPosition); }
+    std::optional<Base::Vector3> LeftHandPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::LeftHandPosition); }
+    std::optional<Base::Vector3> PelvisPosition(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::PelvisPosition); }
+    std::optional<Base::Vector3> SlotAttachmentPosition(SimsEngine::Simulation::XPerson* person, int hierarchySlot);
+    std::optional<CensorBounds> Censor(SimsEngine::Simulation::XPerson* person);
+    std::optional<Base::Vector3> HeadSeekRegistration(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadSeekRegistration); }
+    std::optional<Base::Vector3> HeadFakeRegistration(SimsEngine::Simulation::XPerson* person) { return Read(person, &PersonGeometryState::HeadFakeRegistration); }
+    void ClearHeadSeekRegistrations(SimsEngine::Simulation::XPerson* person);
+    std::optional<float> RootDirection(SimsEngine::Simulation::XPerson* person);
+    Base::Vector3 RootPosition(SimsEngine::Simulation::XPerson* person);
+    std::optional<Base::Vector3> ResolveAnchorBoneAvatarPosition(SimsEngine::Simulation::XPerson* person, const std::string& boneName);
+    std::optional<std::pair<float, float>> LocomotionStrides(SimsEngine::Simulation::XPerson* person, const std::string& animationName);
     // indicatorKind: 1 = selected (green-to-red by mood), 2 = date (G/B swapped), 3 = celebrity (gold).
     static std::tuple<std::uint8_t, std::uint8_t, std::uint8_t> PlumbobColor(int indicatorKind, int mood);
 
@@ -166,6 +180,11 @@ private:
 
     SkeletonInfo& GetSkeletonInfo(const SimsEngine::Formats::Skeleton& skeleton);
     MeshBindingLayout& GetMeshLayout(const SimsEngine::Formats::Mesh& mesh);
+    template <typename T>
+    std::optional<T> Read(SimsEngine::Simulation::XPerson* person, std::optional<T> PersonGeometryState::*member) {
+        const auto* state = TryStateFor(person);
+        return state != nullptr ? state->*member : std::nullopt;
+    }
     PersonGeometryState& StateFor(SimsEngine::Simulation::XPerson* person) { return personStates_[person]; }
     PersonGeometryState* TryStateFor(SimsEngine::Simulation::XPerson* person);
 
@@ -203,9 +222,27 @@ private:
                                                           const std::vector<std::string>& extensions);
     static std::string NormalizeAppearance(const std::string& name);
 
-    // Slice 2 onward declares its members here.
+    // Slice 2: person state accessors, body strings, head seek, poses, anchors and strides.
+    using Pair = std::pair<std::string, std::string>;
+    struct EffectiveParts {
+        Pair Body, LeftHand, RightHand, Head;
+    };
+    std::optional<std::vector<std::string>> ReadBodyStrings(SimsEngine::Simulation::XPerson* person);
+    Base::Dictionary<std::string, std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> BuildTextureStemMap();
+    void CacheHeadSeekRegistrations(SimsEngine::Simulation::XPerson* person, const SimsEngine::Character::PoseList& pose,
+                                    const SkeletonInfo& skeletonInfo, const std::optional<std::vector<std::string>>& values,
+                                    const Base::Matrix4x4& rootTransform);
+    SimsEngine::Character::PoseList AnimationPose(SimsEngine::Simulation::XPerson* person, const SimsEngine::Formats::Skeleton& skeleton,
+                                                  float subTickAlpha = 0.f);
+    std::optional<Base::Vector3> ResolveAnchorBoneAvatarPositionCore(SimsEngine::Simulation::XPerson* person, const std::string& boneName);
+    std::optional<std::pair<float, float>> LocomotionStridesCore(SimsEngine::Simulation::XPerson* person, const std::string& animationName);
+    const SimsEngine::Formats::Skeleton& SelectSkeleton(const AppearanceSource& body, const std::unordered_set<std::string>& requiredBones,
+                                                        SimsEngine::Simulation::XPerson* person);
+    EffectiveParts ResolveEffectiveParts(SimsEngine::Simulation::XPerson* person, const std::vector<Pair>& parts);
 
-    std::mutex instanceLock_;
+    // Slice 3 onward declares its members here.
+
+    std::recursive_mutex instanceLock_;
     std::string gameRoot_;
     const SimsEngine::Content::ObjectRegistry* registry_;
     SimsEngine::Content::CharacterSearchPath::Pointer skins_;
@@ -229,6 +266,7 @@ private:
     std::unordered_map<const SimsEngine::Formats::Skeleton*, std::unique_ptr<SkeletonInfo>> skeletonInfos_;
     std::unordered_map<const SimsEngine::Formats::Mesh*, std::unique_ptr<MeshBindingLayout>> meshLayouts_;
     std::unordered_map<SimsEngine::Simulation::XPerson*, PersonGeometryState> personStates_;
+    std::map<std::pair<const SimsEngine::Formats::IffFile*, std::uint16_t>, std::vector<std::string>> bodyStringsCache_;
 };
 
 }  // namespace SimsSimulation
