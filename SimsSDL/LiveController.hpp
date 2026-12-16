@@ -110,6 +110,7 @@ private:
     void PieHeadResponse(const Base::Json& message);
 
     void SimulationEvent(const Base::Json& message);
+    void UpdatePanel(const Base::Json& message);
     void ApplyState(const Base::Json& state);
     void ReadDialog(const Base::Json& state);
     void AnswerDialog();
@@ -151,6 +152,7 @@ private:
     int speed_ = 0, lastRunningSpeed_ = 1;
     std::optional<int> chosenSpeed_;  // by --speed or a key
     int selectedSim_ = 0;
+    std::optional<Base::Json> panelState_;  // waiting for the scene
     std::vector<int> simIds_;
     std::map<int, SimPlace> sims_;
     std::string wallMode_ = "down";

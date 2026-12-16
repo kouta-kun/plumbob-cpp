@@ -11,19 +11,6 @@ namespace SimsSDL {
 
 class LiveUI;
 
-// The round corner of the control panel, which the panel's own overlay is to take over (the C# draws it as part of
-// OriginalGameplayOverlay).
-class UniversalBackdropOverlay : public UIOverlay {
-public:
-    explicit UniversalBackdropOverlay(const LiveUI& ui);
-    void Draw(const UIFrame& frame, std::vector<UIDraw>& draws) override;
-    bool Covers(const UIFrame& frame, CGPoint point) const override;
-
-private:
-    const LiveUI& ui_;
-    UIImage image_;
-};
-
 class SpeedControlOverlay : public UIOverlay {
 public:
     explicit SpeedControlOverlay(LiveUI& ui);

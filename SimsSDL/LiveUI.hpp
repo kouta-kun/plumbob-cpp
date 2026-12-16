@@ -10,6 +10,7 @@
 
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/Packs.hpp"
+#include "SimsSDL/UI/OriginalGameplayOverlay.hpp"
 #include "SimsSDL/UI/OriginalUIStrings.hpp"
 #include "SimsSDL/UI/SpeedControlOverlay.hpp"
 #include "SimsSDL/UI/UIOverlay.hpp"
@@ -46,6 +47,12 @@ public:
     std::optional<int> HoveredSpeedControl;
     // Called for a click on the speed control.
     std::function<void(int speed)> SpeedChosen;
+    std::function<void(int sim)> SimChosen;  // a portrait was clicked
+    // What the lot is shown as, for the buttons.
+    std::string WallMode = "down";
+    bool RoofsVisible = false;
+    int ViewLevel = 1;
+    OriginalGameplayOverlay& Gameplay() { return gameplay_; }
 
     // A BMP of the game as a texture; `transparent` keys out magenta. Throws ContentError.
     std::shared_ptr<UITexture> LoadTexture(const std::string& path, bool transparent = false) const;
@@ -74,7 +81,7 @@ private:
     std::optional<double> pausedBannerExpiresAt_;
 
     // Attached to Layers, so they come last.
-    UniversalBackdropOverlay backdrop_;
+    OriginalGameplayOverlay gameplay_;
     SpeedControlOverlay speedControl_;
 };
 

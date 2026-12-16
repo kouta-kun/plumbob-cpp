@@ -57,7 +57,7 @@ LiveUI::LiveUI(const GameContent& content)
       SplashFont(ReadFont(content, "UIGraphics/Fonts/variablesans_18.ffn", Font)),
       PauseFont(ReadPauseFont(content, Strings.PausedText(), MediumFont)),
       pausedBannerTimeoutSeconds_(Strings.PausedTimeoutSeconds()),
-      backdrop_(*this),
+      gameplay_(*this),
       speedControl_(*this) {
     try {
         const auto text = Strings.PausedText();
@@ -69,7 +69,7 @@ LiveUI::LiveUI(const GameContent& content)
     } catch (const std::exception&) {
         pausedBanner_ = {};
     }
-    Layers.Attach(UILayer::Panel, backdrop_);
+    Layers.Attach(UILayer::Panel, gameplay_);
     Layers.Attach(UILayer::Controls, speedControl_);
 }
 

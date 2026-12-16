@@ -7,20 +7,6 @@
 
 namespace SimsSDL {
 
-UniversalBackdropOverlay::UniversalBackdropOverlay(const LiveUI& ui) : ui_(ui) {
-    const SimsTarga targa(ui.Content.Read("UIGraphics/cpanel/Backgrounds/UniversalBack.tga"));
-    image_ = CreateImage(targa.Width(), targa.Height(), targa.Rgba());
-}
-
-void UniversalBackdropOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws) {
-    const double top = frame.Logical().Height - 150.0;
-    Append(draws, {image_, {0, top - 33, 220, 183}}, frame.Scale);
-}
-
-bool UniversalBackdropOverlay::Covers(const UIFrame& frame, CGPoint point) const {
-    return CGRect{0, frame.Logical().Height - 183, 220, 183}.Contains(frame.Local(point));
-}
-
 SpeedControlOverlay::SpeedControlOverlay(LiveUI& ui) : ui_(ui) {
     for (std::size_t i = 0; i < textures_.size(); i++)
         textures_[i] = ui.LoadTexture(std::string(OriginalSpeedControl::All[i].Asset), true);

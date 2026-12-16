@@ -45,6 +45,9 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
     ui_.SpeedChosen = [this](int speed) {
         if (!blockingDialog_) SendSpeed(speed == 0 && speed_ == 0 ? lastRunningSpeed_ : speed);
     };
+    ui_.SimChosen = [this](int id) {
+        if (!blockingDialog_) SelectSim(id, true);
+    };
     chosenSpeed_ = options_.Speed;
     bridge_.Start(options_.Game, options_.House);
 }
@@ -179,6 +182,25 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     sceneRevision_ = revision;
     renderer_.SetSceneRevision(revision);
     if (revision > 0) bridge_.Send("sceneAck", Base::Json::Object({{"revision", revision}}));
+}
+
+// The images a state names are beside the scene, so nothing is shown before the first one is loaded.
+void LiveController::UpdatePanel(const Base::Json& message) {
+    if (!renderer_.Scene()) {
+        if (const auto* state = message.Find("state"); state && state->Find("sims")) panelState_ = *state;
+        return;
+    }
+    const Base::Json* found = nullptr;
+    for (const char* name : {"state", "result"})
+        if (const auto* state = message.Find(name); state && state->Find("sims") && state->Find("hours")) found = state;
+    if (!found && panelState_) found = &*panelState_;
+    if (!found) return;
+    try {
+        ui_.Gameplay().Update(GameplayPanelState::FromJson(*found), renderer_.SceneRoot());
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Control panel: %s\n", error.what());
+    }
+    panelState_.reset();
 }
 
 // --- requests ----------------------------------------------------------------------------------------------------
@@ -451,7 +473,13 @@ void LiveController::Tick(Base::Vector2 canvas) {
     closedPies_.clear();
     if (pie_) pie_->TickDeadzoneRotation();
     RequestPieHead();
-    for (const auto& message : bridge_.Poll()) SimulationEvent(message);
+    for (const auto& message : bridge_.Poll()) {
+        SimulationEvent(message);
+        UpdatePanel(message);
+    }
+    ui_.WallMode = wallMode_;
+    ui_.RoofsVisible = RoofsVisible();
+    ui_.ViewLevel = ViewLevel();
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
