@@ -33,11 +33,11 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 2 | 2D drawing over the lot, UI skeleton, mouse routing | 1 | 2 | done |
 | 3 | Dialog and personality data, message layout | none | 2 | done |
 | 4 | Control panel data and layouts | none | 1 | done |
-| 5 | Catalog and placement data | none | 3 | |
+| 5 | Catalog and placement data | none | 3 | done |
 | 6 | Build brushes, terrain and wallpaper requests | none | 5 | |
 | 7 | Dialogs on screen | 2, 3 | 3 | done |
-| 8 | Control panel drawing | 2, 4 | 4 | partly: needs subpanel only |
-| 9 | Panel clicks and tooltips | 8 | 5 | partly: cancel action, zoom, rotate, wall and storey buttons; no tabs or tooltips |
+| 8 | Control panel drawing | 2, 4 | 4 | done |
+| 9 | Panel clicks and tooltips | 8 | 5 | done except: centring by right click on a portrait, panel minimize, queue fly animation |
 | 10 | Pie menu, left click, cursors | 2 | 4 | done |
 | 11 | Placement ghost, grid, object previews | 5 | 6 | |
 | 12 | Buy mode | 9, 11 | 7 | |
