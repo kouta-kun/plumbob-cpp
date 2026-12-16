@@ -55,19 +55,31 @@ scene compared has no visible roofs, basement or translucent avatar, so that dra
 
 Start stage 2 with `LotSurroundings`, then the window.
 
+## Lot enhancements
+
+More than 2 stories and basements are not in the original game and are gated off
+(`LotGeometry::LotEnhancements`). Do not port their floor selector or basement mode. Lots that already have them
+still load.
+
+## Audio
+
+The first build has no audio: skip `SDLAudioPlayer` and MP3 in stage 4 and add them afterwards.
+
 ## Findings for later stages
 
 From reading the C# source only; nothing here was run.
 
 - Stage 4, HD off: most screens have a bitmap path, but these draw with the vector kit or code with no or partial
-  fallback: the floor selector for more than 2 stories or a basement (`LiveUI.cs`, the one that matters for play),
+  fallback: the floor selector for more than 2 stories or a basement (not needed: gated off, see below),
   saves chooser chrome, build foundation and roof controls (`RoofShapeIconArt`), options steppers and value wells,
   neighborhood banner bar and its Mods/Neighborhoods buttons, buy mode plugin category icon. These need
   replacement bitmap or plain drawing. The reference for comparison is the C# client with sharp text off (it
   defaults to on). Many constructors build vector images even when unused; drop those calls.
 - Stage 4, MP3: the C++ engine has no MP3 decoder (XA and UTK are ported). C# uses NLayer, with streaming for long
-  tracks (`SDLAudioPlayer.cs`). Suggested: vendor minimp3 (check its licence when fetching); libmpg123 is installed
-  here if vendoring is unwanted.
+  tracks (`SDLAudioPlayer.cs`). Targets include PS2, Dreamcast and big-endian PowerPC, so put it behind a small
+  decoder interface. From a web survey (2026-12-16): start with minimp3 or its wrapper dr_mp3 (float, CC0 /
+  public domain, no published port to those consoles found) and time it on the hardware; libmad is fixed point
+  with PS2 and GameCube/Wii ports but is GPLv2+; Helix does not build on MIPS, SH or PPC as forked.
 - Stage 6, fonts: `TrueTypeFont.cs` does cmap 4/12, composite glyphs, `kern` format 0, an 8-sample rasterizer with
   its own gamma, and no hinting; bold "erode" and bitmap fallback matter to the look. Porting it (about 1,000
   lines) keeps the output; `stb_truetype` needs that logic around it and rasterizes differently.

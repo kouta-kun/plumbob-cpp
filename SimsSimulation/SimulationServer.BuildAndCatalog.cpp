@@ -1757,6 +1757,18 @@ Json SimulationServer::ArchitectureCommand(const Json& request) {
         const auto floor = request.Find("pattern") != nullptr ? number("pattern") : DefaultBasementFloor(basementFloors);
         if (!basementFloors.Contains(floor) || floor <= 0 || floor >= 65534)
             throw Base::ArgumentException("Unsupported basement floor pattern");
+        // Filling an old basement back in stays possible.
+        if (!LotGeometry::LotEnhancements && command == "BASEMENT_RECT") {
+            auto reply = Json::Object({{"applied", false},
+                                       {"command", command},
+                                       {"charge", 0},
+                                       {"refused", "disabled"},
+                                       {"lowers", false}});
+            if (foundationQuoteOnly) return reply;
+            reply = outcome(false, false, 0, false);
+            reply.Set("refused", "disabled");
+            return finish(std::move(reply));
+        }
         QuotingFamilyBudget quoting(*budget);
         SimsEngine::Simulation::IFamilyBudget& funds =
             foundationQuoteOnly ? static_cast<SimsEngine::Simulation::IFamilyBudget&>(quoting) : *budget;

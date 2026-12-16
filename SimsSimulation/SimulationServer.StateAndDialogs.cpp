@@ -1084,7 +1084,7 @@ int SimulationServer::BuiltStories() const {
 int SimulationServer::BuildableStories() const {
     if (!lot) return 1;
     const auto built = BuiltStories();
-    if (built >= LotGeometry::MaxAboveGroundStories) return built;
+    if (built >= (LotGeometry::LotEnhancements ? LotGeometry::MaxAboveGroundStories : 2)) return built;
     // EffectiveLotTiles only fills its cache.
     const auto tiles = const_cast<SimulationServer*>(this)->EffectiveLotTiles(*lot, world);
     return tiles.HasAnyBuildableTile(built + 1) ? built + 1 : built;

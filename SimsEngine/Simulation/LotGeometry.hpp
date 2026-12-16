@@ -13,6 +13,9 @@ public:
     static constexpr int MaxSupportedStories = 16;
     static constexpr int BasementLevel = MaxSupportedStories;
     static constexpr int MaxAboveGroundStories = MaxSupportedStories - 1;
+    // The C# engine adds more than two stories and basements, which the original game does not have. Off: none can
+    // be built. Lots that already have them still load.
+    static constexpr bool LotEnhancements = false;
     static constexpr int NoLevel = MaxSupportedStories + 1;
 
     static bool IsBasement(int level);
