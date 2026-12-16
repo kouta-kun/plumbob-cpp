@@ -27,16 +27,31 @@ coordinator merges both into `cpp-port` before the next pair starts.
 
 ## Tasks
 
-| # | Batch | Task | Status |
-|---|---|---|---|
-| A | 1 | Interface foundation: bitmaps and FFN fonts, game strings, 2D drawing over the lot, `LiveUI` skeleton with mouse routing, drawn dialogs | |
-| B | 1 | Logic without drawing: dialog, personality, gameplay panel, catalog and placement models, UI layouts, build brushes, terrain and wallpaper requests, with tests | |
-| C | 2 | Gameplay panel: the original control panel, speed and view controls, needs, portraits, queue | |
-| D | 2 | Pie menu, left click, head preview, cursors | |
-| E | 3 | Buy mode: catalog, popups, object preview, placement ghost and grid | |
-| F | 3 | Build mode: tools, brushes, walls, floors, wallpaper, terrain, roofs | |
-| G | 4 | Neighborhood screen and moving between lots; starting without `--house` | |
-| H | 4 | Options, saves and the save manager, help, budget report, install locator | |
-| I | 5 | Families: picker, household creation, outfits | |
-| J | 5 | Audio: `SDLAudioPlayer`, the MP3 decoder behind a small interface | |
-| K | 6 | Camera and photo album, cheat console, phone chooser, anything left over | |
+| # | Block | Needs | Batch | Status |
+|---|---|---|---|---|
+| 1 | Bitmaps, fonts, game strings | none | 1 | |
+| 2 | 2D drawing over the lot, UI skeleton, mouse routing | 1 | 2 | |
+| 3 | Dialog and personality data, message layout | none | 2 | |
+| 4 | Control panel data and layouts | none | 1 | |
+| 5 | Catalog and placement data | none | 3 | |
+| 6 | Build brushes, terrain and wallpaper requests | none | 5 | |
+| 7 | Dialogs on screen | 2, 3 | 3 | |
+| 8 | Control panel drawing | 2, 4 | 4 | |
+| 9 | Panel clicks and tooltips | 8 | 5 | |
+| 10 | Pie menu, left click, cursors | 2 | 4 | |
+| 11 | Placement ghost, grid, object previews | 5 | 6 | |
+| 12 | Buy mode | 9, 11 | 7 | |
+| 13 | Walls, floors, wallpaper | 6, 12 | 8+ | |
+| 14 | Terrain, pools, roofs, foundations | 13 | 8+ | |
+| 15 | Neighborhood screen, opening a house | 2 | 6 | |
+| 16 | Move in, evict, bulldoze, import | 15 | 8+ | |
+| 17 | Save logic | none | 7 | |
+| 18 | Save screen | 2, 17 | 8+ | |
+| 19 | Options panel | 9 | 8+ | |
+| 20 | Help, budget, credits | 2 | 8+ | |
+| 21 | Family picker | 15 | 8+ | |
+| 22 | Household creation | 21 | 8+ | |
+| 23 | Outfits and previews | 11, 22 | 8+ | |
+| 24 | Camera and photo album | 2 | 8+ | |
+| 25 | Cheat console, phone chooser, install locator | 2 | 8+ | |
+| 26 | Audio with an MP3 decoder (not scheduled: the first build may skip it) | none | - | |
