@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+
+#include "SimsSDL/Core/GeometryAndJsonPrimitives.hpp"
 
 namespace SimsSDL {
 
@@ -36,7 +39,110 @@ const std::array<std::uint8_t, 4096>& LinearToSrgb() {
     return table;
 }
 
+std::uint8_t EncodeSrgb(float linearValue) {
+    const float clamped = std::clamp(linearValue, 0.0f, 1.0f);
+    return LinearToSrgb()[static_cast<std::size_t>(std::clamp(static_cast<int>(clamped * 4095.0f + 0.5f), 0, 4095))];
+}
+
 }  // namespace
+
+Base::Bytes SpritePixels::PremultipliedSRGB(const Base::Bytes& pixels, bool decontaminateEdges, int width, int height) {
+    if (pixels.size() % 4 != 0) throw ContentError("RGBA pixel data is not aligned");
+    const auto& linear = SrgbToLinear();
+    Base::Bytes output = pixels;
+    bool hasSemiTransparent = false, hasOpaque = false;
+    for (std::size_t offset = 0; offset < output.size(); offset += 4) {
+        const auto alpha = output[offset + 3];
+        if (alpha == 0)
+            output[offset] = output[offset + 1] = output[offset + 2] = 0;
+        else if (alpha >= 248)
+            hasOpaque = true;
+        else
+            hasSemiTransparent = true;
+    }
+
+    const auto pixelCount = pixels.size() / 4;
+    const bool canDecontaminate = decontaminateEdges && hasSemiTransparent && hasOpaque && width > 1 && height > 1 &&
+                                  static_cast<long long>(width) * height == static_cast<long long>(pixelCount);
+    if (!canDecontaminate) {
+        for (std::size_t offset = 0; offset < output.size(); offset += 4) {
+            const auto alpha = output[offset + 3];
+            if (alpha == 0 || alpha == 255) continue;
+            const float alphaScale = static_cast<float>(alpha) * (1.0f / 255.0f);
+            for (std::size_t c = 0; c < 3; c++) output[offset + c] = EncodeSrgb(linear[output[offset + c]] * alphaScale);
+        }
+        return output;
+    }
+
+    const Base::Bytes source = output;
+    const auto at = [width](int x, int y) { return static_cast<std::size_t>(y * width + x); };
+    const auto partial = [&](std::size_t index) {
+        const auto a = source[index * 4 + 3];
+        return a != 0 && a < 248;
+    };
+    // 1: partly transparent and next to the outside; 2: partly transparent and next to a 1.
+    Base::Bytes fringe(pixelCount);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            if (!partial(at(x, y))) continue;
+            bool exterior = x == 0 || y == 0 || x == width - 1 || y == height - 1;
+            for (int dy = -1; dy <= 1 && !exterior; dy++)
+                for (int dx = -1; dx <= 1 && !exterior; dx++)
+                    exterior = (dx != 0 || dy != 0) && source[at(x + dx, y + dy) * 4 + 3] <= 8;
+            if (exterior) fringe[at(x, y)] = 1;
+        }
+    }
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            if (fringe[at(x, y)] != 0 || !partial(at(x, y))) continue;
+            bool found = false;
+            for (int ny = std::max(0, y - 1); ny <= std::min(height - 1, y + 1) && !found; ny++)
+                for (int nx = std::max(0, x - 1); nx <= std::min(width - 1, x + 1) && !found; nx++)
+                    found = fringe[at(nx, ny)] == 1;
+            if (found) fringe[at(x, y)] = 2;
+        }
+    }
+
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            const auto offset = at(x, y) * 4;
+            const auto alpha = source[offset + 3];
+            if (alpha == 0 || alpha == 255) continue;
+            const float alphaScale = static_cast<float>(alpha) * (1.0f / 255.0f);
+            if (fringe[at(x, y)] != 0) {
+                const auto sr = source[offset], sg = source[offset + 1], sb = source[offset + 2];
+                const bool foliage = sg > sr + 6 && sg > sb + 6;
+                float sumR = 0, sumG = 0, sumB = 0, weightSum = 0;
+                for (int radius = 1; radius <= 3 && weightSum == 0; radius++) {
+                    for (int ny = std::max(0, y - radius); ny <= std::min(height - 1, y + radius); ny++) {
+                        const int dy = ny - y;
+                        for (int nx = std::max(0, x - radius); nx <= std::min(width - 1, x + radius); nx++) {
+                            const int dx = nx - x;
+                            if (std::max(std::abs(dx), std::abs(dy)) != radius) continue;
+                            const auto n = at(nx, ny) * 4;
+                            if (source[n + 3] < 248) continue;
+                            if (foliage && source[n + 1] <= source[n] + 2) continue;
+                            const float w = 1.0f / static_cast<float>(dx * dx + dy * dy);
+                            sumR += linear[source[n]] * w;
+                            sumG += linear[source[n + 1]] * w;
+                            sumB += linear[source[n + 2]] * w;
+                            weightSum += w;
+                        }
+                    }
+                }
+                if (weightSum > 0) {
+                    const float invWeight = alphaScale / weightSum;
+                    output[offset] = EncodeSrgb(sumR * invWeight);
+                    output[offset + 1] = EncodeSrgb(sumG * invWeight);
+                    output[offset + 2] = EncodeSrgb(sumB * invWeight);
+                    continue;
+                }
+            }
+            for (std::size_t c = 0; c < 3; c++) output[offset + c] = EncodeSrgb(linear[source[offset + c]] * alphaScale);
+        }
+    }
+    return output;
+}
 
 // The odd last column is clamped like the odd last row, which covers both of the C# loops.
 Base::Bytes SpritePixels::DownsamplePremultipliedSrgbBox(const Base::Bytes& src, int srcWidth, int srcHeight) {

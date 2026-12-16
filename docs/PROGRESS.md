@@ -159,7 +159,7 @@ in-process over a JSON line channel, so the server is on the critical path.
 - [x] Gate for phase 2: `serve_gate.sh`; 0 of 76 requests differ (one house, 5; edits, roofs, save/load, scene files).
   Not exercised yet: travel/neighborhood ops, households and move-in, outfits, cheats, `stream`/direct animation,
   `--serve-audio`, `--export-neighborhood`, other houses; move/sell only as a refusal both sides give.
-- [ ] Phase 3: SimsSDL client (platform, input, audio, SDL_GPU renderer, UI, live controller). Give the user a Planned in `docs/CLIENT-PLAN.md`; not started (usage limits, 2026-12-16).
+- [ ] Phase 3: SimsSDL client (platform, input, audio, SDL_GPU renderer, UI, live controller). Give the user a Planned in `docs/CLIENT-PLAN.md`; stage 1 of 6 (still picture of a lot) done 2026-12-16, see its Status section.
   Linux build as soon as anything is visible.
 - [ ] Later: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility), authoring and audit tools
   (OutfitMesh, ObjectAuthor, AnimationAuthor, OutfitAuthor, sweeper, census, TSO tools), missing C# tests, Clang and

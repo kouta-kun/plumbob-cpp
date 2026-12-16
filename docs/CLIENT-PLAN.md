@@ -41,11 +41,33 @@ HD vector interface and sharp text (`SvgIconRenderer`, `SimsVectorUiKit*`, `Vect
 (2026-12-16) to leave it out, because the target platforms have neither the resolution nor the compute for it. The
 original bitmaps are used.
 
-## To check at the start of the stage concerned
+## Status (2026-12-16)
 
-- Stage 1: that the C# `--scene` mode works on a lot exported by the current server (it is the reference picture).
-- Stage 4: that every screen has a bitmap path when the HD interface is off; some may draw with the vector kit
-  unconditionally, and those parts then have to be ported.
-- Stage 4: whether the engine's audio decoding covers MP3 (C# uses NLayer); if not, vendor a small decoder.
-- Stage 6: whether `TrueTypeFont.cs` is worth porting or `stb_truetype` does the job (decide in stage 4 if text
-  needs it there).
+Stage 1 is done. `build-release/SimsSDL --scene <dir/scene.json> --png out.png` draws the lot. Against the C#
+client on one exported lot the pixels are identical at medium and near zoom, also with `--no-lighting` and
+`--no-ambient`. At `--zoom far --scale 1` 99.67% of the pixels the C++ client draws match, and the neighbouring
+terrain is missing.
+
+Moved from stage 1 to stage 2: the surroundings (`Core/LotSurroundings.cs`), the sprite atlas (a single frame never
+uses it), censor boxes, placement grids and ghosts. Also not ported from `GPU.cs`: shader hot reload, plugin
+pipelines, pipeline pre-warming, the upload buffer pool, texture sharing by content, Direct3D and Metal. The tested
+scene has no censor boxes, buried basement or translucent avatar that was checked for separately.
+
+Start stage 2 with `LotSurroundings`, then the window.
+
+## Findings for later stages
+
+From reading the C# source only; nothing here was run.
+
+- Stage 4, HD off: most screens have a bitmap path, but these draw with the vector kit or code with no or partial
+  fallback: the floor selector for more than 2 stories or a basement (`LiveUI.cs`, the one that matters for play),
+  saves chooser chrome, build foundation and roof controls (`RoofShapeIconArt`), options steppers and value wells,
+  neighborhood banner bar and its Mods/Neighborhoods buttons, buy mode plugin category icon. These need
+  replacement bitmap or plain drawing. The reference for comparison is the C# client with sharp text off (it
+  defaults to on). Many constructors build vector images even when unused; drop those calls.
+- Stage 4, MP3: the C++ engine has no MP3 decoder (XA and UTK are ported). C# uses NLayer, with streaming for long
+  tracks (`SDLAudioPlayer.cs`). Suggested: vendor minimp3 (check its licence when fetching); libmpg123 is installed
+  here if vendoring is unwanted.
+- Stage 6, fonts: `TrueTypeFont.cs` does cmap 4/12, composite glyphs, `kern` format 0, an 8-sample rasterizer with
+  its own gamma, and no hinting; bold "erode" and bitmap fallback matter to the look. Porting it (about 1,000
+  lines) keeps the output; `stb_truetype` needs that logic around it and rasterizes differently.

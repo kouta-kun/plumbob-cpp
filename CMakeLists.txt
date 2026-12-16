@@ -61,6 +61,8 @@ if(SDL3_FOUND)
   target_link_libraries(sims_sdl PUBLIC sims_simulation SDL3::SDL3)
   target_compile_definitions(sims_sdl PRIVATE
     SIMS_SDL_SOURCE_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders")
+  add_executable(SimsSDL SimsSDL/Program.cpp)
+  target_link_libraries(SimsSDL PRIVATE sims_sdl)
 endif()
 
 add_executable(SimsSimulation SimsSimulation/Program.cpp)
