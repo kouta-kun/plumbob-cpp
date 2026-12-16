@@ -50,8 +50,8 @@ terrain is missing.
 
 Moved from stage 1 to stage 2: the surroundings (`Core/LotSurroundings.cs`), the sprite atlas (a single frame never
 uses it), censor boxes, placement grids and ghosts. Also not ported from `GPU.cs`: shader hot reload, plugin
-pipelines, pipeline pre-warming, the upload buffer pool, texture sharing by content, Direct3D and Metal. The tested
-scene has no censor boxes, buried basement or translucent avatar that was checked for separately.
+pipelines, pipeline pre-warming, the upload buffer pool, texture sharing by content, Direct3D and Metal. The one
+scene compared has no visible roofs, basement or translucent avatar, so that drawing code is untested.
 
 Start stage 2 with `LotSurroundings`, then the window.
 
