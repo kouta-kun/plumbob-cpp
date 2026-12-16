@@ -80,5 +80,15 @@ if [[ -n "$game" ]]; then
     status=1
   fi
   rm -rf "$out/session-csharp" "$out/session-cpp"
+  # Uses the names the sound run wrote.
+  dotnet "$oracle" audio "$game" "$out/audio-csharp" "$out/sound.names" >"$out/audio.csharp"
+  "$build/sims_dump" audio "$game" "$out/audio-cpp" "$out/sound.names" >"$out/audio.cpp"
+  if cmp -s "$out/audio.csharp" "$out/audio.cpp"; then
+    echo "audio: identical ($(wc -l <"$out/audio.cpp") lines)"
+  else
+    echo "audio: DIFFERENT, see $out/audio.{csharp,cpp}"
+    status=1
+  fi
+  rm -rf "$out/audio-csharp" "$out/audio-cpp"
 fi
 exit $status

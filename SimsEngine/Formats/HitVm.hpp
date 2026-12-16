@@ -78,6 +78,9 @@ public:
     HitVm(const HitVm&) = delete;
     HitVm& operator=(const HitVm&) = delete;
 
+    // For the comparison with the C#, which swaps its private Random for a seeded one.
+    void Reseed(std::int32_t seed) { *rng_ = Random(seed); }
+
     int GetGlobalRegister(int reg) const;
 
     void SetGlobalRegister(int reg, int value);

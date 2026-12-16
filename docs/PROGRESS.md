@@ -135,10 +135,12 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 
 ## Pending (in order)
 Milestone 1 (user, 2026-12-16): get as much of the game running as possible. The plugin host is stubbed (always "no
-plugins"; run the C# side without plugins when comparing) and ported later. The SDL client runs `SimulationServer`
+plugins"; run the C# side without plugins when comparing) and ported later. Exact 1:1 behaviour is not required
+(user, 2026-12-16): do not chase small timing or voice-handling differences. The SDL client runs `SimulationServer`
 in-process over a JSON line channel, so the server is on the critical path.
 - [x] SimsSimulation: PanelImages (`panels` oracle mode).
-- [ ] SimsSimulation: RuntimeAdapters, ProfileBootstrap.
+- [x] SimsSimulation: RuntimeAdapters (`audio` oracle mode; `Tick` not compared, it runs on the wall clock).
+- [ ] SimsSimulation: ProfileBootstrap.
 - [ ] SimsSimulation: NeighborhoodEdits, NeighborhoodExport, WorldBootstrap.
 - [ ] SimsSimulation: the server (SimulationServer partials, InputWaiter, FrontendAudioServer), with plugin stubs.
 - [ ] Gate for phase 2: `serve-replay` oracle mode; JSON responses match the C# server.
