@@ -104,6 +104,11 @@ file(GLOB_RECURSE SIMS_TEST_SOURCES CONFIGURE_DEPENDS SimsEngine.Tests/*.cpp)
 add_executable(sims_tests ${SIMS_TEST_SOURCES})
 target_link_libraries(sims_tests PRIVATE sims_sdl_content sims_simulation sims_engine)
 target_include_directories(sims_tests SYSTEM PRIVATE third_party/doctest)
+# The client's tests need its library.
+if(SDL3_FOUND)
+  target_link_libraries(sims_tests PRIVATE sims_sdl)
+  target_compile_definitions(sims_tests PRIVATE SIMS_SDL_TESTS)
+endif()
 # doctest includes <ciso646>, which libstdc++ 16 flags in C++20.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(sims_tests PRIVATE "-Wno-error=#warnings")
