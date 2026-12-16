@@ -394,8 +394,23 @@ private:
     };
     using HistoryStack = std::vector<std::unique_ptr<BuildHistoryEntry>>;  // back() is the top
 
-    class QuotingFamilyBudget;
-    class UnconstrainedFamilyBudget;
+    // Passes reads through and drops charges (foundation quotes).
+    class QuotingFamilyBudget : public SimsEngine::Simulation::IFamilyBudget {
+    public:
+        explicit QuotingFamilyBudget(SimsEngine::Simulation::IFamilyBudget& funds) : funds_(&funds) {}
+        int ReadFamilyBudget() override { return funds_->ReadFamilyBudget(); }
+        void AlterFamilyBudget(int, int) override {}
+        void AdvanceBudgetDay() override {}
+
+    private:
+        SimsEngine::Simulation::IFamilyBudget* funds_;
+    };
+    class UnconstrainedFamilyBudget : public SimsEngine::Simulation::IFamilyBudget {
+    public:
+        int ReadFamilyBudget() override { return INT32_MAX / 2; }
+        void AlterFamilyBudget(int, int) override {}
+        void AdvanceBudgetDay() override {}
+    };
 
     XObject* BuyObject(const Json& request, int& catalogPrice);
     Json SellObject(const Json& request);
@@ -451,6 +466,12 @@ private:
     SimsEngine::World::DrawnRoof ReadRoofRectangle(const Json& value, std::optional<SimsEngine::World::RoofShape> fixedShape);
     Json ArchitectureHistory(bool undo);
     Json ArchitectureBatch(const Json& request);
+    static std::pair<int, std::optional<Base::Dictionary<std::uint16_t, std::string>>> ResolveDynamicLotMaterial(
+        const SimsEngine::Formats::IffFile& currentLot, SimsEngine::Formats::ResourceType mapType, int requestedPattern,
+        const std::vector<SimsEngine::World::DynamicMaterialEntry>& catalogEntries,
+        const std::function<void(int)>& ensureDynamicPrice);
+    void PushArchitectureEdit(const FilePointer& before, const FilePointer& after, int charge);
+    void ApplyArchitectureLot(const FilePointer& updated);
     Json ArchitectureCommand(const Json& request);
     Json MoveObject(const Json& request);
     Json PreviewObject(const Json& request, bool cursor = false);
@@ -619,7 +640,7 @@ private:
     std::optional<RoofSelectionLotCache> roofSelectionLot;
     struct RoofCoverageCache {
         FilePointer Lot;
-        std::map<int, SimsEngine::World::LotRoofCoverage> Levels;
+        std::map<int, std::shared_ptr<SimsEngine::World::LotRoofCoverage>> Levels;
     };
     std::optional<RoofCoverageCache> roofCoverage;
     std::map<std::uint32_t, std::optional<std::pair<int, int>>> dormerWindowSizes;
