@@ -1,6 +1,7 @@
 #pragma once
 
-// OriginalPieOverlay.cs, with the part of LiveUI.Draws that draws it. The head in the middle is not here yet.
+// OriginalPieOverlay.cs, with the part of LiveUI.Draws that draws it. The head in the middle is the one the server
+// renders; the sprite of the gameplay panel is not used.
 #include <functional>
 #include <optional>
 #include <string>
@@ -28,6 +29,11 @@ public:
     std::function<bool(std::uint32_t key)> KeyPressed;
 
     CGPoint Anchor() const { return anchor_; }
+    // Yaw and pitch of the Sim's head in degrees, which follows the pointer.
+    Base::Vector2 HeadOrientation() const { return headOrientation_; }
+    // Turns the head back to the middle while the pointer rests there. True if it moved.
+    bool TickDeadzoneRotation();
+    std::optional<UIImage> Head;
     // Where the labels are centred, once Prepare has been called.
     std::optional<CGPoint> Center() const;
     void Prepare(const UIFrame& frame);
@@ -66,6 +72,9 @@ private:
     CGPoint rootAnchor_, anchor_;
     std::vector<int> path_;
     int pageOffset_ = 0, currentLevelCount_ = 0;
+    Base::Vector2 headOrientation_{0, 8};
+    double deadzoneAngle_ = 0;
+    bool hadHighlightedSpoke_ = false, cursorInDeadzone_ = true;
 };
 
 }  // namespace SimsSDL

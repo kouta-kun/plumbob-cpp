@@ -129,6 +129,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
 
     if (pendingMenu_ && type == "response" && Text(message, "id") == pendingMenu_->Id) MenuResponse(message);
     if (pie_ && pie_->SelectedSim != selectedSim_) DismissMenu();
+    if (!pendingHeadId_.empty() && type == "response" && Text(message, "id") == pendingHeadId_) PieHeadResponse(message);
 
     // The server writes the changed scene before it answers, so by now it has been loaded.
     if (const auto id = Text(message, "id"); !id.empty() && type == "response") {
@@ -424,6 +425,8 @@ void LiveController::RightUp(Base::Vector2 point) {
 void LiveController::Tick(Base::Vector2 canvas) {
     canvas_ = canvas;
     closedPies_.clear();
+    if (pie_) pie_->TickDeadzoneRotation();
+    RequestPieHead();
     for (const auto& message : bridge_.Poll()) SimulationEvent(message);
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();

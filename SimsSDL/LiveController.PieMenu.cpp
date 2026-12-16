@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "Base/Base64.hpp"
 #include "SimsSDL/LiveController.hpp"
 
 namespace SimsSDL {
@@ -45,6 +46,7 @@ void LiveController::MenuResponse(const Base::Json& message) {
         std::fprintf(stderr, "Interaction menu: %s\n", error.what());
         return;
     }
+    headFor_ = {};
     menuTile_ = request.Tile;
     menuLevel_ = request.Level;
     pie_->Pressed = [this](CGPoint point) { ChooseFromMenu(point); };
@@ -115,6 +117,37 @@ bool LiveController::MenuKey(SDL_Keycode key) {
         if (pointer_) pie_->Hover(MenuFrame(), {pointer_->X, pointer_->Y});
     }
     return true;
+}
+
+// The server renders the head; one request at a time, for where it looks now.
+void LiveController::RequestPieHead() {
+    if (!pie_ || !pendingHeadId_.empty()) return;
+    const auto look = pie_->HeadOrientation();
+    const std::pair<const OriginalPieOverlay*, Base::Vector2> wanted{
+        pie_.get(), {std::round(look.X * 2) / 2, std::round(look.Y * 2) / 2}};
+    if (wanted.first == headFor_.first && wanted.second.X == headFor_.second.X && wanted.second.Y == headFor_.second.Y)
+        return;
+    headFor_ = wanted;
+    pendingHeadId_ = bridge_.Send("pieHeadPreview",
+                                  Base::Json::Object({{"yaw", wanted.second.X}, {"pitch", wanted.second.Y}}));
+}
+
+void LiveController::PieHeadResponse(const Base::Json& message) {
+    pendingHeadId_.clear();
+    const auto* result = message.Find("result");
+    if (!pie_ || headFor_.first != pie_.get() || !result || !result->IsObject()) return;
+    const auto* width = result->Find("width");
+    const auto* height = result->Find("height");
+    const auto* pixels = result->Find("pixels");
+    if (!width || !height || !pixels || !pixels->IsString()) return;
+    const int w = width->TryInt32().value_or(0), h = height->TryInt32().value_or(0);
+    if (w < 1 || w > 256 || h < 1 || h > 256) return;
+    try {
+        const auto bytes = Base::FromBase64(pixels->GetString());
+        if (bytes.size() == static_cast<std::size_t>(w * h * 4)) pie_->Head = CreateImage(w, h, bytes);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Pie head preview: %s\n", error.what());
+    }
 }
 
 std::optional<Base::Vector2> LiveController::PointOnMenuEntry(const std::string& label) {

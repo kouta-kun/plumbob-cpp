@@ -78,6 +78,8 @@ void OriginalPieOverlay::Rebuild() {
     labels_ = std::move(labels);
     centerLabel_ = std::move(center);
     Highlighted.reset();
+    cursorInDeadzone_ = true;
+    deadzoneAngle_ = 0;
     layout_.reset();
 }
 
@@ -140,6 +142,12 @@ void OriginalPieOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws) 
     const auto add = [&](const UIImage& image, const CGRect& rect) {
         draws.push_back({image.Texture, ScaledRect(rect, frame.Scale)});
     };
+    if (!centerLabel_ && Head) {
+        constexpr double Box = 152.0;
+        const double aspect = Head->Size.Height > 0 ? Head->Size.Width / Head->Size.Height : 1.0;
+        const auto center = layout_->Center();
+        add(*Head, {center.X - Box * aspect / 2.0, center.Y - Box / 2.0, Box * aspect, Box});
+    }
     if (centerLabel_) {
         const auto center = layout_->Center();
         const CGRect rect{center.X - centerLabel_->Size.Width / 2.0, center.Y - centerLabel_->Size.Height / 2.0,
@@ -162,8 +170,71 @@ void OriginalPieOverlay::RightPress(const UIFrame&, CGPoint) {
     if (RightPressed) RightPressed();
 }
 
+namespace {
+
+constexpr double Degrees = 180.0 / 3.14159265358979323846;
+
+Base::Vector2 Orientation(double yaw, double pitch) {
+    return {static_cast<float>(std::clamp(yaw * Degrees, -60.0, 60.0)),
+            static_cast<float>(std::clamp(8.0 + pitch * Degrees, -45.0, 60.0))};
+}
+
+}  // namespace
+
 void OriginalPieOverlay::Hover(const UIFrame& frame, CGPoint point) {
-    Highlighted = layout_ ? layout_->Hit(frame.Local(point)) : std::nullopt;
+    const auto local = frame.Local(point);
+    Highlighted = layout_ ? layout_->Hit(local) : std::nullopt;
+    if (!layout_) return;
+
+    const double dx = local.X - layout_->Center().X, dy = local.Y - layout_->Center().Y;
+    const double radius = std::hypot(dx, dy);
+    constexpr double InnerRadius = 35.0;
+    cursorInDeadzone_ = !Highlighted && radius <= InnerRadius;
+    const double theta = radius > InnerRadius ? std::atan2(dx, -dy) : 0.0;
+    const double reach = radius > InnerRadius ? std::sqrt(radius / 2000.0) : 0.0;
+    double yaw = std::sin(theta) * reach, pitch = std::cos(theta) * reach;
+
+    if (Highlighted) {
+        hadHighlightedSpoke_ = true;
+        deadzoneAngle_ = 0;
+        const int index = *Highlighted, count = static_cast<int>(labels_.size());
+        const int direction = count < 2    ? 0
+                              : count == 2 ? (index & 1) << 2
+                              : count < 5  ? (index & 3) * 2
+                              : index > 7  ? (index & 1) << 2
+                                           : index;
+        // Eight ways round, clockwise from up.
+        constexpr double Yaw[8] = {0, 0.4, 0.6, 0.4, 0, -0.4, -0.6, -0.4};
+        constexpr double Pitch[8] = {0.6, 0.4, 0, -0.4, -0.6, -0.4, 0, 0.4};
+        yaw += Yaw[direction];
+        pitch += Pitch[direction];
+    } else if (radius <= InnerRadius) {
+        if (hadHighlightedSpoke_) {
+            deadzoneAngle_ *= 0.85;
+            if (std::abs(deadzoneAngle_) < 1e-4) {
+                deadzoneAngle_ = 0;
+                hadHighlightedSpoke_ = false;
+            }
+        } else {
+            deadzoneAngle_ = 0;
+        }
+        yaw = deadzoneAngle_;
+        pitch = 0;
+    } else {
+        deadzoneAngle_ = 0;
+    }
+    headOrientation_ = Orientation(yaw, pitch);
+}
+
+bool OriginalPieOverlay::TickDeadzoneRotation() {
+    if (!cursorInDeadzone_ || std::abs(deadzoneAngle_) <= 1e-4) return false;
+    deadzoneAngle_ *= 0.85;
+    if (std::abs(deadzoneAngle_) <= 1e-4) {
+        deadzoneAngle_ = 0;
+        hadHighlightedSpoke_ = false;
+    }
+    headOrientation_ = {Orientation(deadzoneAngle_, 0).X, 8.0f};
+    return true;
 }
 
 bool OriginalPieOverlay::KeyDown(std::uint32_t key, bool) { return KeyPressed && KeyPressed(key); }

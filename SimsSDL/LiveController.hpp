@@ -100,6 +100,8 @@ private:
     void ChooseFromMenu(CGPoint point);
     bool MenuKey(SDL_Keycode key);
     UIFrame MenuFrame() const;
+    void RequestPieHead();
+    void PieHeadResponse(const Base::Json& message);
 
     void SimulationEvent(const Base::Json& message);
     void ApplyState(const Base::Json& state);
@@ -150,6 +152,8 @@ private:
     std::vector<std::unique_ptr<OriginalPieOverlay>> closedPies_;
     std::optional<GroundTile> menuTile_;
     int menuLevel_ = 0;
+    std::string pendingHeadId_;
+    std::pair<const OriginalPieOverlay*, Base::Vector2> headFor_{};  // what was last asked for
 
     PendingView pending_;
     std::string pendingViewId_;
