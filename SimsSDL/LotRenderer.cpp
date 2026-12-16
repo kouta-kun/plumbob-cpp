@@ -25,6 +25,53 @@ Base::Vector4 SrgbTintToLinear(Base::Vector4 srgb) {
 
 }  // namespace
 
+void LotRenderer::UploadOverlay() {
+    const long long frame = ++uiOverlayFrame_;
+    std::vector<std::shared_ptr<UITexture>> uploads;
+    std::unordered_set<const UITexture*> seen;
+    for (const auto& draw : Overlay) {
+        const UITexture* texture = draw.Texture.get();
+        if (const auto cached = uiTextures_.find(texture); cached != uiTextures_.end()) {
+            if (cached->second.LastUsed == frame) continue;
+            if (cached->second.Version == texture->Version()) {
+                cached->second.LastUsed = frame;
+                continue;
+            }
+            uiTextures_.erase(cached);
+        }
+        if (seen.insert(texture).second) uploads.push_back(draw.Texture);
+    }
+
+    if (!uploads.empty()) {
+        std::vector<GPUContext::Image> images;
+        std::vector<bool> mipmapped;
+        for (const auto& texture : uploads) {
+            images.push_back({texture->Width(), texture->Height(), false, &texture->Pixels()});
+            mipmapped.push_back(texture->Width() > 1 && texture->Height() > 1);
+        }
+        const auto uploaded = GPU.UploadTextures(images, mipmapped);
+        for (std::size_t i = 0; i < uploads.size(); i++)
+            uiTextures_[uploads[i].get()] = {uploads[i], uploads[i]->Version(), uploaded[i], frame};
+    }
+
+    if (!uploads.empty() || (frame & 15) == 0) EvictIdleUiTextures();
+}
+
+// Textures not drawn are kept a while, for what goes away and comes back.
+void LotRenderer::EvictIdleUiTextures() {
+    constexpr long long GraceFrames = 90;
+    constexpr std::size_t MaxIdle = 96;
+    const long long frame = uiOverlayFrame_;
+    std::vector<std::pair<long long, const UITexture*>> idle;
+    for (const auto& [key, entry] : uiTextures_)
+        if (entry.LastUsed != frame) idle.emplace_back(entry.LastUsed, key);
+    if (idle.size() > MaxIdle)
+        std::sort(idle.begin(), idle.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const std::size_t excess = idle.size() > MaxIdle ? idle.size() - MaxIdle : 0;
+    for (std::size_t i = 0; i < idle.size(); i++)
+        if (i < excess || frame - idle[i].first > GraceFrames) uiTextures_.erase(idle[i].second);
+}
+
 void LotRenderer::SetZoom(LotZoom level, bool instant) {
     const float factor = Factor(level);
     if (level == zoom_ && (!instant || std::abs(visualZoomFactor_ - factor) <= 1e-4f)) return;
@@ -397,17 +444,38 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
                          msaaColor->SampleCount == msaaDepth->SampleCount;
     ApplyPendingAnimation(command);
     UpdateSurroundings(canvas, command);
+    const auto overlayBatch = PrepareOverlayBatch(command);
+    const bool censors = scene_ && scene_->CensorRects && !scene_->CensorRects->empty();
+    const auto samples = useMsaa ? msaaColor->SampleCount : SDL_GPU_SAMPLECOUNT_1;
     auto* pass = BeginPass(command, useMsaa ? *msaaColor : color, useMsaa ? *msaaDepth : depth,
                            useMsaa ? &color : nullptr);
     try {
-        EncodeLot(pass, command, canvas, useMsaa ? msaaColor->SampleCount : SDL_GPU_SAMPLECOUNT_1);
+        EncodeLot(pass, command, canvas, samples);
+        if (!censors) EncodeOverlayRuns(overlayBatch, pass, command, canvas, samples);
     } catch (...) {
         SDL_EndGPURenderPass(pass);
         throw;
     }
     SDL_EndGPURenderPass(pass);
-    if (scene_ && scene_->CensorRects && !scene_->CensorRects->empty())
-        EncodeCensorRects(command, color, depth, useMsaa);
+    if (!censors) return;
+    EncodeCensorRects(command, color, depth, useMsaa);
+    if (!overlayBatch) return;
+
+    // The interface goes over the censor blocks.
+    SDL_GPUColorTargetInfo colorTarget{};
+    colorTarget.texture = color.Handle;
+    colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
+    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo depthTarget{};
+    depthTarget.texture = depth.Handle;
+    depthTarget.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depthTarget.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    auto* overlayPass = SDL_BeginGPURenderPass(command, &colorTarget, 1, &depthTarget);
+    if (!overlayPass) throw SDLError("SDL_BeginGPURenderPass");
+    EncodeOverlayRuns(overlayBatch, overlayPass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
+    SDL_EndGPURenderPass(overlayPass);
 }
 
 }  // namespace SimsSDL

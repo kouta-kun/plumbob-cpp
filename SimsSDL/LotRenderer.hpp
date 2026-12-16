@@ -1,6 +1,7 @@
 #pragma once
 
-// LotRenderer.cs: so far one still frame of a lot and its surroundings. Not ported yet: the sprite atlas, placement grids and ghosts, wall paint, overlays, previews, upscaling and plugin passes.
+// LotRenderer.cs: so far one still frame of a lot and its surroundings. Not ported yet: the sprite atlas, placement grids and ghosts, wall paint, previews, upscaling and plugin passes.
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "SimsSDL/Core/SceneAnimation.hpp"
 #include "SimsSDL/Core/ScenePicking.hpp"
 #include "SimsSDL/GPU.hpp"
+#include "SimsSDL/UI/UIDraw.hpp"
 
 namespace SimsSDL {
 
@@ -33,6 +35,11 @@ public:
     int CharacterDetail = 2;
     bool AntiAliasedSprites = true;
     bool SmoothSpriteEdges = true;
+
+    // Quads drawn over the lot by the next Encode. UploadOverlay must have run for them.
+    std::vector<UIDraw> Overlay;
+    // Makes textures of those in Overlay that are new or have changed; call inside GPU.BatchingUploads.
+    void UploadOverlay();
 
     LotZoom Zoom() const { return zoom_; }
     // Jumps to the level; StepSmoothZoom glides there after SetZoom with instant off.
@@ -73,6 +80,22 @@ private:
         int Texture = 0;
     };
     enum class SpritePassMode { Single, OpaqueCore, EdgeFringe };
+    struct UiTexture {
+        std::shared_ptr<UITexture> Source;  // held, so that no other can take its address
+        int Version = 0;
+        GPUTexturePtr Texture;
+        long long LastUsed = 0;
+    };
+    struct OverlayRun {
+        SDL_GPUTexture* Texture = nullptr;
+        std::uint32_t FirstInstance = 0, InstanceCount = 0;
+    };
+
+    void EvictIdleUiTextures();
+    // Fills the overlay's instance buffer and its runs; null when there is nothing to draw.
+    GPUBufferPtr PrepareOverlayBatch(SDL_GPUCommandBuffer* command);
+    void EncodeOverlayRuns(const GPUBufferPtr& batch, SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command,
+                           Base::Vector2 canvas, SDL_GPUSampleCount sampleCount);
 
     LotZoom AssetZoomForScale(float scale) const;
     std::optional<SceneViewport> Viewport(Base::Vector2 canvas) const;
@@ -139,6 +162,12 @@ private:
     GPUTexturePtr depthResetTexture_;
     std::unordered_map<std::string, PickMask> maskCache_;  // by file name within sceneRoot_
     GPUTexturePtr censorColor_, censorSource_, censorDepth_;
+    std::unordered_map<const UITexture*, UiTexture> uiTextures_;
+    long long uiOverlayFrame_ = 0;
+    std::array<GPUBufferPtr, 4> overlayBatchRing_;
+    std::size_t overlayBatchRingSlot_ = 0;
+    std::vector<SpriteBatchVertex> overlayBatchScratch_;
+    std::vector<OverlayRun> overlayRuns_;
 };
 
 }  // namespace SimsSDL

@@ -474,4 +474,52 @@ void LotRenderer::EncodeTranslucentAvatars(SDL_GPURenderPass* pass, SDL_GPUComma
     }
 }
 
+// The quads in order, in runs that share a texture.
+GPUBufferPtr LotRenderer::PrepareOverlayBatch(SDL_GPUCommandBuffer* command) {
+    overlayBatchScratch_.clear();
+    overlayRuns_.clear();
+    for (const auto& item : Overlay) {
+        const auto entry = uiTextures_.find(item.Texture.get());
+        if (entry == uiTextures_.end() || !entry->second.Texture) continue;
+        auto* texture = entry->second.Texture->Handle;
+        const auto instance = static_cast<std::uint32_t>(overlayBatchScratch_.size());
+        overlayBatchScratch_.push_back(
+            {item.Rect, item.UV, {item.Opacity, item.Opacity, item.Opacity, item.Opacity}, {0.0f, item.Opacity, 1.0f, 1.0f}});
+        if (!overlayRuns_.empty() && overlayRuns_.back().Texture == texture)
+            overlayRuns_.back().InstanceCount++;
+        else
+            overlayRuns_.push_back({texture, instance, 1});
+    }
+    if (overlayBatchScratch_.empty()) return nullptr;
+
+    auto& buffer = overlayBatchRing_[overlayBatchRingSlot_];
+    overlayBatchRingSlot_ = (overlayBatchRingSlot_ + 1) & 3;
+    const auto needed = static_cast<int>(overlayBatchScratch_.size());
+    if (!buffer || buffer->Count < needed)
+        buffer = GPU.MakeStorageBufferCapacity<SpriteBatchVertex>(
+            std::max(256, static_cast<int>(std::bit_ceil(static_cast<unsigned>(needed)))));
+    GPU.BatchingUploads(
+        [&] { GPU.UploadIntoBuffer(*buffer, std::span<const SpriteBatchVertex>(overlayBatchScratch_)); }, command);
+    return buffer;
+}
+
+void LotRenderer::EncodeOverlayRuns(const GPUBufferPtr& batch, SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command,
+                                    Base::Vector2 canvas, SDL_GPUSampleCount sampleCount) {
+    if (!batch || overlayRuns_.empty()) return;
+    const SDL_Rect scissor{0, 0, static_cast<int>(canvas.X), static_cast<int>(canvas.Y)};
+    SDL_SetGPUScissor(pass, &scissor);
+    SDL_BindGPUGraphicsPipeline(
+        pass, GPU.Pipeline(GPUContext::Program::SpriteBatch, GPUContext::DepthMode::Flat, sampleCount));
+    SDL_GPUBuffer* storage = batch->Handle;
+    SDL_BindGPUVertexStorageBuffers(pass, 0, &storage, 1);
+    for (const auto& run : overlayRuns_) {
+        const SDL_GPUTextureSamplerBinding binding{run.Texture, GPU.AnisoSampler};
+        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        Quad quad({}, canvas);
+        quad.DepthInterval = {std::bit_cast<float>(run.FirstInstance), 0.0f, 0.0f, 0.0f};
+        SDL_PushGPUVertexUniformData(command, 0, &quad, sizeof(quad));
+        SDL_DrawGPUPrimitives(pass, 6 * run.InstanceCount, 1, 0, 0);
+    }
+}
+
 }  // namespace SimsSDL
