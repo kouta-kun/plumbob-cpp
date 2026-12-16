@@ -15,6 +15,14 @@ bool LineChannel::Write(std::string line) {
     return true;
 }
 
+bool LineChannel::TryWrite(const std::string& line) {
+    std::lock_guard lock(sync_);
+    if (completed_ || lines_.size() >= Capacity) return false;
+    lines_.push_back(line);
+    arrived_.notify_all();
+    return true;
+}
+
 void LineChannel::Complete() {
     std::lock_guard lock(sync_);
     completed_ = true;

@@ -16,6 +16,8 @@ public:
 
     // Blocks while the channel is full; returns false once it is completed.
     bool Write(std::string line);
+    // Takes the line unless the channel is full or completed.
+    bool TryWrite(const std::string& line);
     void Complete();
     std::optional<std::string> TryRead();
     bool HasLine();

@@ -1,5 +1,5 @@
-// Program.cs: an exported lot, either in a window that can be panned and zoomed or, with --png, as a still picture.
-// The live game is not here yet.
+// Program.cs: a house running in a window, or an exported lot, either in a window that can be panned and zoomed or,
+// with --png, as a still picture.
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
@@ -12,13 +12,17 @@
 
 #include "Base/File.hpp"
 #include "SimsSDL/Core/PngCodec.hpp"
+#include "SimsSDL/InputScript.hpp"
+#include "SimsSDL/LiveController.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 
 namespace {
 
 constexpr const char* Usage =
     "usage: SimsSDL --scene <scene.json> [--png <out.png>] [--width 1160] [--height 820]\n"
-    "               [--zoom far|medium|near|closer|closest] [--scale 2] [--no-lighting] [--no-ambient]\n";
+    "               [--zoom far|medium|near|closer|closest] [--scale 2] [--no-lighting] [--no-ambient]\n"
+    "       SimsSDL --game <dir> --workspace <dir> --house <n> [--data-root <dir>] [--profile player]\n"
+    "               [--neighborhood 1] [--speed 0..3] [--script <file>], and the options above\n";
 
 struct Options {
     std::string Scene, Png;
@@ -26,6 +30,8 @@ struct Options {
     SimsSDL::LotZoom Zoom = SimsSDL::LotZoom::Medium;
     std::optional<float> Scale;  // a window picks one from its size; a picture uses 2
     bool Lighting = true, Ambient = true;
+    SimsSDL::LiveOptions Live;
+    std::string Script;
 };
 
 SimsSDL::LotZoom ParseZoom(const std::string& name) {
@@ -55,9 +61,27 @@ Options Parse(int argc, char** argv) {
         else if (name == "--scale") options.Scale = std::stof(value());
         else if (name == "--no-lighting") options.Lighting = false;
         else if (name == "--no-ambient") options.Ambient = false;
+        else if (name == "--game") options.Live.Game = value();
+        else if (name == "--workspace") options.Live.Workspace = value();
+        else if (name == "--data-root") options.Live.DataRoot = value();
+        else if (name == "--profile") options.Live.Profile = value();
+        else if (name == "--neighborhood") options.Live.Neighborhood = std::stoi(value());
+        else if (name == "--house") options.Live.House = std::stoi(value());
+        else if (name == "--speed") options.Live.Speed = std::stoi(value());
+        else if (name == "--script") options.Script = value();
         else throw Base::ArgumentException("unknown argument: " + name);
     }
-    if (options.Scene.empty()) throw Base::ArgumentException("--scene is required");
+    if (options.Live.House > 0) {
+        if (options.Live.Game.empty() || options.Live.Workspace.empty())
+            throw Base::ArgumentException("--house needs --game and --workspace");
+        if (options.Live.DataRoot.empty()) options.Live.DataRoot = options.Live.Workspace;
+        if (!options.Scene.empty() || !options.Png.empty())
+            throw Base::ArgumentException("--house does not go with --scene or --png");
+    } else if (options.Scene.empty()) {
+        throw Base::ArgumentException("--scene or --house is required");
+    } else if (!options.Script.empty()) {
+        throw Base::ArgumentException("--script needs --house");
+    }
     return options;
 }
 
@@ -164,13 +188,17 @@ void RunWindow(const Options& options) {
     renderer.SetZoom(options.Zoom);
     renderer.LightingEnabled = options.Lighting;
     renderer.AmbientEnabled = options.Ambient;
-    renderer.LoadScene(options.Scene);
+    if (options.Live.House == 0) renderer.LoadScene(options.Scene);
 
     const Window window(gpu.Device(), options.Width, options.Height);
     std::unique_ptr<RenderTargets> targets;
-    std::optional<float> chosenScale = options.Scale;
+    float chosenScale = options.Scale.value_or(0.0f);  // 0: from the window's size
     bool running = true, dragging = false;
     Uint64 lastFrame = SDL_GetTicksNS();
+    std::unique_ptr<SimsSDL::InputScript> script;
+    if (!options.Script.empty()) script = std::make_unique<SimsSDL::InputScript>(options.Script);
+    std::unique_ptr<SimsSDL::LiveController> live;
+    if (options.Live.House > 0) live = std::make_unique<SimsSDL::LiveController>(renderer, options.Live);
 
     const auto moveBy = [&](Base::Vector2 delta) { renderer.SetPan(renderer.Pan() + delta); };
     const auto onKey = [&](const SDL_KeyboardEvent& key) {
@@ -186,7 +214,7 @@ void RunWindow(const Options& options) {
             if (key.key == SDLK_MINUS || key.key == SDLK_KP_MINUS) return step(-0.15f);
             if (key.key == SDLK_EQUALS || key.key == SDLK_PLUS || key.key == SDLK_KP_PLUS) return step(0.15f);
             if (key.key == SDLK_0 || key.key == SDLK_KP_0) {
-                chosenScale.reset();
+                chosenScale = 0.0f;
                 return;
             }
         }
@@ -195,9 +223,14 @@ void RunWindow(const Options& options) {
 
     while (running) {
         const auto flags = SDL_GetWindowFlags(window.Handle);
-        if ((flags & SDL_WINDOW_OCCLUDED) || !(flags & SDL_WINDOW_INPUT_FOCUS)) {
+        if (!script && ((flags & SDL_WINDOW_OCCLUDED) || !(flags & SDL_WINDOW_INPUT_FOCUS))) {
             const double remaining = BackgroundFrameSeconds - (SDL_GetTicksNS() - lastFrame) * 1e-9;
             if (remaining >= 0.001) SDL_Delay(static_cast<Uint32>(remaining * 1000.0));
+        }
+        // A script counts frames, so they must not run faster than a screen would show them.
+        if (script) {
+            const Uint64 next = lastFrame + SDL_NS_PER_SECOND / 60, at = SDL_GetTicksNS();
+            if (at < next) SDL_DelayNS(next - at);
         }
         const Uint64 now = SDL_GetTicksNS();
         const double dt = std::clamp((now - lastFrame) * 1e-9, 0.0, 0.1);
@@ -206,6 +239,7 @@ void RunWindow(const Options& options) {
 
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (script && event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) continue;
             switch (event.type) {
                 case SDL_EVENT_QUIT:
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
@@ -239,6 +273,17 @@ void RunWindow(const Options& options) {
         }
         renderer.StepSmoothZoom(dt);
 
+        std::optional<std::string> shot;
+        if (live) {
+            live->Tick();
+            if (script && live->Failed()) throw Base::InvalidOperationException(*live->Failed());
+        }
+        if (script) {
+            const auto result = script->Step(*live, renderer);
+            shot = result.Shot;
+            if (result.Quit) running = false;
+        }
+
         auto* command = SDL_AcquireGPUCommandBuffer(gpu.Device());
         if (!command) throw SimsSDL::SDLError("SDL_AcquireGPUCommandBuffer");
         SDL_GPUTexture* swapchain = nullptr;
@@ -252,7 +297,7 @@ void RunWindow(const Options& options) {
         }
 
         const int w = static_cast<int>(width), h = static_cast<int>(height);
-        renderer.UIScale = chosenScale.value_or(AutomaticUIScale(w, h, EffectiveDisplayScale(window.Handle)));
+        renderer.UIScale = chosenScale > 0.0f ? chosenScale : AutomaticUIScale(w, h, EffectiveDisplayScale(window.Handle));
         if (!targets || targets->Width != w || targets->Height != h) targets = std::make_unique<RenderTargets>(gpu, w, h);
         targets->Encode(renderer, command);
 
@@ -267,7 +312,10 @@ void RunWindow(const Options& options) {
         blit.filter = SDL_GPU_FILTER_NEAREST;
         SDL_BlitGPUTexture(command, &blit);
         if (!SDL_SubmitGPUCommandBuffer(command)) throw SimsSDL::SDLError("SDL_SubmitGPUCommandBuffer");
+        if (shot)
+            Base::WriteAllBytes(*shot, SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*targets->Color), w, h));
     }
+    if (script && script->Failed()) throw Base::InvalidOperationException("script failed: " + *script->Failed());
 }
 
 }  // namespace
