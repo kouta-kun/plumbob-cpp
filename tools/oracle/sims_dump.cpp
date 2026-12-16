@@ -60,6 +60,7 @@ void DumpSim(const std::string& game);
 void DumpAnim(const std::string& game);
 void DumpCatalogPages(const std::string& game, const std::string& session);
 void DumpPanels(const std::string& game, const std::string& work);
+void DumpProfiles(const std::string& game, const std::string& work);
 void DumpAudio(const std::string& game, const std::string& work, const std::string& namesPath);
 void DumpAppearance(const std::string& game, const std::string& work);
 void DumpAvatar(const std::string& game);
@@ -780,6 +781,8 @@ int main(int argc, char** argv) {
         DumpAvatar(argv[2]);
     } else if (argc >= 5 && std::string(argv[1]) == "audio") {
         DumpAudio(argv[2], argv[3], argv[4]);
+    } else if (argc >= 4 && std::string(argv[1]) == "profiles") {
+        DumpProfiles(argv[2], argv[3]);
     } else if (argc >= 4 && std::string(argv[1]) == "panels") {
         DumpPanels(argv[2], argv[3]);
     } else if (argc >= 4 && std::string(argv[1]) == "appearance") {

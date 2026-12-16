@@ -80,6 +80,15 @@ if [[ -n "$game" ]]; then
     status=1
   fi
   rm -rf "$out/session-csharp" "$out/session-cpp"
+  dotnet "$oracle" profiles "$game" "$out/profiles-csharp" >"$out/profiles.csharp"
+  "$build/sims_dump" profiles "$game" "$out/profiles-cpp" >"$out/profiles.cpp"
+  if cmp -s "$out/profiles.csharp" "$out/profiles.cpp"; then
+    echo "profiles: identical ($(wc -l <"$out/profiles.cpp") lines)"
+  else
+    echo "profiles: DIFFERENT, see $out/profiles.{csharp,cpp}"
+    status=1
+  fi
+  rm -rf "$out/profiles-csharp" "$out/profiles-cpp"
   # Uses the names the sound run wrote.
   dotnet "$oracle" audio "$game" "$out/audio-csharp" "$out/sound.names" >"$out/audio.csharp"
   "$build/sims_dump" audio "$game" "$out/audio-cpp" "$out/sound.names" >"$out/audio.cpp"
