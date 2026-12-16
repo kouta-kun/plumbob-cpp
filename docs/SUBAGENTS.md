@@ -35,10 +35,10 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 4 | Control panel data and layouts | none | 1 | done |
 | 5 | Catalog and placement data | none | 3 | |
 | 6 | Build brushes, terrain and wallpaper requests | none | 5 | |
-| 7 | Dialogs on screen | 2, 3 | 3 | |
+| 7 | Dialogs on screen | 2, 3 | 3 | done |
 | 8 | Control panel drawing | 2, 4 | 4 | |
 | 9 | Panel clicks and tooltips | 8 | 5 | |
-| 10 | Pie menu, left click, cursors | 2 | 4 | |
+| 10 | Pie menu, left click, cursors | 2 | 4 | done |
 | 11 | Placement ghost, grid, object previews | 5 | 6 | |
 | 12 | Buy mode | 9, 11 | 7 | |
 | 13 | Walls, floors, wallpaper | 6, 12 | 8+ | |
