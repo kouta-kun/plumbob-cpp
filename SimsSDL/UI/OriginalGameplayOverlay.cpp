@@ -510,6 +510,12 @@ bool OriginalGameplayOverlay::Press(const UIFrame& frame, CGPoint point) {
         }
         return false;
     }
+    for (std::size_t i = 0; i < controls_.size(); i++) {
+        const auto& control = OriginalUniversalControl::All[i];
+        if (!control.Rect(frame.Logical()).Contains(frame.Local(point))) continue;
+        if (ui_.ControlChosen) ui_.ControlChosen(control.Kind);
+        return false;
+    }
     if (!state_ || ui_.PanelMinimized || !ui_.SimChosen) return false;
     local.Y -= frame.Logical().Height - 150;
     const auto household = state_->Household();

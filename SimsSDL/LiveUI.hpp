@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "SimsSDL/Core/OriginalUiLayouts.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/Packs.hpp"
 #include "SimsSDL/UI/OriginalGameplayOverlay.hpp"
@@ -49,6 +50,7 @@ public:
     std::function<void(int speed)> SpeedChosen;
     std::function<void(int sim)> SimChosen;  // a portrait was clicked
     std::function<void(const std::string& token)> CancelChosen;  // a queued action was clicked
+    std::function<void(OriginalUniversalControl::Action action)> ControlChosen;  // a universal control button
     // What the lot is shown as, for the buttons.
     std::string WallMode = "down";
     bool RoofsVisible = false;

@@ -53,6 +53,23 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
         DismissMenu();
         bridge_.Send("cancelAction", Base::Json::Object({{"objectID", selectedSim_}, {"token", token}}));
     };
+    ui_.ControlChosen = [this](OriginalUniversalControl::Action action) {
+        if (blockingDialog_) return;
+        using Action = OriginalUniversalControl::Action;
+        switch (action) {
+            case Action::ZoomIn: Zoom(1); break;
+            case Action::ZoomOut: Zoom(-1); break;
+            case Action::CameraLeft: RotateCamera(-1); break;
+            case Action::CameraRight: RotateCamera(1); break;
+            case Action::WallsUp: SetWallMode("up"); break;
+            case Action::WallsCutaway: SetWallMode("cutaway"); break;
+            case Action::WallsDown: SetWallMode("down"); break;
+            case Action::Story1: SelectStory(1); break;
+            case Action::Story2: SelectStory(2); break;
+            case Action::Roofs: ToggleRoofs(); break;
+            default: break;  // the modes these open are not ported
+        }
+    };
     chosenSpeed_ = options_.Speed;
     bridge_.Start(options_.Game, options_.House);
 }
