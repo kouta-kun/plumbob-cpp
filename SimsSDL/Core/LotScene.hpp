@@ -14,6 +14,10 @@
 #include "SimsSDL/Core/LotZoom.hpp"
 #include "SimsSDL/Core/SceneModels.hpp"
 
+namespace Base {
+class Json;
+}
+
 namespace SimsSDL {
 
 struct LotScene {
@@ -240,6 +244,8 @@ struct LotScene {
     bool TakesFloor(int x, int y, int half) const;
 
     static LotScene FromJson(std::string_view utf8Json);
+    // The same for a scene that is a member of a larger message.
+    static LotScene FromElement(const Base::Json& json);
     static std::pair<LotScene, std::string> LoadMetadataWithRoot(const std::string& path);
     static std::pair<LotScene, std::vector<Base::Bytes>> Load(const std::string& path);
     static std::vector<Base::Bytes> ReadPixels(const std::vector<Texture>& textures, const std::string& rootDirectory);

@@ -438,8 +438,9 @@ bool LotScene::TakesFloor(int x, int y, int half) const {
            (FloorRooms->at(FloorSlot(x, y, half)) & SimsSimulation::SceneExporter::BlockedFloorRoom) == 0;
 }
 
-LotScene LotScene::FromJson(std::string_view utf8Json) {
-    const auto json = Json::Parse(utf8Json);
+LotScene LotScene::FromJson(std::string_view utf8Json) { return FromElement(Json::Parse(utf8Json)); }
+
+LotScene LotScene::FromElement(const Json& json) {
     if (!json.IsObject()) throw ContentError("Lot scene JSON decoded to null");
     LotScene s;
     Opt(json, "overheadMap", s.OverheadMap);
