@@ -48,6 +48,7 @@ public:
     Base::Vector2 Pan() const { return pan_; }
     void SetPan(Base::Vector2 pan);
     LotZoom EffectiveVisualZoom() const;
+    const std::string& SceneRoot() const { return sceneRoot_; }
     const LotScene* Scene() const { return scene_ ? &*scene_ : nullptr; }
 
     // With keepSurroundings, the ground, roads and trees around the lot stay as they are.

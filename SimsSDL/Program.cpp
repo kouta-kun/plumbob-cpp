@@ -241,6 +241,13 @@ void RunWindow(const Options& options) {
         lastFrame = now;
         const float density = std::max(SDL_GetWindowPixelDensity(window.Handle), 0.01f);
 
+        if (live && live->AcceptsText() != SDL_TextInputActive(window.Handle)) {
+            if (live->AcceptsText())
+                SDL_StartTextInput(window.Handle);
+            else
+                SDL_StopTextInput(window.Handle);
+        }
+
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (script && event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) continue;
@@ -248,6 +255,9 @@ void RunWindow(const Options& options) {
                 case SDL_EVENT_QUIT:
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
                 case SDL_EVENT_KEY_DOWN: onKey(event.key); break;
+                case SDL_EVENT_TEXT_INPUT:
+                    if (live) live->TextInput(event.text.text);
+                    break;
                 case SDL_EVENT_MOUSE_WHEEL: {
                     const auto at = std::find(Zooms.begin(), Zooms.end(), renderer.Zoom()) - Zooms.begin();
                     const int delta = event.wheel.y > 0 ? 1 : event.wheel.y < 0 ? -1 : 0;

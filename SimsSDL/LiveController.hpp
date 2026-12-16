@@ -2,7 +2,7 @@
 
 // LiveController*.cs: ties the simulation to the renderer. Loads a house, applies what the server sends, and turns
 // keys and the pointer into requests. The interface gets the pointer and the keys first (LiveUI). Of it, only the
-// speed control and the pause banner are here: dialogs are printed, and Enter presses their first button.
+// speed control, the pause banner and the dialogs are here.
 #include <SDL3/SDL.h>
 
 #include <map>
@@ -16,6 +16,7 @@
 #include "SimsSDL/LiveUI.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSDL/UI/OriginalPieOverlay.hpp"
+#include "SimsSDL/UI/OriginalDialogOverlay.hpp"
 
 namespace SimsSDL {
 
@@ -49,6 +50,11 @@ public:
     void Release(Base::Vector2 point);
     // The left button is held on something that follows it.
     bool PrimaryGesture() const { return ui_.Layers.Captured(); }
+    // Typed text, for a dialog that asks for some.
+    bool AcceptsText() const { return dialogOverlay_ && dialogOverlay_->AcceptsTextInput(); }
+    void TextInput(std::string_view text) {
+        if (dialogOverlay_) dialogOverlay_->TextInput(text);
+    }
     // True if the interface used the wheel.
     bool Wheel(Base::Vector2 point, int steps);
     LiveUI& Ui() { return ui_; }
@@ -107,6 +113,8 @@ private:
     void ApplyState(const Base::Json& state);
     void ReadDialog(const Base::Json& state);
     void AnswerDialog();
+    void Respond(int code, const std::string& text);
+    void CloseDialog();
 
     void SendSpeed(int value);
     void SendView(const char* operation, Base::Json parameters);
@@ -134,6 +142,7 @@ private:
     std::unordered_set<std::string> answeredDialogs_;
     std::string dialog_;  // the token of the one on show
     int dialogKind_ = 0;
+    std::unique_ptr<OriginalDialogOverlay> dialogOverlay_;  // none if it could not be drawn
     std::optional<std::string> failed_;
 
     Base::Vector2 canvas_;
