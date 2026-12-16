@@ -29,6 +29,7 @@ else if (args[0] == "anim") AnimDump.Run(output, args[1]);
 else if (args[0] == "avatar") AvatarDump.Run(output, args[1]);
 else if (args[0] == "audio") AudioDump.Run(output, args[1], args[2], args[3]);
 else if (args[0] == "profiles") ProfilesDump.Run(output, args[1], args[2]);
+else if (args[0] == "bootstrap") BootstrapDump.Run(output, args[1]);
 else if (args[0] == "panels") PanelsDump.Run(output, args[1], args[2]);
 else if (args[0] == "appearance") AppearanceDump.Run(output, args[1], args[2]);
 else if (args[0] == "catalogpages") CatalogPagesDump.Run(output, args[1], args[2]);

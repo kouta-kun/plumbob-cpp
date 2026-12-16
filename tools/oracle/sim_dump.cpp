@@ -122,6 +122,8 @@ void Probe(SimulationWorld* world_) {
 
 }  // namespace
 
+void DumpSimState(const std::string& stage, SimulationWorld& world) { State(stage, world); }
+
 void DumpSim(const std::string& game) {
     auto library = Content::GlobalLibrary::Open(game);
     const auto userData = std::filesystem::path(game) / "UserData";

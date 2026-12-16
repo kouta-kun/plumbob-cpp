@@ -48,6 +48,7 @@ if [[ -n "$game" ]]; then
   check sim sim "$game"
   check anim anim "$game"
   check avatar avatar "$game"
+  check bootstrap bootstrap "$game"
   check catalogart catalogart "$game"
   # Both sides write the same content-named pictures, each into its own fresh directory.
   dotnet "$oracle" catalogpages "$game" "$out/pages-csharp" >"$out/catalogpages.csharp"

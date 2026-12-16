@@ -33,7 +33,7 @@ internal static class SimDump
         return hash;
     }
 
-    private static void State(StreamWriter o, string stage, SimulationWorld world)
+    internal static void State(StreamWriter o, string stage, SimulationWorld world)
     {
         var all = 14695981039346656037UL;
         var lines = new List<string>();
