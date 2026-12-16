@@ -1,8 +1,9 @@
 #pragma once
 
-// InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor scene, zoom, key, pan, move, moveground,
-// centerground, click, rightclick, rightclicksim, rightdrag, choose, waitfor menu, ui, shot and
-// quit.
+// InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor (scene, menu, catalog, placement,
+// placement valid, cursor), zoom, key, pan, move, moveground, centerground, click, drag, rightclick, rightclicksim,
+// rightdrag, choose, control, controls, hover, catalogitem, clickobject, ui, shot and quit. buildcursor x y [graphic]
+// is this client's own: the C# client gets its build cursor from the build panel.
 #include <optional>
 #include <string>
 #include <vector>
@@ -39,7 +40,8 @@ private:
     bool hideUi_ = false;
     int sceneDeadline_ = 0;  // non-zero while waiting for a scene
     Uint64 sceneDeadlineTime_ = 0;
-    int menuDeadline_ = 0;  // non-zero while waiting for a menu
+    int conditionDeadline_ = 0;  // non-zero while waiting for condition_
+    std::string condition_;
     std::optional<std::string> failed_;
     std::optional<Base::Vector2> dragEnd_;  // where a right drag is to be let go
 };
