@@ -58,6 +58,7 @@ void DumpLotScene(const std::string& game, const std::string& work);
 void DumpSim(const std::string& game);
 // anim_dump.cpp
 void DumpAnim(const std::string& game);
+void DumpAppearance(const std::string& game, const std::string& work);
 void DumpAvatar(const std::string& game);
 void DumpCatalogArt(const std::string& game);
 // scene_dump.cpp
@@ -774,6 +775,8 @@ int main(int argc, char** argv) {
         DumpCatalogArt(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "avatar") {
         DumpAvatar(argv[2]);
+    } else if (argc >= 4 && std::string(argv[1]) == "appearance") {
+        DumpAppearance(argv[2], argv[3]);
     } else if (argc >= 3 && std::string(argv[1]) == "sim") {
         DumpSim(argv[2]);
     } else if (argc >= 3 && std::string(argv[1]) == "content") {

@@ -1,6 +1,6 @@
 # C++ port progress
 
-Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-15 (after System.Numerics).
+Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-16 (after the household appearance batch).
 Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PLUGINS.md`. Rules: `PORTING.md`.
 
 ## How to verify
@@ -123,10 +123,13 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   and sprite-modifier plugins. Set SIMS_LOTSCENE_FULL=<house> to print one house's full JSON. Known deviations to check there: Kept.ShiftedSprites reuse not ported
   (values identical); SIMS_NATIVE_TRACE_SPRITE_GUID trace abbreviated; Parallel.For/ForEach loops are serial; `missingResources` uses `Base::CompareCulture` (Base/Culture.hpp: ASCII approximation of the ICU culture order, matched C# on all 81 houses); `foundation_dump` oracle updated for the tuple MeshVertexList.
 
+- [x] HouseholdAppearance, HouseholdAppearancePreview, SimOutfits, SimAppearanceTransitionService, FloorArtworkChecks.
+  Oracle mode `appearance <game> <workdir>` (every catalog, body strings, previews on disk and in memory, the wardrobe and
+  pet dialogs of every Sim, 600 ticks of clothes changes per house; 5,222 lines) identical. Not covered: fan-made raincoats
+  and umbrellas (none installed) and `FloorArtworkChecks` with a scene path.
+  `AvatarSceneGeometry::Forget(person)` must be called before a temporary person is destroyed (the C# table is weak).
+
 ## Pending (in order)
-- [ ] SimsSimulation: avatar and sprite art (AvatarSceneGeometry, SimPortrait,
-  HouseholdAppearance(+Preview), SimOutfits, SimAppearanceTransitionService).
-- [ ] SimsSimulation: `lotscene` oracle for Build, FloorArtworkChecks.
 - [ ] SimsSimulation: catalog pages and PanelImages, ObjectCatalog.
 - [ ] SimsSimulation: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility).
 - [ ] SimsSimulation: profile/neighborhood/bootstrap (ProfileBootstrap, NeighborhoodEdits, NeighborhoodExport,

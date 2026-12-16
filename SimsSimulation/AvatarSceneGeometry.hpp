@@ -75,6 +75,12 @@ public:
 
     bool HasHandPropMesh(std::uint32_t guid);
 
+    // Drops the state kept for a person. The C# table is weak; call this before destroying a temporary person.
+    void Forget(SimsEngine::Simulation::XPerson* person) {
+        std::scoped_lock guard(instanceLock_);
+        personStates_.erase(person);
+    }
+
     // The optional parameters of the C# Build, in their order.
     struct BuildOptions {
         std::vector<PosedHeadMesh>* HeadMeshes = nullptr;
