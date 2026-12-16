@@ -229,6 +229,8 @@ private:
 
     // ---- SimulationServer.Protocol.cs ----
     bool HandleCore(const Json& request, const std::string& id, const std::string& op);
+    Json Cheat(const Json& request);     // the "cheat" command
+    Json LoadSlot(const Json& request);  // the "load" command
 
     // ---- SimulationServer.StateAndDialogs.cs ----
     using SoundFrames = std::map<std::int16_t, std::pair<std::string, float>>;
