@@ -117,6 +117,8 @@ OriginalGameplayOverlay::OriginalGameplayOverlay(LiveUI& ui)
         petLabels_[i] = Text(ui.Strings.MotiveLabel(index, true, Layout::Motives[i]), clockFont_);
     }
     needsTitle_ = Text(ui.Strings.NeedsTitle(), ui.Font);
+    back_ = ui.LoadTexture("UIGraphics/cpanel/Backgrounds/PanelBack.bmp");
+    backPatch_ = ui.LoadTexture("UIGraphics/cpanel/Backgrounds/BackPatch.bmp");
     for (const auto& control : OriginalUniversalControl::All)
         controls_.push_back(ui.LoadTexture("UIGraphics/cpanel/Buttons/" + std::string(control.Asset), true));
 }
@@ -405,6 +407,27 @@ void OriginalGameplayOverlay::AppendQueue(double width, std::vector<UIPart>& par
     }
 }
 
+// The strip behind the panel: its left part as it is, one column stretched, and the bevel at the right.
+void OriginalGameplayOverlay::AppendBack(const UIFrame& frame, std::vector<UIDraw>& draws) const {
+    const CGSize canvas = frame.Logical();
+    const auto slices = OriginalUIScalingLayout::GetPanelBackLayout(canvas.Width, true, 800, back_->Width());
+    const double top = canvas.Height - 100, left = OriginalUIScalingLayout::PanelBackLayout::PanelOriginX;
+    const float column = 1.0f / static_cast<float>(std::max(1, back_->Width()));
+    const auto slice = [&](double x, double width, double from, double columns) {
+        if (width <= 0) return;
+        draws.push_back({back_, ScaledRect({x, top, width, 100}, frame.Scale),
+                         {static_cast<float>(from) * column, 0, static_cast<float>(columns) * column, 1}, 1});
+    };
+    draws.push_back({backPatch_,
+                     ScaledRect({168, top, static_cast<double>(backPatch_->Width()),
+                                 static_cast<double>(backPatch_->Height())},
+                                frame.Scale),
+                     {0, 0, 1, 1}, 1});
+    slice(left, slices.LeftBodyWidth, 0, slices.LeftBodyWidth);
+    slice(left + slices.LeftBodyWidth, slices.StretchBodyWidth, slices.StretchSampleColumn, 1);
+    slice(slices.RightCapX, slices.RightCapWidth, slices.RightCapStartColumn, slices.RightCapWidth);
+}
+
 void OriginalGameplayOverlay::AppendControls(const UIFrame& frame, std::vector<UIDraw>& draws) const {
     const bool live = !ui_.LiveModeLocked && !ui_.BuyMode && !ui_.BuildMode && !ui_.OptionsMode && !ui_.CameraVisible;
     using Action = OriginalUniversalControl::Action;
@@ -447,6 +470,7 @@ void OriginalGameplayOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& dr
     if (!ui_.PanelMinimized && state_ && state_->Selected())
         AppendNeeds(top, static_cast<std::uint64_t>(std::max(0.0, ui_.CurrentUptime()) * 1000.0), parts);
     AppendQueue(canvas.Width, parts);
+    if (!ui_.PanelMinimized) AppendBack(frame, draws);
     Append(draws, parts, frame.Scale);
     AppendControls(frame, draws);
 }

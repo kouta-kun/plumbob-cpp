@@ -38,6 +38,7 @@ private:
     void UpdateMotiveTracking(const GameplayPanelState& next, std::uint64_t nowMs);
     void AppendNeeds(double top, std::uint64_t nowMs, std::vector<UIPart>& parts);
     void AppendQueue(double width, std::vector<UIPart>& parts) const;
+    void AppendBack(const UIFrame& frame, std::vector<UIDraw>& draws) const;
     void AppendControls(const UIFrame& frame, std::vector<UIDraw>& draws) const;
 
     static constexpr int MotiveCount = static_cast<int>(OriginalGameplayLayout::Motives.size());
@@ -55,6 +56,7 @@ private:
     std::array<UIImage, MotiveCount> labels_, petLabels_;
     UIImage needsTitle_;
     std::vector<std::shared_ptr<UITexture>> controls_;
+    std::shared_ptr<UITexture> back_, backPatch_;
 
     std::optional<GameplayPanelState> state_;
     std::vector<UIPart> body_;  // from the top of the panel
