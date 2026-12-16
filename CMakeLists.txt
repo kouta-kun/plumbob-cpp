@@ -43,8 +43,12 @@ add_library(sims_engine STATIC ${SIMS_ENGINE_SOURCES})
 target_link_libraries(sims_engine PUBLIC plumbob_base)
 
 file(GLOB_RECURSE SIMS_SIMULATION_SOURCES CONFIGURE_DEPENDS SimsSimulation/*.cpp)
+list(REMOVE_ITEM SIMS_SIMULATION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SimsSimulation/Program.cpp)
 add_library(sims_simulation STATIC ${SIMS_SIMULATION_SOURCES})
 target_link_libraries(sims_simulation PUBLIC sims_engine)
+
+add_executable(SimsSimulation SimsSimulation/Program.cpp)
+target_link_libraries(SimsSimulation PRIVATE sims_simulation)
 
 add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
     tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp tools/oracle/misc_dump.cpp tools/oracle/anim_dump.cpp tools/oracle/avatar_dump.cpp tools/oracle/catalog_art_dump.cpp tools/oracle/scene_dump.cpp tools/oracle/foundation_dump.cpp tools/oracle/roof_dump.cpp
