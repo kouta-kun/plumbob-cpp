@@ -1,6 +1,6 @@
 # C++ port progress
 
-Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-16 (after the household appearance batch).
+Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-16 (server ported; phase 2 gate passes).
 Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PLUGINS.md`. Rules: `PORTING.md`.
 
 ## How to verify
@@ -8,6 +8,9 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   (set `SIMS_GAME_DIR` to the game folder to include the game-data tests).
 - Differential check against the C#: `tools/oracle/compare.sh` (modes text, game, lots, content, world, roofs,
   sound, sim). `SIM_TICKS=n`, `SIM_HOUSE`, `SIM_TRACE`, `SIM_PROBE` tune the `sim` mode.
+- Server: `tools/oracle/serve_gate.sh <game>` replays the `serve_script*.jsonl` protocol scripts into both
+  servers and compares every non-audio message and scene file. It builds scratch copies with the wall-clock paused
+  ticks off; with them on, not even two C# runs agree.
 - Game folder: `/srv/files/Games/The Sims Legacy Collection` (read-only; run under `bwrap --dev-bind / / --ro-bind`).
 - Rules from the user: work sequentially, no subagents unless asked; commit locally only, never push.
 
@@ -144,8 +147,11 @@ in-process over a JSON line channel, so the server is on the critical path.
 - [x] SimsSimulation: WorldBootstrap (`bootstrap` oracle mode), with the missing engine TutorialEvents.
 - [x] SimsSimulation: NeighborhoodEdits, NeighborhoodExport (`neighborhood` oracle mode). This found a
   use-after-free in `ObjectRegistry::WithRefreshedPeople`, now fixed.
-- [ ] SimsSimulation: the server (SimulationServer partials, InputWaiter, FrontendAudioServer), with plugin stubs.
-- [ ] Gate for phase 2: `serve-replay` oracle mode; JSON responses match the C# server.
+- [x] SimsSimulation: the server (SimulationServer partials, InputWaiter, FrontendAudioServer, SaveCompatibility),
+  with the plugin host stubbed (`PluginHost`), and the `SimsSimulation` executable (serving modes of ServingEntry).
+- [x] Gate for phase 2: `serve_gate.sh`; 0 of 76 requests differ (one house, 5; edits, roofs, save/load, scene files).
+  Not exercised yet: travel/neighborhood ops, households and move-in, outfits, cheats, `stream`/direct animation,
+  `--serve-audio`, `--export-neighborhood`, other houses; move/sell only as a refusal both sides give.
 - [ ] Phase 3: SimsSDL client (platform, input, audio, SDL_GPU renderer, UI, live controller). Give the user a
   Linux build as soon as anything is visible.
 - [ ] Later: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility), authoring and audit tools

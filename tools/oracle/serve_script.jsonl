@@ -1,0 +1,16 @@
+{"op":"speed","value":0}
+{"op":"state"}
+{"op":"step","count":1}
+{"op":"step","count":100}
+{"op":"selectSim","objectID":"$person"}
+{"op":"catalogPage","category":0,"offset":0,"count":8}
+{"op":"buildCatalogPage","kind":"floor","offset":0,"count":8}
+{"op":"walls","mode":"up"}
+{"op":"cameraOrientation","value":1}
+{"op":"level","value":2}
+{"op":"level","value":1}
+{"op":"mode","mode":"buy"}
+{"op":"step","count":300}
+{"op":"audioState"}
+{"op":"neighborhood"}
+{"op":"saveBackups"}
