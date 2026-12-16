@@ -29,10 +29,10 @@ coordinator merges both into `cpp-port` before the next pair starts.
 
 | # | Block | Needs | Batch | Status |
 |---|---|---|---|---|
-| 1 | Bitmaps, fonts, game strings | none | 1 | |
+| 1 | Bitmaps, fonts, game strings | none | 1 | done |
 | 2 | 2D drawing over the lot, UI skeleton, mouse routing | 1 | 2 | |
 | 3 | Dialog and personality data, message layout | none | 2 | |
-| 4 | Control panel data and layouts | none | 1 | |
+| 4 | Control panel data and layouts | none | 1 | done |
 | 5 | Catalog and placement data | none | 3 | |
 | 6 | Build brushes, terrain and wallpaper requests | none | 5 | |
 | 7 | Dialogs on screen | 2, 3 | 3 | |
