@@ -78,6 +78,20 @@ LiveUI::LiveUI(const GameContent& content)
     Layers.Attach(UILayer::Tooltip, panelTooltips_);
 }
 
+void LiveUI::ShowScreen(UIOverlay* screen) {
+    Layers.Detach(screen_ ? *screen_ : static_cast<UIOverlay&>(gameplay_));
+    Layers.Detach(speedControl_);
+    Layers.Detach(panelTooltips_);
+    screen_ = screen;
+    if (screen) {
+        Layers.Attach(UILayer::World, *screen);
+    } else {
+        Layers.Attach(UILayer::Panel, gameplay_);
+        Layers.Attach(UILayer::Controls, speedControl_);
+        Layers.Attach(UILayer::Tooltip, panelTooltips_);
+    }
+}
+
 std::shared_ptr<UITexture> LiveUI::LoadTexture(const std::string& path, bool transparent) const {
     const SimsBitmap bitmap(Content.Read(path));
     return std::make_shared<UITexture>(bitmap.Width(), bitmap.Height(),
@@ -104,7 +118,7 @@ std::vector<UIDraw> LiveUI::Draws(Base::Vector2 canvas, float scale, int speed) 
     Layers.Frame = {canvas, scale, speed};
     std::vector<UIDraw> draws;
     UpdatePausedBannerState(speed);
-    if (pausedBannerVisible_ && pausedBanner_.Texture) {
+    if (!screen_ && pausedBannerVisible_ && pausedBanner_.Texture) {
         if (const auto rect = PausedBannerRect(Layers.Frame.Logical()))
             draws.push_back({pausedBanner_.Texture, ScaledRect(*rect, scale), {0, 0, 1, 1}, 1});
     }

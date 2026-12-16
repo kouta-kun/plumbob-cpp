@@ -63,6 +63,7 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/Core/PlacementTooltip.cpp
   SimsSDL/Core/OriginalGameplayLayout.cpp
   SimsSDL/Core/Packs.cpp
+  SimsSDL/Core/NeighborhoodLogic.cpp
   SimsSDL/UI/OriginalUIStrings.cpp
   SimsSDL/UI/UITexture.cpp
   SimsSDL/UI/UIDraw.cpp

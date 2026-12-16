@@ -1,4 +1,4 @@
-// Program.cs: a house running in a window, or an exported lot, either in a window that can be panned and zoomed or,
+// Program.cs: the game in a window, from the neighborhood screen or from a house, or an exported lot, either in a window that can be panned and zoomed or,
 // with --png, as a still picture.
 #include <SDL3/SDL_main.h>
 
@@ -21,7 +21,7 @@ namespace {
 constexpr const char* Usage =
     "usage: SimsSDL --scene <scene.json> [--png <out.png>] [--width 1160] [--height 820]\n"
     "               [--zoom far|medium|near|closer|closest] [--scale 2] [--no-lighting] [--no-ambient]\n"
-    "       SimsSDL --game <dir> --workspace <dir> --house <n> [--data-root <dir>] [--profile player]\n"
+    "       SimsSDL --game <dir> --workspace <dir> [--house <n>] [--data-root <dir>] [--profile player]\n"
     "               [--neighborhood 1] [--speed 0..3] [--script <file>] [--answer-dialogs]\n"
     "               [--no-edgescroll]\n"
     "               [--no-autocenter],\n"
@@ -77,16 +77,16 @@ Options Parse(int argc, char** argv) {
         else if (name == "--no-autocenter") options.Live.AutoCenter = false;
         else throw Base::ArgumentException("unknown argument: " + name);
     }
-    if (options.Live.House > 0) {
+    if (options.Live.House > 0 || !options.Live.Game.empty()) {
         if (options.Live.Game.empty() || options.Live.Workspace.empty())
-            throw Base::ArgumentException("--house needs --game and --workspace");
+            throw Base::ArgumentException("the game needs --game and --workspace");
         if (options.Live.DataRoot.empty()) options.Live.DataRoot = options.Live.Workspace;
         if (!options.Scene.empty() || !options.Png.empty())
-            throw Base::ArgumentException("--house does not go with --scene or --png");
+            throw Base::ArgumentException("--game does not go with --scene or --png");
     } else if (options.Scene.empty()) {
-        throw Base::ArgumentException("--scene or --house is required");
+        throw Base::ArgumentException("--scene or --game is required");
     } else if (!options.Script.empty()) {
-        throw Base::ArgumentException("--script needs --house");
+        throw Base::ArgumentException("--script needs --game");
     }
     return options;
 }
@@ -180,11 +180,16 @@ void RunWindow(const Options& options) {
     constexpr double BackgroundFrameSeconds = 1.0 / 30.0;
 
     SimsSDL::GPUContext gpu;
-    SimsSDL::LotRenderer renderer(gpu);
-    renderer.SetZoom(options.Zoom);
-    renderer.LightingEnabled = options.Lighting;
-    renderer.AmbientEnabled = options.Ambient;
-    if (options.Live.House == 0) renderer.LoadScene(options.Scene);
+    // Made anew for each house or map.
+    std::unique_ptr<SimsSDL::LotRenderer> lot;
+    const auto makeRenderer = [&](LotZoom zoom) {
+        lot = std::make_unique<SimsSDL::LotRenderer>(gpu);
+        lot->SetZoom(zoom);
+        lot->LightingEnabled = options.Lighting;
+        lot->AmbientEnabled = options.Ambient;
+    };
+    makeRenderer(options.Zoom);
+    if (options.Live.Game.empty()) lot->LoadScene(options.Scene);
 
     const Window window(gpu.Device(), options.Width, options.Height);
     std::unique_ptr<RenderTargets> targets;
@@ -194,15 +199,18 @@ void RunWindow(const Options& options) {
     std::unique_ptr<SimsSDL::InputScript> script;
     if (!options.Script.empty()) script = std::make_unique<SimsSDL::InputScript>(options.Script);
     std::unique_ptr<SimsSDL::LiveController> live;
-    if (options.Live.House > 0) live = std::make_unique<SimsSDL::LiveController>(renderer, options.Live);
-    if (live)
+    const auto startLive = [&](const SimsSDL::LiveOptions& with) {
+        live = std::make_unique<SimsSDL::LiveController>(*lot, with);
         live->WarpPointer = [&window](Base::Vector2 at) {
             const float density = std::max(SDL_GetWindowPixelDensity(window.Handle), 0.01f);
             SDL_WarpMouseInWindow(window.Handle, at.X / density, at.Y / density);
         };
+    };
+    if (!options.Live.Game.empty()) startLive(options.Live);
 
-    const auto moveBy = [&](Base::Vector2 delta) { renderer.SetPan(renderer.Pan() + delta); };
+    const auto moveBy = [&](Base::Vector2 delta) { lot->SetPan(lot->Pan() + delta); };
     const auto onKey = [&](const SDL_KeyboardEvent& key) {
+        auto& renderer = *lot;
         if (IsToggleFullscreenShortcut(key.key, key.mod)) {
             if (!key.repeat)
                 SDL_SetWindowFullscreen(window.Handle, !(SDL_GetWindowFlags(window.Handle) & SDL_WINDOW_FULLSCREEN));
@@ -226,6 +234,16 @@ void RunWindow(const Options& options) {
     };
 
     while (running) {
+        if (live && live->Next()) {
+            const auto next = *live->Next();
+            const auto zoom = lot->Zoom();
+            const float scale = lot->UIScale;
+            live.reset();
+            makeRenderer(zoom);
+            lot->UIScale = scale;
+            startLive(next);
+        }
+        auto& renderer = *lot;
         const auto flags = SDL_GetWindowFlags(window.Handle);
         if (!script && ((flags & SDL_WINDOW_OCCLUDED) || !(flags & SDL_WINDOW_INPUT_FOCUS))) {
             const double remaining = BackgroundFrameSeconds - (SDL_GetTicksNS() - lastFrame) * 1e-9;
@@ -325,6 +343,7 @@ void RunWindow(const Options& options) {
             SDL_GetWindowSizeInPixels(window.Handle, &pixelWidth, &pixelHeight);
             live->Tick({static_cast<float>(pixelWidth), static_cast<float>(pixelHeight)});
             if (script && live->Failed()) throw Base::InvalidOperationException(*live->Failed());
+            if (live->QuitRequested()) running = false;
         }
         if (script) {
             int pixelWidth = 0, pixelHeight = 0;
