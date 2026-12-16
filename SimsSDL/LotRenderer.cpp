@@ -77,10 +77,14 @@ void LotRenderer::LoadScene(const std::string& path) {
         for (const auto index : slot) sceneTextures_.push_back(uploaded[index]);
         scene_ = std::move(scene);
 
-        terrainBuffer_ = MakeTerrain(*scene_);
+        terrainBuffer_ = scene_->TerrainVertices ? MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_)) : nullptr;
+        surroundingsTerrain_ = nullptr;
+        surroundingsRoads_.clear();
+        surroundingsDecorations_.clear();
+        surroundingsMargin_ = 0;
         static const std::vector<LotScene::Mesh> none;
         const auto& meshes = scene_->Meshes ? *scene_->Meshes : none;
-        meshSlices_ = MakeCombinedMeshes(meshes);
+        meshSlices_ = MakeCombinedMeshes(meshes, &floorDepth_);
         meshBounds_ = ComputeMeshBounds(meshes);
 
         activeShadowSpriteIndices_.clear();
@@ -143,6 +147,7 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
                          msaaColor->Height == color.Height && msaaDepth->Width == depth.Width &&
                          msaaDepth->Height == depth.Height && msaaColor->SampleCount > SDL_GPU_SAMPLECOUNT_1 &&
                          msaaColor->SampleCount == msaaDepth->SampleCount;
+    UpdateSurroundings(canvas, command);
     auto* pass = BeginPass(command, useMsaa ? *msaaColor : color, useMsaa ? *msaaDepth : depth,
                            useMsaa ? &color : nullptr);
     try {

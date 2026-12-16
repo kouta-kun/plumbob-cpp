@@ -43,17 +43,17 @@ original bitmaps are used.
 
 ## Status (2026-12-16)
 
-Stage 1 is done. `build-release/SimsSDL --scene <dir/scene.json> --png out.png` draws the lot. Against the C#
-client on one exported lot the pixels are identical at medium and near zoom, also with `--no-lighting` and
-`--no-ambient`. At `--zoom far --scale 1` 99.67% of the pixels the C++ client draws match, and the neighbouring
-terrain is missing.
+Stage 1 is done. `build-release/SimsSDL --scene <dir/scene.json> --png out.png` draws the lot.
 
-Moved from stage 1 to stage 2: the surroundings (`Core/LotSurroundings.cs`), the sprite atlas (a single frame never
-uses it), censor boxes, placement grids and ghosts. Also not ported from `GPU.cs`: shader hot reload, plugin
-pipelines, pipeline pre-warming, the upload buffer pool, texture sharing by content, Direct3D and Metal. The one
-scene compared has no visible roofs, basement or translucent avatar, so that drawing code is untested.
+Stage 2 is under way. The surroundings (`Core/LotSurroundings.cpp`) are in: on eleven lots, at several zooms, the
+picture is identical to the C# client's, pixel for pixel. Left: the window, the sprite atlas (a single frame never
+uses it), censor boxes, placement grids and ghosts.
 
-Start stage 2 with `LotSurroundings`, then the window.
+Not ported from `GPU.cs`: shader hot reload, plugin pipelines, pipeline pre-warming, the upload buffer pool,
+texture sharing by content, Direct3D and Metal. Basement and see-through avatar drawing has not been compared.
+
+To compare: export a lot with `printf '{"op":"scene"}\n{"op":"quit"}\n' | SimsSimulation GAME WORKSPACE --serve DIR
+HOUSE`, then render `DIR/scene/scene-1.json` with both clients under `xvfb-run` with the same options.
 
 ## Lot enhancements
 

@@ -103,14 +103,35 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
     };
 
     const auto drawGround = [&] {
-        if (!terrainBuffer_) return;
-        Quad transform(lotTransform, canvas);
-        if (scene.ViewingBasement()) transform.Rect.Y += 2.95f * 40.0f * scale;  // PlacementPreview.StoryLiftPerLevel
-        transform.Tint = EffectiveOutsideTint();
-        transform.UvRect = {static_cast<float>(TerrainDetail), static_cast<float>(zoom), 0.0f, 0.0f};
-        bind(GPUContext::Program::Terrain, GPUContext::DepthMode::Flat);
-        bindVertices(*terrainBuffer_);
-        draw(transform, static_cast<std::uint32_t>(terrainBuffer_->Count));
+        const auto outsideTint = EffectiveOutsideTint();
+        for (const auto* terrain : {&surroundingsTerrain_, &terrainBuffer_}) {
+            if (!*terrain) continue;
+            Quad transform(lotTransform, canvas);
+            if (scene.ViewingBasement()) {
+                transform.Rect.Y += 2.95f * 40.0f * scale;  // PlacementPreview.StoryLiftPerLevel
+            }
+            transform.Tint = outsideTint;
+            if (scene.ViewingBasement() && terrain == &surroundingsTerrain_)
+                transform.Tint = {outsideTint.X * 0.5f, outsideTint.Y * 0.3f, outsideTint.Z * 0.45f, outsideTint.W};
+            transform.UvRect = {static_cast<float>(TerrainDetail), static_cast<float>(zoom), 0.0f, 0.0f};
+            bind(GPUContext::Program::Terrain, GPUContext::DepthMode::Flat);
+            bindVertices(**terrain);
+            draw(transform, static_cast<std::uint32_t>((*terrain)->Count));
+        }
+
+        if (scene.ViewingBasement()) return;
+        auto* roadSampler = settledIntegerUi ? artSampler : GPU.AnisoSampler;
+        for (const auto& [road, slice] : surroundingsRoads_) {
+            const auto* image = texture(road.TextureFor(assetZoom));
+            if (!image || image->Format == SDL_GPU_TEXTUREFORMAT_R8_UNORM) continue;
+            bind(GPUContext::Program::Surface, GPUContext::DepthMode::Flat);
+            bindTexture(*image, roadSampler);
+            bindVertices(*slice.Buffer);
+            Quad transform(lotTransform, canvas);
+            transform.Tint = outsideTint;
+            transform.DepthInterval = FirstVertex(slice.FirstVertex);
+            draw(transform, slice.VertexCount);
+        }
     };
 
     // Floor shadows are only drawn while the game is live.
@@ -266,6 +287,34 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
                             tint,    uvX,       sunDir, slice.FirstVertex, slice.VertexCount};
     };
 
+    // The trees around the lot sort in among the ground story's furniture.
+    const bool decorate = !surroundingsDecorations_.empty() && !scene.ViewingBasement();
+    bool drewSurroundingsShadows = !decorate, drewSurroundingsSprites = !decorate;
+    const auto outsideLight = LightingEnabled && scene.Lighting ? scene.Lighting->Outside.Multiplier().X : 1.0f;
+    const float surroundingsShadowOpacity = std::clamp((outsideLight - 0.35f) / 0.65f, 0.20f, 1.0f);
+    const auto drawSurroundingsShadows = [&] {
+        drewSurroundingsShadows = true;
+        if (!floorShadows) return;
+        for (const auto& sprite : surroundingsDecorations_)
+            if (const auto* shadow = sprite.FloorShadowImage(zoom))
+                drawShadow(*shadow, sprite.X, sprite.Y, surroundingsShadowOpacity);
+    };
+    const auto drawAllDecorations = [&] {
+        drewSurroundingsSprites = true;
+        bool anyDepth = false;
+        for (const auto& sprite : surroundingsDecorations_) {
+            anyDepth = anyDepth || sprite.DepthTexture.has_value();
+            drawSprite(sprite, SpritePassMode::OpaqueCore);
+        }
+        if (anyDepth && scale >= 0.14f)
+            for (const auto& sprite : surroundingsDecorations_) drawSprite(sprite, SpritePassMode::EdgeFringe);
+    };
+    const auto itemSortDepth = [&](SceneDrawItem item) {
+        const auto index = static_cast<std::size_t>(item.Index);
+        return item.IsSprite() ? scene.Sprites[index].Depth.value_or(static_cast<float>(item.Index))
+                               : (*scene.Meshes)[index].Depth;
+    };
+
     int lastShadowLevel = 0;
     // A basement that is not being viewed goes first, under the ground.
     for (int phase = 0; phase < 2; phase++) {
@@ -290,6 +339,7 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
 
             if (!buriedPhase && layer >= 1 && lastShadowLevel < level) {
                 lastShadowLevel = level;
+                if (!drewSurroundingsShadows) drawSurroundingsShadows();
                 if (floorShadows) {
                     for (const int index : activeShadowSpriteIndices_) {
                         const auto& sprite = scene.Sprites[static_cast<std::size_t>(index)];
@@ -304,9 +354,26 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
                 }
             }
 
+            const bool interleave = !drewSurroundingsSprites && level == 1 && layer == 1;
+            if (!drewSurroundingsSprites && !buriedPhase && (level > 1 || (level == 1 && layer > 1)))
+                drawAllDecorations();
+
             bool hasDepthSprites = false;
+            std::size_t next = 0;
+            const auto drawDecorationsUpTo = [&](std::optional<float> depth, SpritePassMode mode) {
+                while (next < surroundingsDecorations_.size() &&
+                       (!depth || surroundingsDecorations_[next].Depth.value_or(0.0f) <= *depth)) {
+                    const auto& sprite = surroundingsDecorations_[next++];
+                    if (mode != SpritePassMode::EdgeFringe) {
+                        flushMesh();
+                        hasDepthSprites = hasDepthSprites || sprite.DepthTexture.has_value();
+                    }
+                    drawSprite(sprite, mode);
+                }
+            };
             for (std::size_t i = sliceStart; i < sliceEnd; i++) {
                 const auto item = items[i];
+                if (interleave) drawDecorationsUpTo(itemSortDepth(item), SpritePassMode::OpaqueCore);
                 if (item.IsSprite()) {
                     flushMesh();
                     const auto& sprite = scene.Sprites[static_cast<std::size_t>(item.Index)];
@@ -317,15 +384,27 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
                 }
             }
             flushMesh();
+            if (interleave) {
+                drawDecorationsUpTo(std::nullopt, SpritePassMode::OpaqueCore);
+                drewSurroundingsSprites = true;
+            }
 
             // The soft edges of depth sprites go over the whole group's opaque cores.
-            if (hasDepthSprites && scale >= 0.14f)
-                for (std::size_t i = sliceStart; i < sliceEnd; i++)
+            if (hasDepthSprites && scale >= 0.14f) {
+                next = 0;
+                for (std::size_t i = sliceStart; i < sliceEnd; i++) {
+                    if (interleave) drawDecorationsUpTo(itemSortDepth(items[i]), SpritePassMode::EdgeFringe);
                     if (items[i].IsSprite())
                         drawSprite(scene.Sprites[static_cast<std::size_t>(items[i].Index)], SpritePassMode::EdgeFringe);
+                }
+                if (interleave) drawDecorationsUpTo(std::nullopt, SpritePassMode::EdgeFringe);
+            }
             sliceStart = sliceEnd;
         }
     }
+
+    if (!drewSurroundingsShadows) drawSurroundingsShadows();
+    if (!drewSurroundingsSprites) drawAllDecorations();
 
     EncodeTranslucentAvatars(pass, command, canvas, *viewport, sampleCount);
 }
