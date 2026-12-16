@@ -81,27 +81,50 @@ void LiveController::ReadDialog(const Base::Json& state) {
     const auto* dialogs = state.Find("dialogs");
     if (!dialogs || !dialogs->IsArray()) return;
     if (dialogs->Items().empty()) {
-        dialog_.clear();
+        CloseDialog();
         return;
     }
-    const auto& first = dialogs->Items().front();
-    const auto token = Text(first, "token");
-    if (token == dialog_ || answeredDialogs_.count(token)) return;
+    // The first blocking one, or else the first.
+    const Base::Json* first = &dialogs->Items().front();
+    for (const auto& entry : dialogs->Items()) {
+        if (!Flag(entry, "blocking").value_or(false)) continue;
+        first = &entry;
+        break;
+    }
+    const auto token = Text(*first, "token");
+    if (token == dialog_) return;
+    CloseDialog();
+    if (answeredDialogs_.count(token)) return;
     dialog_ = token;
-    dialogKind_ = Whole(first, "kind").value_or(0);
-    if (options_.AnswerDialogs)
-        AnswerDialog();
-    else
-        std::fprintf(stderr, "\n[%s] %s\n(press Enter)\n", Text(first, "title").c_str(), Text(first, "message").c_str());
+    dialogKind_ = Whole(*first, "kind").value_or(0);
+    std::fprintf(stderr, "dialog \"%s\": %s\n", Text(*first, "title").c_str(), Text(*first, "message").c_str());
+    try {
+        dialogOverlay_ = std::make_unique<OriginalDialogOverlay>(
+            GameDialog::FromJson(*first), ui_, renderer_.SceneRoot(),
+            [this](std::uint8_t code, const std::string& text) { Respond(code, text); });
+        ui_.Layers.Attach(UILayer::Dialog, *dialogOverlay_);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Game dialog: %s\n(press Enter)\n", error.what());
+    }
+    if (options_.AnswerDialogs) AnswerDialog();
+}
+
+void LiveController::CloseDialog() {
+    dialog_.clear();
+    if (!dialogOverlay_) return;
+    ui_.Layers.Detach(*dialogOverlay_);
+    dialogOverlay_.reset();
+}
+
+// The dialog stays up until a state no longer has it.
+void LiveController::Respond(int code, const std::string& text) {
+    if (dialog_.empty() || !answeredDialogs_.insert(dialog_).second) return;
+    bridge_.Send("dialogResponse", Base::Json::Object({{"token", dialog_}, {"code", code}, {"text", text}}));
+    if (dialogOverlay_) dialogOverlay_->Submitting = true;
 }
 
 // The first button answers 0 in every kind of dialog. Kind 10 is the phone book, which wants a choice.
-void LiveController::AnswerDialog() {
-    if (dialog_.empty() || !answeredDialogs_.insert(dialog_).second) return;
-    bridge_.Send("dialogResponse", Base::Json::Object(
-                                       {{"token", dialog_}, {"code", 0}, {"text", dialogKind_ == 10 ? "-1" : ""}}));
-    dialog_.clear();
-}
+void LiveController::AnswerDialog() { Respond(0, dialogKind_ == 10 ? "-1" : ""); }
 
 void LiveController::SimulationEvent(const Base::Json& message) {
     const auto type = Text(message, "type");
@@ -118,6 +141,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
         if (options_.Speed) bridge_.Send("speed", Base::Json::Object({{"value", *options_.Speed}}));
     }
     const auto ok = Flag(message, "ok");
+    if (ok == false && dialogOverlay_) dialogOverlay_->Submitting = false;
     if (ok == false)
         std::fprintf(stderr, "%s failed: %s\n", Text(message, "operation").c_str(), Text(message, "error").c_str());
     // A dialog pauses the game.
@@ -319,7 +343,7 @@ bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
         case SDLK_TAB: NextSim(); return true;
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
-            if (!dialog_.empty())
+            if (!dialog_.empty() && !dialogOverlay_)
                 AnswerDialog();
             else if (selectedSim_ != 0)
                 centreOnSelected_ = true;
