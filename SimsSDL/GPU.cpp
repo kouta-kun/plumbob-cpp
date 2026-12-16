@@ -122,7 +122,7 @@ std::string GPUContext::ShaderDirectory() {
 #ifdef SIMS_SDL_SOURCE_SHADERS
     if (std::filesystem::is_directory(SIMS_SDL_SOURCE_SHADERS, ignored)) return SIMS_SDL_SOURCE_SHADERS;
 #endif
-    throw ContentError("SDL shaders are missing; set SIMS_SDL_SHADERS");
+    throw ContentError("SDL shaders are missing: copy the Shaders folder beside the program, or set SIMS_SDL_SHADERS");
 }
 
 SDL_GPUShader* GPUContext::Shader(const ShaderSpec& spec) {

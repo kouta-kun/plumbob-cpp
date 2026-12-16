@@ -351,8 +351,14 @@ void RunWindow(const Options& options) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    Options options;
     try {
-        const auto options = Parse(argc, argv);
+        options = Parse(argc, argv);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n%s", error.what(), Usage);
+        return 1;
+    }
+    try {
         if (!SDL_Init(SDL_INIT_VIDEO)) throw SimsSDL::SDLError("SDL_Init");
         if (options.Png.empty())
             RunWindow(options);
@@ -361,7 +367,7 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return 0;
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "%s\n%s", error.what(), Usage);
+        std::fprintf(stderr, "%s\n", error.what());
         return 1;
     }
 }

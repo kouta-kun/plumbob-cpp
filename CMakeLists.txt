@@ -63,6 +63,13 @@ if(SDL3_FOUND)
     SIMS_SDL_SOURCE_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders")
   add_executable(SimsSDL SimsSDL/Program.cpp)
   target_link_libraries(SimsSDL PRIVATE sims_sdl)
+  # The shaders go beside the program, so that the two can be copied to another machine together.
+  file(GLOB SIMS_SDL_SHADER_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders/*.spv)
+  add_custom_target(sims_sdl_shaders
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:SimsSDL>/Shaders
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SIMS_SDL_SHADER_FILES} $<TARGET_FILE_DIR:SimsSDL>/Shaders
+    VERBATIM)
+  add_dependencies(SimsSDL sims_sdl_shaders)
 endif()
 
 add_executable(SimsSimulation SimsSimulation/Program.cpp)
