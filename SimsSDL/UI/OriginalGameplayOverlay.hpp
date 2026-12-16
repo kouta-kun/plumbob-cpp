@@ -37,6 +37,7 @@ private:
                      std::map<std::string, UIImage>& used);
     void UpdateMotiveTracking(const GameplayPanelState& next, std::uint64_t nowMs);
     void AppendNeeds(double top, std::uint64_t nowMs, std::vector<UIPart>& parts);
+    int ShownActions(double width) const;
     void AppendQueue(double width, std::vector<UIPart>& parts) const;
     void AppendBack(const UIFrame& frame, std::vector<UIDraw>& draws) const;
     void AppendControls(const UIFrame& frame, std::vector<UIDraw>& draws) const;

@@ -386,8 +386,12 @@ void OriginalGameplayOverlay::AppendNeeds(double top, std::uint64_t nowMs, std::
     }
 }
 
+int OriginalGameplayOverlay::ShownActions(double width) const {
+    return std::min(static_cast<int>(queued_.size()), std::max(0, static_cast<int>((width - 32) / 50)));
+}
+
 void OriginalGameplayOverlay::AppendQueue(double width, std::vector<UIPart>& parts) const {
-    const int shown = std::min(static_cast<int>(queued_.size()), std::max(0, static_cast<int>((width - 32) / 50)));
+    const int shown = ShownActions(width);
     for (int i = 0; i < shown; i++) {
         const auto& [action, icon] = queued_[static_cast<std::size_t>(i)];
         CGRect rect = Layout::Action(i);
@@ -488,14 +492,25 @@ bool OriginalGameplayOverlay::Covers(const UIFrame& frame, CGPoint point) const 
     const CGPoint local = frame.Local(point);
     const CGSize canvas = frame.Logical();
     if (CGRect{0, canvas.Height - 183, 220, 183}.Contains(local)) return true;
+    for (int i = 0; i < ShownActions(canvas.Width); i++)
+        if (Layout::Action(i).Contains(local)) return true;
     if (ui_.PanelMinimized) return false;
     return (local.Y >= canvas.Height - 100 && local.X >= 0 && local.X <= canvas.Width) ||
            CGRect{220, canvas.Height - 150, 193, 150}.Contains(local);
 }
 
 bool OriginalGameplayOverlay::Press(const UIFrame& frame, CGPoint point) {
-    if (!state_ || ui_.PanelMinimized || !ui_.SimChosen) return false;
     CGPoint local = frame.Local(point);
+    for (int i = 0; i < ShownActions(frame.Logical().Width); i++) {
+        auto& action = queued_[static_cast<std::size_t>(i)].Action;
+        if (!Layout::Action(i).Contains(local)) continue;
+        if (action.Cancellable && !action.CancelRequested && !ui_.OptionsMode && ui_.CancelChosen) {
+            action.CancelRequested = true;  // until the server says so itself
+            ui_.CancelChosen(action.Token);
+        }
+        return false;
+    }
+    if (!state_ || ui_.PanelMinimized || !ui_.SimChosen) return false;
     local.Y -= frame.Logical().Height - 150;
     const auto household = state_->Household();
     const int count = std::min<int>(Layout::MaxHouseholdPortraits, static_cast<int>(household.size()));

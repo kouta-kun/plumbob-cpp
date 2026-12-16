@@ -48,6 +48,7 @@ public:
     // Called for a click on the speed control.
     std::function<void(int speed)> SpeedChosen;
     std::function<void(int sim)> SimChosen;  // a portrait was clicked
+    std::function<void(const std::string& token)> CancelChosen;  // a queued action was clicked
     // What the lot is shown as, for the buttons.
     std::string WallMode = "down";
     bool RoofsVisible = false;

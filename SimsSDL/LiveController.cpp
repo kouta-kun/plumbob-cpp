@@ -48,6 +48,11 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
     ui_.SimChosen = [this](int id) {
         if (!blockingDialog_) SelectSim(id, true);
     };
+    ui_.CancelChosen = [this](const std::string& token) {
+        if (blockingDialog_) return;
+        DismissMenu();
+        bridge_.Send("cancelAction", Base::Json::Object({{"objectID", selectedSim_}, {"token", token}}));
+    };
     chosenSpeed_ = options_.Speed;
     bridge_.Start(options_.Game, options_.House);
 }
