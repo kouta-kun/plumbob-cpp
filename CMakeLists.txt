@@ -52,6 +52,11 @@ list(REMOVE_ITEM SIMS_SIMULATION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SimsSimulat
 add_library(sims_simulation STATIC ${SIMS_SIMULATION_SOURCES})
 target_link_libraries(sims_simulation PUBLIC sims_engine)
 
+file(GLOB_RECURSE SIMS_SDL_SOURCES CONFIGURE_DEPENDS SimsSDL/*.cpp)
+list(REMOVE_ITEM SIMS_SDL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SimsSDL/Program.cpp)
+add_library(sims_sdl STATIC ${SIMS_SDL_SOURCES})
+target_link_libraries(sims_sdl PUBLIC sims_simulation)
+
 add_executable(SimsSimulation SimsSimulation/Program.cpp)
 target_link_libraries(SimsSimulation PRIVATE sims_simulation)
 

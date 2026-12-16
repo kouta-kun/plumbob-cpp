@@ -35,10 +35,11 @@ tested with it.
 - Mods screen, pack tool, plugin host and plugin panels. Content mounting code that the game needs to load at all
   stays; separating it from `ModManager` is part of stage 1.
 
-## Deferred (about 7k lines)
+## Dropped (about 7k lines)
 
-HD vector interface and sharp text (`SvgIconRenderer`, `SimsVectorUiKit*`, `VectorBannerRenderer`): the user has not
-yet decided. The recommendation is a later pass, using the original bitmaps meanwhile.
+HD vector interface and sharp text (`SvgIconRenderer`, `SimsVectorUiKit*`, `VectorBannerRenderer`): the user decided
+(2026-12-16) to leave it out, because the target platforms have neither the resolution nor the compute for it. The
+original bitmaps are used.
 
 ## To check at the start of the stage concerned
 
