@@ -1112,7 +1112,7 @@ void OriginalNeighborhoodOverlay::AppendBannerTipItems(CGSize canvas, float uiSc
 void OriginalNeighborhoodOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws) {
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const CGSize canvas{static_cast<double>(frame.Canvas.X), static_cast<double>(frame.Canvas.Y)};
-    Append(draws, DrawItems(canvas, SuppressTooltips ? 0.0f : frame.Scale, now), 1.0f);
+    Append(draws, DrawItems(canvas, SuppressTooltips ? 0.0f : UIScale, now), 1.0f);
 }
 
 }  // namespace SimsSDL

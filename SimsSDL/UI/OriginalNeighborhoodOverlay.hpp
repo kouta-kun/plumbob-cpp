@@ -94,6 +94,7 @@ public:
     bool RezoneMode() const { return rezoneMode_; }
     bool QuickTips = true;
     bool SuppressTooltips = false;  // while a dialog is open
+    float UIScale = 2;              // of the lot; the frame it is drawn in has the dialogs' scale
 
     void UpdateHover(CGPoint point, CGSize canvas);
     std::optional<int> HouseAt(CGPoint point, CGSize canvas);

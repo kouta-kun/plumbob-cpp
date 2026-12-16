@@ -40,6 +40,15 @@ std::string ExportNeighborhood(const std::string& game, const std::string& dataR
     return session;
 }
 
+// SimulationEngineSelection.ReturnNeighborhoodMode, without travel: the map a lot is on.
+int NeighborhoodModeOfLot(int house) {
+    if (house >= 21 && house <= 30) return 2;
+    if (house >= 40 && house <= 49) return 3;
+    if (house >= 81 && house <= 89) return 5;
+    if (house >= 90 && house <= 99) return 7;
+    return 1;
+}
+
 }  // namespace
 
 void LiveController::LoadBaseNeighborhood(int mode) {
@@ -50,7 +59,10 @@ void LiveController::LoadBaseNeighborhood(int mode) {
 }
 
 void LiveController::TickNeighborhood() {
-    if (neighborhood_) neighborhood_->SuppressTooltips = localDialog_ != nullptr;
+    if (neighborhood_) {
+        neighborhood_->SuppressTooltips = localDialog_ != nullptr;
+        neighborhood_->UIScale = Scale();
+    }
     if (!neighborhoodExport_.valid() ||
         neighborhoodExport_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
@@ -63,7 +75,7 @@ void LiveController::TickNeighborhood() {
         std::filesystem::remove_all(session);
         ui_.ShowScreen(overlay.get());
         neighborhood_ = std::move(overlay);
-        if (pointer_) Hover(*pointer_);
+        neighborhood_->UIScale = Scale();
     } catch (const std::exception& error) {
         std::error_code ignored;
         if (!session.empty()) std::filesystem::remove_all(session, ignored);
@@ -120,7 +132,6 @@ void LiveController::OpenNeighborhoodHouse(int house) {
     if (house == 7) renderer_.SetZoom(LotZoom::Far);
     next_ = options_;
     next_->House = house;
-    next_->MapMode = neighborhood_->Mode();
 }
 
 void LiveController::ChooseBannerAction(BannerAction action) {
@@ -157,6 +168,7 @@ void LiveController::OfferReturnToNeighborhood() {
             }
             next_ = options_;
             next_->House = 0;
+            next_->MapMode = NeighborhoodModeOfLot(options_.House);
         });
 }
 

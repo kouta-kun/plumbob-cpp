@@ -115,7 +115,10 @@ double LiveUI::FullscreenOverlayScale(CGSize canvas, float uiScale) {
 }
 
 std::vector<UIDraw> LiveUI::Draws(Base::Vector2 canvas, float scale, int speed) {
-    Layers.Frame = {canvas, scale, speed};
+    // Over a screen of its own the dialogs are sized to the window, as the C#'s OverlayScale does.
+    const float dialogScale =
+        screen_ ? static_cast<float>(FullscreenOverlayScale({canvas.X, canvas.Y}, scale)) : scale;
+    Layers.Frame = {canvas, dialogScale, speed};
     std::vector<UIDraw> draws;
     UpdatePausedBannerState(speed);
     if (!screen_ && pausedBannerVisible_ && pausedBanner_.Texture) {
