@@ -24,6 +24,8 @@
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
 #include "SimsEngine/Simulation/TutorialEvents.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
+#include "SimsEngine/World/WallCatalog.hpp"
+#include "SimsEngine/World/WallpaperCatalog.hpp"
 #include "SimsEngine/World/LotFloors.hpp"
 #include "SimsEngine/World/LotPool.hpp"
 #include "SimsEngine/World/LotRoofCoverage.hpp"
@@ -560,15 +562,22 @@ private:
     std::map<const SimsEngine::Formats::IffFile*, std::pair<FilePointer, int>> architectureLayerValueCache;
     FilePointer cachedRoofLot;
     RoofInformation cachedRoofInfo;
+    std::optional<std::vector<std::string>> cachedRoofStyles;
+    FilePointer basementLot;
+    bool basementCached = false;
+    bool furnishingsCurveLoaded = false;
     std::optional<std::uint64_t> lastStreamedObjectsSignature;
     FilePointer buildableLot;
     std::optional<SimsEngine::World::LotTiles> cachedEffectiveTiles;
     std::optional<std::vector<bool>> buildableMask;
     std::optional<std::vector<bool>> buildableLevel2Mask;
+    int buildableUpperLevel = 0;
     FilePointer stateFloorsLot;
     std::optional<std::vector<int>> stateFloorsCache;
+    int stateFloorsLevel = 0;
     FilePointer stateWallsLot;
     std::optional<Json> stateWallsCache;
+    int stateWallsLevel = 0;
     std::optional<std::vector<std::pair<float, float>>> cachedFurnishingsCurve;
     struct AutoSpeedLot {
         std::int16_t House = 0;
@@ -588,6 +597,8 @@ private:
     HistoryStack redoStack;
     std::map<std::int16_t, Token> liveTokens;
     std::unique_ptr<SimsEngine::World::FloorCatalog> floorCatalog;
+    std::unique_ptr<SimsEngine::World::WallpaperCatalog> wallpaperCatalogCache;
+    std::unique_ptr<SimsEngine::World::WallCatalog> wallCatalogCache;
     struct RoofPreviewCache {
         FilePointer Base;
         FilePointer Lot;
