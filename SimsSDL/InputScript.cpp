@@ -22,7 +22,27 @@ InputScript::InputScript(const std::string& path) {
     }
 }
 
-InputScript::Result InputScript::Step(const LiveController& live, LotRenderer& renderer) {
+namespace {
+
+// The keys a script can name.
+SDL_Keycode KeyNamed(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name == "space") return SDLK_SPACE;
+    if (name == "tab") return SDLK_TAB;
+    if (name == "enter") return SDLK_RETURN;
+    if (name == "home") return SDLK_HOME;
+    if (name == "end") return SDLK_END;
+    if (name == "pageup") return SDLK_PAGEUP;
+    if (name == "pagedown") return SDLK_PAGEDOWN;
+    if (name == "left") return SDLK_LEFT;
+    if (name == "right") return SDLK_RIGHT;
+    return name.size() == 1 ? static_cast<SDL_Keycode>(static_cast<unsigned char>(name[0])) : SDLK_UNKNOWN;
+}
+
+}  // namespace
+
+InputScript::Result InputScript::Step(LiveController* live, LotRenderer& renderer, Base::Vector2 canvas) {
     frame_++;
     if (waitFrames_ > 0) {
         waitFrames_--;
@@ -34,12 +54,17 @@ InputScript::Result InputScript::Step(const LiveController& live, LotRenderer& r
         return Result{std::nullopt, true};
     };
     if (sceneDeadline_ != 0) {
-        if (live.SceneReady())
+        if (live ? live->SceneReady() : renderer.Scene() != nullptr)
             sceneDeadline_ = 0;
         else if (frame_ >= sceneDeadline_ && SDL_GetTicks() >= sceneDeadlineTime_)
             return fail("waitfor scene timed out");
         else
             return {};
+    }
+
+    if (dragEnd_ && live) {
+        live->RightUp(*dragEnd_);
+        dragEnd_.reset();
     }
 
     while (index_ < lines_.size()) {
@@ -80,6 +105,70 @@ InputScript::Result InputScript::Step(const LiveController& live, LotRenderer& r
             return {};
         }
         if (command == "ui") continue;  // there is no interface to hide yet
+
+        const auto number_ = [&](std::size_t at) -> std::optional<float> {
+            if (words.size() <= at) return std::nullopt;
+            try {
+                return std::stof(words[at]);
+            } catch (const std::exception&) {
+                return std::nullopt;
+            }
+        };
+        const auto bad = [&](const char* why) {
+            return fail("line " + std::to_string(number) + ": " + command + " " + why);
+        };
+        if (live && command == "key") {
+            const auto key = KeyNamed(argument);
+            if (key == SDLK_UNKNOWN) return bad("does not know that key");
+            live->HandleKeyDown(key, false);
+            waitFrames_ = 1;
+            return {};
+        }
+        if (live && command == "rightclicksim") {
+            const int index = whole(1, -1);
+            const auto& ids = live->SimIDs();
+            if (index < 0 || index >= static_cast<int>(ids.size())) return bad("has no such Sim");
+            const auto at = live->PointOnSim(ids[static_cast<std::size_t>(index)]);
+            if (!at) return bad("cannot see that Sim");
+            live->Hover(*at);
+            live->RightDown(*at);
+            dragEnd_ = *at;
+            waitFrames_ = 1;
+            return {};
+        }
+        if (command == "pan" || command == "move" || command == "rightclick" || command == "moveground" ||
+            command == "centerground" || command == "rightdrag") {
+            const auto x = number_(1), y = number_(2);
+            if (!x || !y) return bad("needs two numbers");
+            if (command == "pan") {
+                renderer.SetPan(renderer.Pan() + Base::Vector2{*x, *y});
+                return {};
+            }
+            if (!live) return bad("needs a house");
+            Base::Vector2 at{*x, *y};
+            if (command == "moveground" || command == "centerground") {
+                const auto tileX = static_cast<int>(*x), tileY = static_cast<int>(*y);
+                const auto point = command == "moveground" ? renderer.TileCentre(tileX, tileY, canvas)
+                                                           : renderer.CentreGroundTile(tileX, tileY, canvas);
+                if (!point) return bad("cannot see that tile");
+                at = *point;
+            }
+            live->Hover(at);
+            if (command == "rightclick") {
+                live->RightDown(at);
+                dragEnd_ = at;
+            } else if (command == "rightdrag") {
+                const auto toX = number_(3), toY = number_(4);
+                if (!toX || !toY) return bad("needs x y x2 y2");
+                live->RightDown(at);
+                live->RightMove({*toX, *toY});
+                dragEnd_ = Base::Vector2{*toX, *toY};
+                waitFrames_ = 5;
+                return {};
+            }
+            waitFrames_ = 1;
+            return {};
+        }
         if (command == "shot") return {argument, false};
         if (command == "quit") return {std::nullopt, true};
         return fail("line " + std::to_string(number) + ": unknown command " + command);

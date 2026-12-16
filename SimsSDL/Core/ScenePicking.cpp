@@ -92,4 +92,151 @@ std::vector<Base::Vector4> ComputeMeshBounds(const std::vector<LotScene::Mesh>& 
     return bounds;
 }
 
+namespace {
+
+float Alpha(const LotScene& scene, int texture, Base::Vector2 uv, bool repeating, const PickMask& mask) {
+    const auto& info = scene.Textures.at(static_cast<std::size_t>(texture));
+    if (mask.empty()) return 0.0f;
+    const Base::Vector2 at = repeating ? Base::Vector2{uv.X - std::floor(uv.X), uv.Y - std::floor(uv.Y)}
+                                       : Base::Vector2{std::clamp(uv.X, 0.0f, 1.0f), std::clamp(uv.Y, 0.0f, 1.0f)};
+    const Base::Vector2 p{at.X * info.Width - 0.5f, at.Y * info.Height - 0.5f};
+    const int x = static_cast<int>(std::floor(p.X)), y = static_cast<int>(std::floor(p.Y));
+    const float fx = p.X - x, fy = p.Y - y;
+    const auto sample = [&](int sx, int sy) {
+        const int column = repeating ? (sx % info.Width + info.Width) % info.Width : std::clamp(sx, 0, info.Width - 1);
+        const int row = repeating ? (sy % info.Height + info.Height) % info.Height : std::clamp(sy, 0, info.Height - 1);
+        return mask.at(static_cast<std::size_t>(row * info.Width + column)) / 255.0f;
+    };
+    const float top = sample(x, y) * (1 - fx) + sample(x + 1, y) * fx;
+    const float bottom = sample(x, y + 1) * (1 - fx) + sample(x + 1, y + 1) * fx;
+    return top * (1 - fy) + bottom * fy;
+}
+
+}  // namespace
+
+std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                              const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
+                              const std::function<const PickMask&(int texture)>& masks) {
+    if (!(point.X >= 0 && point.Y >= 0 && point.X < scene.Width && point.Y < scene.Height)) return std::nullopt;
+    float storedDepth = 1.0f;
+    std::optional<int> visible;
+
+    for (const auto item : items) {
+        const auto index = static_cast<std::size_t>(item.Index);
+        if (item.IsSprite()) {
+            const auto& sprite = scene.Sprites[index];
+            if (zoom <= LotZoom::Far && sprite.HideAtFarZoom == true) continue;
+            const auto* image = sprite.Image(zoom);
+            const Base::Vector2 origin{sprite.X + (image ? image->X : 0.0f), sprite.Y + (image ? image->Y : 0.0f)};
+            const Base::Vector2 size{image ? static_cast<float>(image->Width) : sprite.Width,
+                                     image ? static_cast<float>(image->Height) : sprite.Height};
+            Base::Vector2 uv{(point.X - origin.X) / size.X, (point.Y - origin.Y) / size.Y};
+            if (uv.X < 0 || uv.Y < 0 || uv.X >= 1 || uv.Y >= 1) continue;
+            if (sprite.Flip) uv.X = 1 - uv.X;
+
+            const int color = image ? image->Texture : sprite.Texture;
+            const auto depthTexture = image ? image->DepthTexture : sprite.DepthTexture;
+            const float opacity = Alpha(scene, color, uv, false, masks(color));
+            if (depthTexture && sprite.DepthNear && sprite.DepthFar) {
+                if (opacity < 0.25f) continue;
+                const auto& info = scene.Textures.at(static_cast<std::size_t>(*depthTexture));
+                const int x = std::min(info.Width - 1, static_cast<int>(uv.X * info.Width));
+                const int y = std::min(info.Height - 1, static_cast<int>(uv.Y * info.Height));
+                const auto raw = masks(*depthTexture).at(static_cast<std::size_t>(y * info.Width + x));
+                if (raw == 255) continue;
+                const float depth = *sprite.DepthNear + (*sprite.DepthFar - *sprite.DepthNear) * raw / 254.0f;
+                if (depth > storedDepth) continue;
+                storedDepth = depth;
+            } else if (opacity < 0.01f) {
+                continue;
+            }
+            const int id = sprite.Wall ? 0 : sprite.ObjectID.value_or(0);
+            visible = id == 0 ? std::nullopt : std::optional<int>(id);
+        } else {
+            if (!scene.Meshes || index >= scene.Meshes->size()) continue;
+            const auto& mesh = (*scene.Meshes)[index];
+            if (index < meshBounds.size()) {
+                const auto& box = meshBounds[index];
+                if (point.X < box.X || point.Y < box.Y || point.X > box.Z || point.Y > box.W) continue;
+            }
+            const bool usesDepth = mesh.Unlit != true || mesh.Raised == true ||
+                                   (mesh.Floor && mesh.Floor->Pattern == 65535) || mesh.Level.value_or(1) > 1;
+            for (std::size_t offset = 0; offset + 2 < mesh.Vertices.size(); offset += 3) {
+                const auto &a = mesh.Vertices[offset], &b = mesh.Vertices[offset + 1], &c = mesh.Vertices[offset + 2];
+                const float abx = b.X - a.X, aby = b.Y - a.Y, acx = c.X - a.X, acy = c.Y - a.Y;
+                const float rx = point.X - a.X, ry = point.Y - a.Y;
+                const float determinant = abx * acy - aby * acx;
+                if (std::abs(determinant) <= 0.000001f) continue;
+                const float wb = (rx * acy - ry * acx) / determinant, wc = (abx * ry - aby * rx) / determinant;
+                const float wa = 1 - wb - wc;
+                if (wa < 0 || wb < 0 || wc < 0) continue;
+                const float depth = a.Z * wa + b.Z * wb + c.Z * wc;
+                if (usesDepth && depth > storedDepth) continue;
+                const Base::Vector2 uv{a.U * wa + b.U * wb + c.U * wc, a.V * wa + b.V * wb + c.V * wc};
+                const int texture = mesh.TextureFor(zoom);
+                if (Alpha(scene, texture, uv, mesh.Roof.has_value(), masks(texture)) < 0.01f) continue;
+                if (usesDepth) storedDepth = depth;
+                visible = mesh.FoundationSide || mesh.ObjectID == 0 ? std::nullopt : std::optional<int>(mesh.ObjectID);
+            }
+        }
+    }
+    return visible;
+}
+
+std::optional<GroundTile> PickGroundTile(const LotScene& scene, Base::Vector2 point) {
+    const int width = scene.LotWidth.value_or(0), height = scene.LotHeight.value_or(0);
+    const auto* vertices = scene.ConstructionVertices();
+    if (width < 1 || width > 128 || height < 1 || height > 128 || !vertices ||
+        vertices->size() != static_cast<std::size_t>(width * height * 6))
+        return std::nullopt;
+    const auto& diagonals = scene.FloorDiagonals;
+    if (diagonals && diagonals->size() != static_cast<std::size_t>(width * height)) return std::nullopt;
+
+    const auto inside = [&](std::size_t a, std::size_t b, std::size_t c, Base::Vector2 p) {
+        const auto &va = (*vertices)[a], &vb = (*vertices)[b], &vc = (*vertices)[c];
+        const float abx = vb.X - va.X, aby = vb.Y - va.Y, acx = vc.X - va.X, acy = vc.Y - va.Y;
+        const float determinant = abx * acy - aby * acx;
+        if (!std::isfinite(determinant) || std::abs(determinant) <= 0.000001f) return false;
+        const float u = ((p.X - va.X) * acy - (p.Y - va.Y) * acx) / determinant;
+        const float v = (abx * (p.Y - va.Y) - aby * (p.X - va.X)) / determinant;
+        return u >= -0.00001f && v >= -0.00001f && u + v <= 1.00001f;
+    };
+    const Base::Vector2 lotSize{static_cast<float>(width), static_cast<float>(height)};
+    std::optional<GroundTile> best;
+    float bestDepth = -std::numeric_limits<float>::infinity();
+    for (int index = width * height - 1; index >= 0; index--) {
+        const GroundTile tile{index % width, index / width};
+        const auto centre = CameraPoint(scene.Camera(), {tile.X + 0.5f, tile.Y + 0.5f}, lotSize);
+        const float depth = centre.X + centre.Y;
+        if (depth <= bestDepth) continue;
+
+        // A diagonal tile may have its halves at different heights.
+        const auto start = static_cast<std::size_t>(index) * 6;
+        const int split = diagonals ? (*diagonals)[static_cast<std::size_t>(index)] : 0;
+        const int first = split == 32 ? 1 : 3;
+        const float firstLift = split ? scene.FloorLift(tile.X, tile.Y, first) : 0.0f;
+        const float secondLift = split ? scene.FloorLift(tile.X, tile.Y, first + 1) : 0.0f;
+        bool hit;
+        if (firstLift != secondLift) {
+            const auto inHalf = [&](int half, Base::Vector2 p) {
+                static constexpr int Corners[5][3] = {{0, 1, 2}, {0, 1, 2}, {3, 4, 5}, {0, 1, 4}, {1, 2, 4}};
+                const auto& corners = Corners[half];
+                return inside(start + static_cast<std::size_t>(corners[0]), start + static_cast<std::size_t>(corners[1]),
+                              start + static_cast<std::size_t>(corners[2]), p);
+            };
+            const int raised = firstLift > secondLift ? first : first + 1;
+            const int lowered = raised == first ? first + 1 : first;
+            hit = inHalf(raised, point + Base::Vector2{0, std::max(firstLift, secondLift)}) ||
+                  inHalf(lowered, point + Base::Vector2{0, std::min(firstLift, secondLift)});
+        } else {
+            hit = inside(start, start + 1, start + 2, point) || inside(start + 3, start + 4, start + 5, point);
+        }
+        if (hit) {
+            best = tile;
+            bestDepth = depth;
+        }
+    }
+    return best;
+}
+
 }  // namespace SimsSDL

@@ -113,20 +113,44 @@ std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene:
     return result;
 }
 
-void LotRenderer::LoadScene(const std::string& path) {
+void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
     auto [scene, pixelRoot] = LotScene::LoadMetadataWithRoot(path);
-    if (pixelRoot != sceneRoot_) textureCache_.clear();
+    if (pixelRoot != sceneRoot_) {
+        textureCache_.clear();
+        maskCache_.clear();
+    }
     sceneRoot_ = pixelRoot;
 
     GPU.BatchingUploads([&] {
         sceneTextures_ = LoadTextures(scene.Textures, nullptr);
+        // A turned camera keeps the same part of the lot in view.
+        if (scene_ && scene_->House == scene.House && scene_->Camera() != scene.Camera() && scene_->LotWidth &&
+            scene_->LotHeight && scene_->OriginX && scene_->OriginY && scene.LotWidth && scene.LotHeight &&
+            scene.OriginX && scene.OriginY) {
+            const float scale = std::max(UIScale, 0.01f) * visualZoomFactor_;
+            const Base::Vector2 previousSize{static_cast<float>(*scene_->LotWidth), static_cast<float>(*scene_->LotHeight)};
+            const Base::Vector2 nextSize{static_cast<float>(*scene.LotWidth), static_cast<float>(*scene.LotHeight)};
+            const auto projected = Base::Vector2{scene_->Width, scene_->Height} * 0.5f - pan_ / scale +
+                                   Base::Vector2{*scene_->OriginX - 34.0f, *scene_->OriginY - 158.0f};
+            const Base::Vector2 camera{projected.Y / 32.0f + projected.X / 64.0f,
+                                       projected.Y / 32.0f - projected.X / 64.0f};
+            const auto lot = LotPoint(scene_->Camera(), camera, previousSize);
+            const auto pan = (Base::Vector2{scene.Width, scene.Height} * 0.5f -
+                              (ProjectedPoint(scene.Camera(), lot, nextSize) -
+                               Base::Vector2{*scene.OriginX, *scene.OriginY})) *
+                             scale;
+            pan_ = SceneViewport::ClampedPan(pan, scene, scale);
+            keepSurroundings = false;
+        }
         scene_ = std::move(scene);
 
         terrainBuffer_ = scene_->TerrainVertices ? MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_)) : nullptr;
-        surroundingsTerrain_ = nullptr;
-        surroundingsRoads_.clear();
-        surroundingsDecorations_.clear();
-        surroundingsMargin_ = 0;
+        if (!keepSurroundings) {
+            surroundingsTerrain_ = nullptr;
+            surroundingsRoads_.clear();
+            surroundingsDecorations_.clear();
+            surroundingsMargin_ = 0;
+        }
         static const std::vector<LotScene::Mesh> none;
         const auto& meshes = scene_->Meshes ? *scene_->Meshes : none;
         meshSlices_ = MakeCombinedMeshes(meshes, &floorDepth_);
@@ -181,7 +205,10 @@ void LotRenderer::ApplyPendingAnimation(SDL_GPUCommandBuffer* command) {
     }
 
     // Textures that only animation frames use pile up; start the cache over now and then.
-    if (textureCache_.size() > staticTextureCount_ + 1024) textureCache_.clear();
+    if (textureCache_.size() > staticTextureCount_ + 1024) {
+        textureCache_.clear();
+        maskCache_.clear();
+    }
     const auto appended = LoadTextures(frame.Textures, command);
     sceneTextures_.resize(staticTextureCount_);
     sceneTextures_.insert(sceneTextures_.end(), appended.begin(), appended.end());
@@ -240,6 +267,127 @@ SDL_GPURenderPass* LotRenderer::BeginPass(SDL_GPUCommandBuffer* command, const G
     return pass;
 }
 
+const PickMask& LotRenderer::Mask(int texture) {
+    const auto& info = scene_->Textures.at(static_cast<std::size_t>(texture));
+    if (const auto found = maskCache_.find(info.File); found != maskCache_.end()) return found->second;
+    auto pixels = LotScene::ReadPixelsFromResolvedRoot({info}, sceneRoot_).at(0);
+    PickMask mask;
+    if (info.IsDepth())
+        mask = std::move(pixels);
+    else
+        for (std::size_t i = 3; i < pixels.size(); i += 4) mask.push_back(pixels[i]);
+    return maskCache_.emplace(info.File, std::move(mask)).first->second;
+}
+
+std::optional<GroundTile> LotRenderer::GroundTileAt(Base::Vector2 point, Base::Vector2 canvas) const {
+    const auto viewport = Viewport(canvas);
+    if (!viewport || point.X < 0 || point.Y < 0 || point.X >= canvas.X || point.Y >= canvas.Y) return std::nullopt;
+    return PickGroundTile(*scene_, (point - viewport->Origin) / viewport->Scale);
+}
+
+std::optional<int> LotRenderer::ObjectAt(Base::Vector2 point, Base::Vector2 canvas) {
+    const auto viewport = Viewport(canvas);
+    if (!viewport || point.X < 0 || point.Y < 0 || point.X >= canvas.X || point.Y >= canvas.Y) return std::nullopt;
+    auto hit = PickObject(*scene_, drawItems_, meshBounds_, (point - viewport->Origin) / viewport->Scale,
+                          EffectiveVisualZoom(), [this](int texture) -> const PickMask& { return Mask(texture); });
+    const auto& ignored = scene_->NonInteractiveObjectIds;
+    if (hit && ignored && std::find(ignored->begin(), ignored->end(), *hit) != ignored->end()) return std::nullopt;
+    return hit;
+}
+
+std::optional<Base::Vector2> LotRenderer::ScreenPoint(float x, float y, Base::Vector2 canvas) const {
+    const auto viewport = Viewport(canvas);
+    if (!viewport || !scene_->LotWidth || !scene_->LotHeight || !scene_->OriginX || !scene_->OriginY)
+        return std::nullopt;
+    const Base::Vector2 size{static_cast<float>(*scene_->LotWidth), static_cast<float>(*scene_->LotHeight)};
+    const auto projected = ProjectedPoint(scene_->Camera(), {x, y}, size);
+    return viewport->Origin +
+           (projected - Base::Vector2{*scene_->OriginX, *scene_->OriginY}) * viewport->Scale;
+}
+
+std::optional<Base::Vector2> LotRenderer::TileCentre(int x, int y, Base::Vector2 canvas) const {
+    const auto viewport = Viewport(canvas);
+    if (!viewport) return std::nullopt;
+    const int width = scene_->LotWidth.value_or(0), height = scene_->LotHeight.value_or(0);
+    const auto* vertices = scene_->ConstructionVertices();
+    if (x >= 0 && x < width && y >= 0 && y < height && vertices &&
+        vertices->size() == static_cast<std::size_t>(width * height * 6)) {
+        const auto start = static_cast<std::size_t>(y * width + x) * 6;
+        const auto &a = (*vertices)[start], &c = (*vertices)[start + 2];
+        return viewport->Origin + Base::Vector2{(a.X + c.X) * 0.5f, (a.Y + c.Y) * 0.5f} * viewport->Scale;
+    }
+    return ScreenPoint(x + 0.5f, y + 0.5f, canvas);
+}
+
+std::optional<Base::Vector2> LotRenderer::CentreGroundTile(int x, int y, Base::Vector2 canvas) {
+    const auto point = TileCentre(x, y, canvas);
+    const auto viewport = Viewport(canvas);
+    if (!point || !viewport) return std::nullopt;
+    SetPan(pan_ + viewport->Size / 2.0f - *point);
+    return TileCentre(x, y, canvas);
+}
+
+bool LotRenderer::CentreOn(float x, float y, float lift, Base::Vector2 canvas) {
+    const auto point = ScreenPoint(x, y, canvas);
+    const auto viewport = Viewport(canvas);
+    if (!point || !viewport) return false;
+    SetPan(pan_ + viewport->Size / 2.0f - (*point - Base::Vector2{0, lift}));
+    return true;
+}
+
+void LotRenderer::EncodeCensorRects(SDL_GPUCommandBuffer* command, const GPUTexture& color, const GPUTexture& depth,
+                                    bool depthIsMultisampled) {
+    const Base::Vector2 canvas{static_cast<float>(color.Width), static_cast<float>(color.Height)};
+    const auto viewport = Viewport(canvas);
+    if (!viewport) return;
+    const auto sized = [&](GPUTexturePtr& texture, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
+        if (!texture || texture->Width != color.Width || texture->Height != color.Height)
+            texture = GPU.MakeTexture(color.Width, color.Height, format, usage);
+    };
+
+    // The blocks are tested against depth, which a multisampled pass does not leave behind.
+    const GPUTexture* sampledDepth = &depth;
+    if (depthIsMultisampled) {
+        sized(censorColor_, GPUContext::ColorFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+        sized(censorDepth_, GPUContext::DepthFormat, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        auto* pass = BeginPass(command, *censorColor_, *censorDepth_, nullptr);
+        EncodeLot(pass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
+        SDL_EndGPURenderPass(pass);
+        sampledDepth = censorDepth_.get();
+    }
+
+    sized(censorSource_, GPUContext::ColorFormat, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    auto* copy = SDL_BeginGPUCopyPass(command);
+    if (!copy) throw SDLError("SDL_BeginGPUCopyPass");
+    const SDL_GPUTextureLocation from{color.Handle, 0, 0, 0, 0, 0}, to{censorSource_->Handle, 0, 0, 0, 0, 0};
+    SDL_CopyGPUTextureToTexture(copy, &from, &to, static_cast<Uint32>(color.Width), static_cast<Uint32>(color.Height), 1,
+                                false);
+    SDL_EndGPUCopyPass(copy);
+
+    SDL_GPUColorTargetInfo target{};
+    target.texture = color.Handle;
+    target.load_op = SDL_GPU_LOADOP_LOAD;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    auto* pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+    if (!pass) throw SDLError("SDL_BeginGPURenderPass");
+    SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext::Program::Censor, GPUContext::DepthMode::Flat));
+    const SDL_GPUTextureSamplerBinding bindings[2] = {{censorSource_->Handle, GPU.PixelSampler},
+                                                      {sampledDepth->Handle, GPU.PixelSampler}};
+    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+    const float blockSize = std::max(2.0f, std::round(4.0f * viewport->Scale));
+    for (const auto& censor : *scene_->CensorRects) {
+        const Base::Vector4 rect{viewport->Origin.X + censor.X * viewport->Scale,
+                                 viewport->Origin.Y + censor.Y * viewport->Scale, censor.Width * viewport->Scale,
+                                 censor.Height * viewport->Scale};
+        if (rect.X + rect.Z < 0 || rect.Y + rect.W < 0 || rect.X >= canvas.X || rect.Y >= canvas.Y) continue;
+        Quad quad(rect, canvas);
+        quad.DepthInterval = {censor.Depth, blockSize, 0.0f, 0.0f};
+        SDL_PushGPUVertexUniformData(command, 0, &quad, sizeof(quad));
+        SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+    }
+    SDL_EndGPURenderPass(pass);
+}
+
 void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color, const GPUTexture& depth,
                          const GPUTexture* msaaColor, const GPUTexture* msaaDepth) {
     const Base::Vector2 canvas{static_cast<float>(color.Width), static_cast<float>(color.Height)};
@@ -258,6 +406,8 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
         throw;
     }
     SDL_EndGPURenderPass(pass);
+    if (scene_ && scene_->CensorRects && !scene_->CensorRects->empty())
+        EncodeCensorRects(command, color, depth, useMsaa);
 }
 
 }  // namespace SimsSDL

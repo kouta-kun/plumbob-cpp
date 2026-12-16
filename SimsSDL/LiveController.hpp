@@ -1,9 +1,14 @@
 #pragma once
 
-// LiveController.cs: ties the simulation to the renderer. So far it loads a house and passes on the scenes and
-// animation frames the server sends. Input, the interface and dialogs are not here yet.
+// LiveController*.cs: ties the simulation to the renderer. Loads a house, applies what the server sends, and turns
+// keys and the pointer into requests. The interface (panel, pie menu, dialogs) is not here yet: dialogs are printed,
+// and Enter presses their first button.
+#include <SDL3/SDL.h>
+
+#include <map>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 #include "Base/Json.hpp"
 #include "SimsSDL/Client/SimulationBridge.hpp"
@@ -17,28 +22,102 @@ struct LiveOptions {
     int House = 0;
     std::optional<int> Speed;
     bool AnswerDialogs = false;  // press the first button of every dialog
+    bool EdgeScroll = true;
+    bool AutoCenter = true;  // move to a Sim when it is selected
 };
 
 class LiveController {
 public:
     LiveController(LotRenderer& renderer, const LiveOptions& options);
 
-    // Handles what the simulation has sent. Call once a frame.
-    void Tick();
-    bool SceneReady() const { return sceneRevision_ > 0; }
+    // Handles what the simulation has sent and anything held down. Call once a frame with the canvas in pixels.
+    void Tick(Base::Vector2 canvas);
+    bool SceneReady() const { return sceneRevision_ > 0 && pendingViewId_.empty(); }
     // Set when the simulation cannot go on.
     const std::optional<std::string>& Failed() const { return failed_; }
 
+    // True if the key means something to the game.
+    bool HandleKeyDown(SDL_Keycode key, bool shift);
+    void Hover(Base::Vector2 point);
+    void Leave() { pointer_.reset(); }
+    void RightDown(Base::Vector2 point);
+    void RightMove(Base::Vector2 point);
+    void RightUp(Base::Vector2 point);
+    bool RightScrollActive() const { return rightScrolling_; }
+    void Pan(Base::Vector2 delta);
+    void Zoom(int steps);
+
+    // The household's Sims.
+    const std::vector<int>& SimIDs() const { return simIds_; }
+    // A pixel where the pointer is on the Sim, if it can be seen.
+    std::optional<Base::Vector2> PointOnSim(int id);
+
 private:
+    struct SimPlace {
+        float X = 0, Y = 0;
+        int Level = 1;
+    };
+    // A view setting that has been asked for and not yet seen.
+    struct PendingView {
+        std::optional<std::string> WallMode;
+        std::optional<bool> Roofs;
+        std::optional<int> Level, Camera;
+    };
+
     void SimulationEvent(const Base::Json& message);
-    void AnswerDialog(const Base::Json& state);
+    void ApplyState(const Base::Json& state);
+    void ReadDialog(const Base::Json& state);
+    void AnswerDialog();
+
+    void SendSpeed(int value);
+    void SendView(const char* operation, Base::Json parameters);
+    void SetWallMode(const std::string& mode);
+    void ToggleRoofs();
+    void StepWallView(int delta);
+    void SelectStory(int level);
+    void RotateCamera(int delta);
+    void SelectSim(int id, bool centre);
+    void NextSim();
+    void CentreOnSelectedSimIfPending();
+    void UpdateCutaway();
+
+    std::string WallMode() const { return pending_.WallMode.value_or(wallMode_); }
+    bool RoofsVisible() const;
+    int ViewLevel() const;
+    float Scale() const { return renderer_.UIScale; }
 
     LotRenderer& renderer_;
     LiveOptions options_;
     SimulationBridge bridge_;
     long long sceneRevision_ = 0;
     std::unordered_set<std::string> answeredDialogs_;
+    std::string dialog_;  // the token of the one on show
+    int dialogKind_ = 0;
     std::optional<std::string> failed_;
+
+    Base::Vector2 canvas_;
+    std::optional<Base::Vector2> pointer_;
+
+    int speed_ = 0, lastRunningSpeed_ = 1;
+    std::optional<int> chosenSpeed_;  // by --speed or a key
+    int selectedSim_ = 0;
+    std::vector<int> simIds_;
+    std::map<int, SimPlace> sims_;
+    std::string wallMode_ = "down";
+    bool simless_ = false, blockingDialog_ = false, centreOnSelected_ = false;
+
+    PendingView pending_;
+    std::string pendingViewId_;
+
+    std::string cutawayKey_, cutawayId_;
+    Uint64 cutawaySent_ = 0;
+
+    std::optional<Base::Vector2> rightOrigin_;
+    Base::Vector2 rightCurrent_;
+    bool rightScrolling_ = false, rightSelectedSim_ = false;
+
+    Uint64 lastTick_ = 0, edgeStart_ = 0;
+    std::optional<int> edgeRegion_;
 };
 
 }  // namespace SimsSDL

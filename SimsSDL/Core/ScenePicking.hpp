@@ -1,6 +1,8 @@
 #pragma once
 
-// ScenePicking.cs: so far draw order, the viewport and mesh bounds. Picking itself comes with the live lot.
+// ScenePicking.cs: draw order, the viewport, mesh bounds and picking objects. Picking walls and foundation sides
+// comes with buy and build. GroundTilePicker is from BuildBrushes.cs.
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -30,5 +32,20 @@ struct SceneViewport {
 
 // Screen bounds as (minX, minY, maxX, maxY); a mesh with no vertices gets an empty box.
 std::vector<Base::Vector4> ComputeMeshBounds(const std::vector<LotScene::Mesh>& meshes);
+
+// The alpha of each pixel of a texture, or the depth bytes of a depth texture.
+using PickMask = std::vector<std::uint8_t>;
+
+// The object drawn at a point of the scene, if any. Walls and the like hide what is behind them.
+std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                              const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
+                              const std::function<const PickMask&(int texture)>& masks);
+
+struct GroundTile {
+    int X = 0, Y = 0;
+};
+
+// The tile of the current floor at a point of the scene.
+std::optional<GroundTile> PickGroundTile(const LotScene& scene, Base::Vector2 point);
 
 }  // namespace SimsSDL

@@ -1,5 +1,7 @@
 #include "SimsSDL/LiveController.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace SimsSDL {
@@ -11,6 +13,25 @@ std::string Text(const Base::Json& message, const char* name) {
     return value && value->IsString() ? value->GetString() : std::string();
 }
 
+std::optional<int> Whole(const Base::Json& object, const char* name) {
+    const auto* value = object.Find(name);
+    return value && value->IsNumber() ? value->TryInt32() : std::nullopt;
+}
+
+std::optional<float> Number(const Base::Json& object, const char* name) {
+    const auto* value = object.Find(name);
+    if (!value || !value->IsNumber()) return std::nullopt;
+    const auto number = value->TryDouble();
+    return number ? std::optional<float>(static_cast<float>(*number)) : std::nullopt;
+}
+
+std::optional<bool> Flag(const Base::Json& object, const char* name) {
+    const auto* value = object.Find(name);
+    if (value && value->kind() == Base::Json::Kind::True) return true;
+    if (value && value->kind() == Base::Json::Kind::False) return false;
+    return std::nullopt;
+}
+
 }  // namespace
 
 LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options)
@@ -18,25 +39,61 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
       options_(options),
       bridge_(options.Workspace, options.DataRoot, options.Profile, options.Neighborhood) {
     renderer_.LiveMode = true;
+    chosenSpeed_ = options_.Speed;
     bridge_.Start(options_.Game, options_.House);
 }
 
-void LiveController::Tick() {
-    for (const auto& message : bridge_.Poll()) SimulationEvent(message);
-    if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
+// --- what the server sends ---------------------------------------------------------------------------------------
+
+void LiveController::ApplyState(const Base::Json& state) {
+    if (const auto value = Whole(state, "speed")) {
+        speed_ = *value;
+        if (speed_ > 0) lastRunningSpeed_ = speed_;
+    }
+    if (const auto value = Flag(state, "simless")) simless_ = *value;
+    if (const auto value = Text(state, "wallMode"); !value.empty()) wallMode_ = value;
+    if (const auto* dialogs = state.Find("dialogs"); dialogs && dialogs->IsArray())
+        blockingDialog_ = !dialogs->Items().empty() && Flag(dialogs->Items().front(), "blocking").value_or(false);
+
+    if (const auto* sims = state.Find("sims"); sims && sims->IsArray()) {
+        simIds_.clear();
+        sims_.clear();
+        for (const auto& entry : sims->Items()) {
+            const auto id = Whole(entry, "id");
+            if (!id) continue;
+            if (Flag(entry, "household").value_or(false)) simIds_.push_back(*id);
+            sims_[*id] = {Number(entry, "x").value_or(0), Number(entry, "y").value_or(0),
+                          Whole(entry, "level").value_or(1)};
+        }
+    }
+    if (const auto value = Whole(state, "selectedSim")) selectedSim_ = *value;
+    ReadDialog(state);
 }
 
-void LiveController::AnswerDialog(const Base::Json& state) {
+void LiveController::ReadDialog(const Base::Json& state) {
     const auto* dialogs = state.Find("dialogs");
-    if (!options_.AnswerDialogs || !dialogs || !dialogs->IsArray() || dialogs->Items().empty()) return;
+    if (!dialogs || !dialogs->IsArray()) return;
+    if (dialogs->Items().empty()) {
+        dialog_.clear();
+        return;
+    }
     const auto& first = dialogs->Items().front();
     const auto token = Text(first, "token");
-    if (token.empty() || !answeredDialogs_.insert(token).second) return;
-    // The first button answers 0 in every kind of dialog. Kind 10 is the phone book, which wants a choice.
-    const auto* kind = first.Find("kind");
-    const bool phoneBook = kind && kind->TryInt32() == 10;
+    if (token == dialog_ || answeredDialogs_.count(token)) return;
+    dialog_ = token;
+    dialogKind_ = Whole(first, "kind").value_or(0);
+    if (options_.AnswerDialogs)
+        AnswerDialog();
+    else
+        std::fprintf(stderr, "\n[%s] %s\n(press Enter)\n", Text(first, "title").c_str(), Text(first, "message").c_str());
+}
+
+// The first button answers 0 in every kind of dialog. Kind 10 is the phone book, which wants a choice.
+void LiveController::AnswerDialog() {
+    if (dialog_.empty() || !answeredDialogs_.insert(dialog_).second) return;
     bridge_.Send("dialogResponse", Base::Json::Object(
-                                       {{"token", token}, {"code", 0}, {"text", phoneBook ? "-1" : ""}}));
+                                       {{"token", dialog_}, {"code", 0}, {"text", dialogKind_ == 10 ? "-1" : ""}}));
+    dialog_.clear();
 }
 
 void LiveController::SimulationEvent(const Base::Json& message) {
@@ -49,31 +106,37 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (type == "hello") {
         bridge_.Send("audio", Base::Json::Object({{"enabled", false}}));
         bridge_.Send("stream", Base::Json::Object({{"enabled", true}}));
+        // Sims act on their own, which is the game's default.
+        bridge_.Send("freeWill", Base::Json::Object({{"enabled", true}}));
         if (options_.Speed) bridge_.Send("speed", Base::Json::Object({{"value", *options_.Speed}}));
     }
-    if (const auto* ok = message.Find("ok"); ok && ok->kind() == Base::Json::Kind::False)
+    const auto ok = Flag(message, "ok");
+    if (ok == false)
         std::fprintf(stderr, "%s failed: %s\n", Text(message, "operation").c_str(), Text(message, "error").c_str());
-
-    const auto* accepted = message.Find("ok");
-    if (options_.Speed && Text(message, "operation") == "dialogResponse" && accepted &&
-        accepted->kind() == Base::Json::Kind::True)
-        bridge_.Send("speed", Base::Json::Object({{"value", *options_.Speed}}));
+    // A dialog pauses the game.
+    if (chosenSpeed_ && ok == true && Text(message, "operation") == "dialogResponse")
+        bridge_.Send("speed", Base::Json::Object({{"value", *chosenSpeed_}}));
 
     for (const char* name : {"state", "result"})
-        if (const auto* state = message.Find(name); state && state->IsObject()) AnswerDialog(*state);
+        if (const auto* state = message.Find(name); state && state->IsObject()) ApplyState(*state);
+
+    // The server writes the changed scene before it answers, so by now it has been loaded.
+    if (const auto id = Text(message, "id"); !id.empty() && type == "response") {
+        if (id == pendingViewId_) {
+            pendingViewId_.clear();
+            pending_ = {};
+        }
+        if (id == cutawayId_) cutawayId_.clear();
+    }
 
     const auto scene = Text(message, "scene");
     if (scene.empty()) return;
     const auto* number = message.Find("revision");
     const long long revision = number ? number->TryInt64().value_or(0) : 0;
     if (revision < sceneRevision_) return;
-    if (message.Find("cutawayBase")) {
-        // TryApplyCutawayDelta comes with the camera controls.
-        std::fprintf(stderr, "scene %lld: cutaway changes are not applied yet\n", revision);
-        return;
-    }
     try {
-        renderer_.LoadScene(scene);
+        // A cutaway only changes walls, so the surroundings can stay.
+        renderer_.LoadScene(scene, message.Find("cutawayBase") != nullptr);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "scene %lld: %s\n", revision, error.what());
         return;
@@ -81,6 +144,286 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     sceneRevision_ = revision;
     renderer_.SetSceneRevision(revision);
     if (revision > 0) bridge_.Send("sceneAck", Base::Json::Object({{"revision", revision}}));
+}
+
+// --- requests ----------------------------------------------------------------------------------------------------
+
+void LiveController::SendSpeed(int value) {
+    if (simless_) return;
+    if (value > 0) lastRunningSpeed_ = value;
+    speed_ = value;
+    chosenSpeed_ = value;
+    bridge_.Send("speed", Base::Json::Object({{"value", value}}));
+}
+
+void LiveController::SendView(const char* operation, Base::Json parameters) {
+    pendingViewId_ = bridge_.Send(operation, std::move(parameters));
+}
+
+bool LiveController::RoofsVisible() const {
+    const auto* scene = renderer_.Scene();
+    return pending_.Roofs.value_or(scene && scene->RoofsVisible.value_or(false));
+}
+
+int LiveController::ViewLevel() const {
+    const auto* scene = renderer_.Scene();
+    return pending_.Level.value_or(scene ? scene->SelectedLevel() : 1);
+}
+
+void LiveController::SetWallMode(const std::string& mode) {
+    pending_.WallMode = mode;
+    pending_.Roofs = false;
+    auto parameters = Base::Json::Object({{"mode", mode}});
+    cutawayKey_.clear();
+    if (mode == "cutaway" && pointer_) {
+        if (const auto tile = renderer_.GroundTileAt(*pointer_, canvas_)) {
+            parameters.Set("x", tile->X);
+            parameters.Set("y", tile->Y);
+            parameters.Set("zoom", static_cast<int>(AssetZoom(renderer_.Zoom())));
+        }
+    }
+    SendView("walls", std::move(parameters));
+}
+
+void LiveController::ToggleRoofs() {
+    const bool visible = !RoofsVisible();
+    pending_.Roofs = visible;
+    auto parameters = Base::Json::Object({{"visible", visible}});
+    if (visible) {
+        pending_.WallMode = "up";
+        const int stories = renderer_.Scene() ? renderer_.Scene()->Stories.value_or(2) : 2;
+        if (stories > 1) {
+            pending_.Level = stories;
+            parameters.Set("level", stories);
+        }
+    }
+    SendView("roofs", std::move(parameters));
+}
+
+// Walls down, cut away, up, and roofs, in that order.
+void LiveController::StepWallView(int delta) {
+    const auto mode = WallMode();
+    const int current = RoofsVisible() ? 3 : mode == "down" ? 0 : mode == "cutaway" ? 1 : 2;
+    const int next = std::clamp(current + delta, 0, 3);
+    if (next == current) return;
+    if (next == 3)
+        ToggleRoofs();
+    else
+        SetWallMode(next == 0 ? "down" : next == 1 ? "cutaway" : "up");
+}
+
+void LiveController::SelectStory(int level) {
+    const auto* scene = renderer_.Scene();
+    // Basements and more than two stories are not ported.
+    if (blockingDialog_ || !scene || level < 1 || level > scene->Stories.value_or(2)) return;
+    if (level == ViewLevel() && !RoofsVisible()) return;
+    pending_.Level = level;
+    pending_.Roofs = false;
+    SendView("level", Base::Json::Object({{"value", level}, {"roofs", false}}));
+}
+
+void LiveController::RotateCamera(int delta) {
+    const auto* scene = renderer_.Scene();
+    if (blockingDialog_ || !scene) return;
+    const int current = pending_.Camera.value_or(static_cast<int>(scene->Camera()));
+    const int next = ((current + delta) % 4 + 4) % 4;
+    pending_.Camera = next;
+    SendView("cameraOrientation", Base::Json::Object({{"value", next}}));
+}
+
+void LiveController::SelectSim(int id, bool centre) {
+    selectedSim_ = id;
+    centreOnSelected_ = centre && options_.AutoCenter;
+    bridge_.Send("selectSim", Base::Json::Object({{"objectID", id}}));
+}
+
+void LiveController::NextSim() {
+    if (simIds_.empty()) return;
+    const auto found = std::find(simIds_.begin(), simIds_.end(), selectedSim_);
+    const auto next = found == simIds_.end() ? 0 : (found - simIds_.begin() + 1) % static_cast<long>(simIds_.size());
+    SelectSim(simIds_[static_cast<std::size_t>(next)], true);
+}
+
+void LiveController::CentreOnSelectedSimIfPending() {
+    if (!centreOnSelected_ || selectedSim_ == 0) return;
+    const auto found = sims_.find(selectedSim_);
+    if (found == sims_.end() || !renderer_.Scene() || !pendingViewId_.empty()) return;
+    const auto& sim = found->second;
+    if (sim.Level != ViewLevel()) {
+        SelectStory(sim.Level);
+        return;
+    }
+    const float lift = 8.0f * std::sqrt(6.0f) * Factor(renderer_.Zoom()) * Scale();
+    if (!renderer_.CentreOn(sim.X, sim.Y, lift, canvas_)) return;
+    centreOnSelected_ = false;
+    if (RoofsVisible()) ToggleRoofs();
+}
+
+// For scripts: looks over the whole canvas, so it is slow.
+std::optional<Base::Vector2> LiveController::PointOnSim(int id) {
+    std::vector<Base::Vector2> hits;
+    for (float y = 2; y < canvas_.Y; y += 4)
+        for (float x = 2; x < canvas_.X; x += 4)
+            if (renderer_.ObjectAt({x, y}, canvas_) == id) hits.push_back({x, y});
+    if (hits.empty()) return std::nullopt;
+    return hits[hits.size() / 2];
+}
+
+// Cuts the walls away around the room the pointer is over.
+void LiveController::UpdateCutaway() {
+    if (WallMode() != "cutaway") {
+        cutawayKey_.clear();
+        cutawayId_.clear();
+        return;
+    }
+    if (rightOrigin_ || renderer_.IsZoomInterpolating() || !pendingViewId_.empty()) return;
+    const Uint64 now = SDL_GetTicks();
+    if (!cutawayId_.empty() && now - cutawaySent_ < 250) return;
+
+    std::optional<GroundTile> tile;
+    if (pointer_ && !blockingDialog_) tile = renderer_.GroundTileAt(*pointer_, canvas_);
+    const int zoom = static_cast<int>(AssetZoom(renderer_.Zoom()));
+    const auto key = tile ? std::to_string(ViewLevel()) + ":" + std::to_string(zoom) + ":" + std::to_string(tile->X) +
+                                ":" + std::to_string(tile->Y)
+                          : std::string();
+    if (key == cutawayKey_ || now - cutawaySent_ < 16) return;
+    cutawayKey_ = key;
+    cutawaySent_ = now;
+    auto parameters = Base::Json::Object({{"x", tile ? tile->X : -1}, {"y", tile ? tile->Y : -1}});
+    if (tile) parameters.Set("zoom", zoom);
+    cutawayId_ = bridge_.Send("cutaway", std::move(parameters));
+}
+
+// --- input -------------------------------------------------------------------------------------------------------
+
+bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
+    if (key >= SDLK_KP_1 && key <= SDLK_KP_3) key = SDLK_1 + (key - SDLK_KP_1);
+    if (key == SDLK_KP_0) key = SDLK_0;
+    switch (key) {
+        case SDLK_GRAVE:
+        case SDLK_TILDE:
+        case SDLK_0: SendSpeed(0); return true;
+        case SDLK_P: SendSpeed(speed_ == 0 ? lastRunningSpeed_ : 0); return true;
+        case SDLK_1: SendSpeed(1); return true;
+        case SDLK_2: SendSpeed(3); return true;
+        case SDLK_3: SendSpeed(10); return true;
+        case SDLK_SPACE:
+        case SDLK_TAB: NextSim(); return true;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            if (!dialog_.empty())
+                AnswerDialog();
+            else if (selectedSim_ != 0)
+                centreOnSelected_ = true;
+            return true;
+        case SDLK_W:
+            SetWallMode(WallMode() == "up" ? "down" : "up");
+            return true;
+        case SDLK_PAGEUP: SelectStory(ViewLevel() + 1); return true;
+        case SDLK_PAGEDOWN: SelectStory(ViewLevel() - 1); return true;
+        case SDLK_HOME: StepWallView(1); return true;
+        case SDLK_END: StepWallView(-1); return true;
+        case SDLK_COMMA:
+        case SDLK_LESS:
+        case SDLK_LEFTBRACKET: RotateCamera(-1); return true;
+        case SDLK_PERIOD:
+        case SDLK_GREATER:
+        case SDLK_RIGHTBRACKET: RotateCamera(1); return true;
+        case SDLK_LEFT:
+            if (shift) RotateCamera(-1);
+            return shift;
+        case SDLK_RIGHT:
+            if (shift) RotateCamera(1);
+            return shift;
+        case SDLK_EQUALS:
+        case SDLK_PLUS:
+        case SDLK_KP_PLUS: Zoom(1); return true;
+        case SDLK_MINUS:
+        case SDLK_KP_MINUS: Zoom(-1); return true;
+        default: return false;
+    }
+}
+
+void LiveController::Zoom(int steps) { renderer_.SetZoom(Stepped(renderer_.Zoom(), steps), false); }
+
+void LiveController::Pan(Base::Vector2 delta) {
+    if (!blockingDialog_) renderer_.SetPan(renderer_.Pan() + delta);
+}
+
+void LiveController::Hover(Base::Vector2 point) { pointer_ = point; }
+
+// The right button selects a Sim, scrolls when dragged, or centres on the tile clicked.
+void LiveController::RightDown(Base::Vector2 point) {
+    if (blockingDialog_) return;
+    rightOrigin_ = point;
+    rightCurrent_ = point;
+    rightScrolling_ = false;
+    rightSelectedSim_ = false;
+    const auto target = renderer_.ObjectAt(point, canvas_);
+    if (target && std::find(simIds_.begin(), simIds_.end(), *target) != simIds_.end()) {
+        if (*target != selectedSim_) SelectSim(*target, true);
+        rightSelectedSim_ = true;
+    }
+}
+
+void LiveController::RightMove(Base::Vector2 point) {
+    if (!rightOrigin_) return;
+    rightCurrent_ = point;
+    if (!rightScrolling_ && (std::abs(point.X - rightOrigin_->X) > 8.0f * Scale() ||
+                             std::abs(point.Y - rightOrigin_->Y) > 8.0f * Scale()))
+        rightScrolling_ = true;
+}
+
+void LiveController::RightUp(Base::Vector2 point) {
+    if (rightOrigin_ && !rightScrolling_ && !rightSelectedSim_ && !blockingDialog_) {
+        if (const auto tile = renderer_.GroundTileAt(point, canvas_))
+            renderer_.CentreGroundTile(tile->X, tile->Y, canvas_);
+    }
+    rightOrigin_.reset();
+    rightScrolling_ = false;
+    rightSelectedSim_ = false;
+}
+
+void LiveController::Tick(Base::Vector2 canvas) {
+    canvas_ = canvas;
+    for (const auto& message : bridge_.Poll()) SimulationEvent(message);
+    if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
+    CentreOnSelectedSimIfPending();
+    UpdateCutaway();
+
+    const Uint64 now = SDL_GetTicks();
+    const float seconds = std::min<Uint64>(now - lastTick_, 100) / 1000.0f;
+    lastTick_ = now;
+
+    // Dragging with the right button scrolls, faster the further it is dragged.
+    if (rightScrolling_ && rightOrigin_) {
+        edgeRegion_.reset();
+        Pan((*rightOrigin_ - rightCurrent_) * (5.0f * seconds));
+        return;
+    }
+
+    // The pointer at an edge of the window scrolls.
+    if (!options_.EdgeScroll || !pointer_ || blockingDialog_) {
+        edgeRegion_.reset();
+        return;
+    }
+    const float margin = 32.0f * Scale();
+    const int x = pointer_->X < margin ? -1 : pointer_->X >= canvas.X - margin ? 1 : 0;
+    const int y = pointer_->Y < margin ? -1 : pointer_->Y >= canvas.Y - margin ? 1 : 0;
+    if (x == 0 && y == 0) {
+        edgeRegion_.reset();
+        return;
+    }
+    if (edgeRegion_ != x * 3 + y) {
+        edgeRegion_ = x * 3 + y;
+        edgeStart_ = now;
+    }
+    constexpr float Speed = 562.5f;
+    Base::Vector2 velocity{-x * Speed * (y == 0 ? 1.0f : 2.0f), -y * Speed};
+    velocity = velocity * std::min(1.0f, static_cast<float>(now - edgeStart_) / 1500.0f);
+    const float length = std::hypot(velocity.X, velocity.Y);
+    if (length > Speed) velocity = velocity * (Speed / length);
+    Pan(velocity * (Scale() * seconds));
 }
 
 }  // namespace SimsSDL

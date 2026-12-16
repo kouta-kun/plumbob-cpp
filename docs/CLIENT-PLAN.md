@@ -67,18 +67,28 @@ still load.
 
 ## Stage 3
 
-Done: the in-process bridge (`Client/SimulationBridge.cpp`), loading a house (`--game --workspace --house`), animation
-frames, `--answer-dialogs`, and the script commands `wait`, `waitfor scene`, `zoom`, `shot`, `quit`.
+Done (2026-12-16), as far as a client without an interface goes. A house runs in the client with the simulation
+built in (`--game --workspace --house`): Sims move, lighting follows the clock, censor blocks show.
 
-Compared with the C# client on the C++ server: with full scenes (streaming off) house 7 gave identical pixels, and
-while running it differs by about 0.1% around the Sims. Paused at load, C# shows dimmer rooms than C++: it gets one
-more full export in before it asks for streaming, so this is timing. `tools/` has no comparison script yet.
+Controls: right click selects a Sim or centres on a tile, right drag and the screen edges scroll, wheel or +/- zoom,
+`[` `]` rotate, `w` walls, Home/End cycle walls down, cutaway, up and roofs, PageUp/PageDown storeys, Space the next
+Sim, `0`/`p`/`1`-`3` speed, Enter presses a dialog's first button (dialogs are only printed to the terminal).
 
-Left, in order: keys and speed changes, camera rotation, wall modes, stories and cutaway (cutaway deltas are ignored
-now), picking and pointer, Sim selection. Surroundings are rebuilt on every full scene, and each animation frame
-allocates its mesh buffer and sorts the whole draw list; measure on real hardware before optimising.
+Script commands: `wait`, `waitfor scene`, `zoom`, `key`, `pan`, `move`, `moveground`, `centerground`, `rightclick`,
+`rightclicksim`, `rightdrag`, `shot`, `quit`.
 
-The whole first build needs roughly 6-7k of stage 3's 18k lines (an estimate from method ranges).
+Compared with the C# client on the C++ server, paused: camera rotation, wall modes, roofs, storeys, cutaway, clicks
+and censor blocks give identical pixels. Jumping to the next Sim lands 1 pixel off (C# centres twice). While running,
+the two differ by chance events and timing. `tools/` has no comparison script yet.
+
+Deliberately unlike C#: after a dialog the chosen speed is restored, not the `--speed` value; a cutaway change loads
+the whole scene (C# applies a delta); after a change of storey the cutaway follows the pointer without it moving.
+
+Moved to later stages: left click and the pie menu (4), drawn dialogs, Sim portraits and the panel (4), wall and
+foundation picking, placement grids and ghosts (5).
+
+Not tested: a real GPU and screen, frame time. Surroundings are rebuilt on every full scene, and each animation
+frame allocates its mesh buffer and sorts the whole draw list; measure on real hardware before optimising.
 
 ## Audio
 

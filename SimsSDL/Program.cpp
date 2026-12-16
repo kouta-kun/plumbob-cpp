@@ -22,7 +22,9 @@ constexpr const char* Usage =
     "usage: SimsSDL --scene <scene.json> [--png <out.png>] [--width 1160] [--height 820]\n"
     "               [--zoom far|medium|near|closer|closest] [--scale 2] [--no-lighting] [--no-ambient]\n"
     "       SimsSDL --game <dir> --workspace <dir> --house <n> [--data-root <dir>] [--profile player]\n"
-    "               [--neighborhood 1] [--speed 0..3] [--script <file>] [--answer-dialogs],\n"
+    "               [--neighborhood 1] [--speed 0..3] [--script <file>] [--answer-dialogs]\n"
+    "               [--no-edgescroll]\n"
+    "               [--no-autocenter],\n"
     "               and the options above\n";
 
 struct Options {
@@ -71,6 +73,8 @@ Options Parse(int argc, char** argv) {
         else if (name == "--speed") options.Live.Speed = std::stoi(value());
         else if (name == "--script") options.Script = value();
         else if (name == "--answer-dialogs") options.Live.AnswerDialogs = true;
+        else if (name == "--no-edgescroll") options.Live.EdgeScroll = false;
+        else if (name == "--no-autocenter") options.Live.AutoCenter = false;
         else throw Base::ArgumentException("unknown argument: " + name);
     }
     if (options.Live.House > 0) {
@@ -209,6 +213,9 @@ void RunWindow(const Options& options) {
                 SDL_SetWindowFullscreen(window.Handle, !(SDL_GetWindowFlags(window.Handle) & SDL_WINDOW_FULLSCREEN));
             return;
         }
+        if (live && !(SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) &&
+            live->HandleKeyDown(key.key, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0))
+            return;
         if (SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) {
             const auto step = [&](float by) {
                 chosenScale = std::nearbyint(std::clamp(renderer.UIScale + by, 0.75f, 3.5f) * 100.0f) / 100.0f;
@@ -254,13 +261,29 @@ void RunWindow(const Options& options) {
                 }
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 case SDL_EVENT_MOUSE_BUTTON_UP:
-                    if (event.button.button == SDL_BUTTON_MIDDLE || event.button.button == SDL_BUTTON_RIGHT)
+                    if (live && event.button.button == SDL_BUTTON_RIGHT) {
+                        const auto at = Base::Vector2{event.button.x, event.button.y} * density;
+                        if (event.button.down)
+                            live->RightDown(at);
+                        else
+                            live->RightUp(at);
+                    } else if (event.button.button == SDL_BUTTON_MIDDLE || event.button.button == SDL_BUTTON_RIGHT) {
                         dragging = event.button.down;
+                    }
                     break;
                 case SDL_EVENT_MOUSE_MOTION:
                     if (dragging) moveBy(Base::Vector2{event.motion.xrel, event.motion.yrel} * density);
+                    if (live) {
+                        const auto at = Base::Vector2{event.motion.x, event.motion.y} * density;
+                        live->RightMove(at);
+                        live->Hover(at);
+                    }
                     break;
-                case SDL_EVENT_WINDOW_FOCUS_LOST: dragging = false; break;
+                case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+                case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    dragging = false;
+                    if (live) live->Leave();
+                    break;
                 default: break;
             }
         }
@@ -268,7 +291,7 @@ void RunWindow(const Options& options) {
         const bool* keys = SDL_GetKeyboardState(nullptr);
         Base::Vector2 arrows{static_cast<float>(keys[SDL_SCANCODE_LEFT]) - keys[SDL_SCANCODE_RIGHT],
                              static_cast<float>(keys[SDL_SCANCODE_UP]) - keys[SDL_SCANCODE_DOWN]};
-        if (arrows.X != 0.0f || arrows.Y != 0.0f) {
+        if ((arrows.X != 0.0f || arrows.Y != 0.0f) && !(live && (SDL_GetModState() & SDL_KMOD_SHIFT))) {
             if (arrows.X != 0.0f && arrows.Y != 0.0f) arrows = arrows * 0.70710678f;
             const auto seconds = static_cast<float>(std::min(dt, 0.05));
             moveBy(arrows * (520.0f * std::max(1.0f, renderer.UIScale) * seconds));
@@ -277,11 +300,16 @@ void RunWindow(const Options& options) {
 
         std::optional<std::string> shot;
         if (live) {
-            live->Tick();
+            int pixelWidth = 0, pixelHeight = 0;
+            SDL_GetWindowSizeInPixels(window.Handle, &pixelWidth, &pixelHeight);
+            live->Tick({static_cast<float>(pixelWidth), static_cast<float>(pixelHeight)});
             if (script && live->Failed()) throw Base::InvalidOperationException(*live->Failed());
         }
         if (script) {
-            const auto result = script->Step(*live, renderer);
+            int pixelWidth = 0, pixelHeight = 0;
+            SDL_GetWindowSizeInPixels(window.Handle, &pixelWidth, &pixelHeight);
+            const auto result = script->Step(live.get(), renderer,
+                                             {static_cast<float>(pixelWidth), static_cast<float>(pixelHeight)});
             shot = result.Shot;
             if (result.Quit) running = false;
         }

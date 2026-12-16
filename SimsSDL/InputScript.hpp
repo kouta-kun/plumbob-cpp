@@ -1,6 +1,7 @@
 #pragma once
 
-// InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor scene, zoom, ui, shot and quit.
+// InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor scene, zoom, key, pan, move, moveground,
+// centerground, rightclick, rightclicksim, rightdrag, ui, shot and quit.
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,7 +19,8 @@ public:
         std::optional<std::string> Shot;  // a picture to take of this frame
         bool Quit = false;
     };
-    Result Step(const LiveController& live, LotRenderer& renderer);
+    // live is null when showing a still scene.
+    Result Step(LiveController* live, LotRenderer& renderer, Base::Vector2 canvas);
     const std::optional<std::string>& Failed() const { return failed_; }
 
 private:
@@ -34,6 +36,7 @@ private:
     int sceneDeadline_ = 0;  // non-zero while waiting for a scene
     Uint64 sceneDeadlineTime_ = 0;
     std::optional<std::string> failed_;
+    std::optional<Base::Vector2> dragEnd_;  // where a right drag is to be let go
 };
 
 }  // namespace SimsSDL

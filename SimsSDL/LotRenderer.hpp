@@ -1,7 +1,6 @@
 #pragma once
 
-// LotRenderer.cs: so far one still frame of a lot and its surroundings. Not ported yet: the sprite atlas, placement grids and ghosts, wall paint, censor boxes, overlays, previews, upscaling, plugin passes
-// and picking.
+// LotRenderer.cs: so far one still frame of a lot and its surroundings. Not ported yet: the sprite atlas, placement grids and ghosts, wall paint, overlays, previews, upscaling and plugin passes.
 #include <memory>
 #include <optional>
 #include <string>
@@ -44,7 +43,20 @@ public:
     LotZoom EffectiveVisualZoom() const;
     const LotScene* Scene() const { return scene_ ? &*scene_ : nullptr; }
 
-    void LoadScene(const std::string& path);
+    // With keepSurroundings, the ground, roads and trees around the lot stay as they are.
+    void LoadScene(const std::string& path, bool keepSurroundings = false);
+    float VisualZoomFactor() const { return visualZoomFactor_; }
+    bool IsZoomInterpolating() const { return visualZoomFactor_ != Factor(zoom_); }
+
+    // Points are in pixels of a canvas of the given size.
+    std::optional<GroundTile> GroundTileAt(Base::Vector2 point, Base::Vector2 canvas) const;
+    std::optional<int> ObjectAt(Base::Vector2 point, Base::Vector2 canvas);
+    // Where a place on the lot, in tiles, is shown.
+    std::optional<Base::Vector2> ScreenPoint(float x, float y, Base::Vector2 canvas) const;
+    std::optional<Base::Vector2> TileCentre(int x, int y, Base::Vector2 canvas) const;
+    std::optional<Base::Vector2> CentreGroundTile(int x, int y, Base::Vector2 canvas);
+    // Pans so that a place on the lot, raised by some pixels, is in the middle.
+    bool CentreOn(float x, float y, float lift, Base::Vector2 canvas);
     // Shown with the next Encode, if it belongs to the scene loaded as `revision`.
     void QueueAnimation(SceneAnimation frame) { pendingAnimation_ = std::move(frame); }
     void SetSceneRevision(long long revision) { sceneRevision_ = revision; }
@@ -86,6 +98,10 @@ private:
                                             SDL_GPUCommandBuffer* command);
     void ApplyPendingAnimation(SDL_GPUCommandBuffer* command);
     void UpdateDrawLists();
+    const PickMask& Mask(int texture);
+    // Draws the censor blocks over what has been drawn.
+    void EncodeCensorRects(SDL_GPUCommandBuffer* command, const GPUTexture& color, const GPUTexture& depth,
+                           bool depthIsMultisampled);
 
     // LotRenderer.LotPass.cs
     void EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command, Base::Vector2 canvas,
@@ -121,6 +137,8 @@ private:
     std::vector<int> activeShadowSpriteIndices_;
     GPUBufferPtr depthResetBuffer_;
     GPUTexturePtr depthResetTexture_;
+    std::unordered_map<std::string, PickMask> maskCache_;  // by file name within sceneRoot_
+    GPUTexturePtr censorColor_, censorSource_, censorDepth_;
 };
 
 }  // namespace SimsSDL
