@@ -41,6 +41,11 @@ std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDraw
                               const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
                               const std::function<const PickMask&(int texture)>& masks);
 
+// The wall drawn at a point of the scene, if any.
+std::optional<LotScene::WallSide> PickWall(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                                           Base::Vector2 point, LotZoom zoom,
+                                           const std::function<const PickMask&(int texture)>& masks);
+
 struct GroundTile {
     int X = 0, Y = 0;
 };

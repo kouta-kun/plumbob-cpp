@@ -1,8 +1,8 @@
 #pragma once
 
 // LiveController*.cs: ties the simulation to the renderer. Loads a house, applies what the server sends, and turns
-// keys and the pointer into requests. The interface gets the pointer and the keys first (LiveUI). Of it, only the
-// speed control, the pause banner and the dialogs are here.
+// keys and the pointer into requests. The interface gets the pointer and the keys first (LiveUI). Buy and build mode
+// place objects (LiveController.BuyBuild.cpp) but have no catalog overlays yet.
 #include <SDL3/SDL.h>
 
 #include <functional>
@@ -15,6 +15,8 @@
 
 #include "Base/Json.hpp"
 #include "SimsSDL/Client/SimulationBridge.hpp"
+#include "SimsSDL/Core/BuildBrushes.hpp"
+#include "SimsSDL/Core/CatalogAndPlacementModels.hpp"
 #include "SimsSDL/LiveUI.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
@@ -53,7 +55,7 @@ public:
     void Drag(Base::Vector2 point);
     void Release(Base::Vector2 point);
     // The left button is held on something that follows it.
-    bool PrimaryGesture() const { return ui_.Layers.Captured(); }
+    bool PrimaryGesture() const { return ui_.Layers.Captured() || placementAnchor_; }
     // The house or the neighborhood to show instead of this; the program makes a new controller for it.
     const std::optional<LiveOptions>& Next() const { return next_; }
     bool QuitRequested() const { return quitRequested_; }
@@ -85,6 +87,48 @@ public:
 
     // For scripts: what the panel's buttons are called and where they are in canvas pixels.
     std::vector<std::pair<std::string, CGRect>> ScriptControls();
+
+    // Buy and build mode (LiveController.BuyBuild.cpp). This is what the catalog overlays call.
+    void BrowseBuyCatalog();  // enters the mode, or leaves it for live mode
+    void BrowseBuildCatalog();
+    void ActivateBuyMode();
+    void ActivateBuildMode();
+    void LeaveEditingMode();
+    // What is held over the lot. Choose through HoldCatalogObject, so that the preview follows at once.
+    const BuySelection& Selection() const { return selection_; }
+    void HoldCatalogObject(std::uint32_t guid);
+    void RotateHeld(int steps);
+    // Puts down what is held; false if nothing was. Call it too after a purchase or a move.
+    bool CancelHeldEditSelection();
+    struct HeldPlacement {
+        GroundTile Tile;
+        int Level = 0, Direction = 1;
+        std::optional<int> WallDirection;
+    };
+    // Where and which way the held object would go if it were put down here.
+    std::optional<HeldPlacement> HeldPlacementAt(Base::Vector2 point);
+    // The ghost of a build tool at a vertex or tile (buildCursor). The camera and scene revision are filled in.
+    struct BuildCursorKey {
+        std::uint32_t Guid = 0;
+        int Graphic = 0, X = 0, Y = 0, Level = 1, Direction = 1;
+        bool Centered = false, Fill = false;
+        std::optional<std::uint16_t> Pattern;
+        int WallDirection = 0;
+        std::optional<int> WallEdge, WallSide;
+        LotCamera Orientation{};
+        long long Revision = 0;
+        friend bool operator==(const BuildCursorKey&, const BuildCursorKey&) = default;
+    };
+    void ShowBuildCursor(BuildCursorKey key);
+    void ClearBuildCursor();
+
+    // For scripts.
+    bool ScriptPlacementChecked() const;
+    bool ScriptPlacementValid() const { return ScriptPlacementChecked() && renderer_.PlacementIsValid() == true; }
+    bool ScriptCatalogReady() const { return buyPage_.has_value() && pendingViewId_.empty(); }
+    bool ScriptBuildCursorShown() const;
+    bool ScriptHoldCatalogItem(const std::string& name);
+    std::optional<Base::Vector2> PointOnObject(const std::string& name);
 
     // The household's Sims.
     const std::vector<int>& SimIDs() const { return simIds_; }
@@ -131,6 +175,33 @@ private:
     void PresentLocalConfirmation(const std::string& title, const std::string& message, const std::string& yes,
                                   const std::string& no, std::optional<std::string> cancel,
                                   std::function<void(std::uint8_t)> response);
+
+    struct PlacementKey {
+        BuySelection::SelectionTarget Target;
+        int X = 0, Y = 0, Direction = 1;
+        long long Revision = 0;
+        int Level = 1;
+        LotCamera Orientation{};
+        std::optional<int> WallDirection;
+        friend bool operator==(const PlacementKey&, const PlacementKey&) = default;
+    };
+
+    // LiveController.BuyBuild.cpp.
+    void EnterEditingMode(bool buy);
+    bool ObjectEditing() const;
+    void UpdateEditing();
+    void ApplyEditingState(const Base::Json& state);
+    void EditingResponse(const Base::Json& message);
+    bool OverPanelControls(Base::Vector2 point);
+    std::optional<std::pair<GroundTile, std::optional<int>>> ResolvePlacementTarget(
+        Base::Vector2 point, const BuySelection::SelectionTarget& target);
+    void UpdatePlacement(Base::Vector2 point);
+    void RequestPlacement();
+    void RequestBuildCursor();
+    void EditingPress(Base::Vector2 point);
+    void EditingDrag(Base::Vector2 point);
+    void EditingRelease(Base::Vector2 point);
+    void EditObject(Base::Vector2 point);
 
     // LiveController.PieMenu.cpp.
     void RequestMenu(Base::Vector2 point);
@@ -220,6 +291,20 @@ private:
 
     Uint64 lastTick_ = 0, edgeStart_ = 0;
     std::optional<int> edgeRegion_;
+
+    BuySelection selection_;
+    std::optional<BuyCatalogPage> buyPage_;  // the first page, until the buy overlay keeps its own
+    std::string pendingCatalog_;
+    int resumeSpeed_ = 0;  // the speed to go back to from buy or build mode
+    std::optional<std::pair<std::string, PlacementKey>> pendingPlacement_;
+    std::optional<PlacementKey> desiredPlacement_, checkedPlacement_;
+    std::optional<std::pair<PlacementKey, int>> snappedPlacementDirection_;
+    std::optional<std::pair<Base::Vector2, GroundTile>> placementAnchor_;  // the press that may turn the object
+    std::optional<std::pair<std::string, BuildCursorKey>> pendingBuildCursor_;
+    std::optional<BuildCursorKey> desiredBuildCursor_, checkedBuildCursor_;
+    std::vector<EditableLotObject> editableObjects_;
+    std::vector<std::pair<int, std::string>> objectNames_;
+    std::optional<BuildableArea> buildable_, buildableLevel2_;
 };
 
 }  // namespace SimsSDL

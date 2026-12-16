@@ -102,6 +102,13 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
                    : nullptr;
     };
 
+    const auto drawGrid = [&](const GPUBufferPtr& grid) {
+        if (!ShowsPlacement || !grid) return;
+        bind(GPUContext::Program::Placement, GPUContext::DepthMode::Flat);
+        bindVertices(*grid);
+        draw(Quad(lotTransform, canvas), static_cast<std::uint32_t>(grid->Count));
+    };
+
     const auto drawGround = [&] {
         const auto outsideTint = EffectiveOutsideTint();
         for (const auto* terrain : {&surroundingsTerrain_, &terrainBuffer_}) {
@@ -119,7 +126,9 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
             draw(transform, static_cast<std::uint32_t>((*terrain)->Count));
         }
 
-        if (scene.ViewingBasement()) return;
+        if (scene.ViewingBasement()) {
+            return;
+        }
         auto* roadSampler = settledIntegerUi ? artSampler : GPU.AnisoSampler;
         for (const auto& [road, slice] : surroundingsRoads_) {
             const auto* image = texture(road.TextureFor(assetZoom));
@@ -132,6 +141,20 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
             transform.DepthInterval = FirstVertex(slice.FirstVertex);
             draw(transform, slice.VertexCount);
         }
+        drawGrid(buildGridLevel1_);
+    };
+
+    // The second story's grid and the foundations' go in among the sprites, once, or else last.
+    bool drewLevel2Grid = false, drewFoundationGrid = false;
+    const auto drawLevel2Grid = [&] {
+        if (drewLevel2Grid || scene.SelectedLevel() < 2) return;
+        drewLevel2Grid = true;
+        drawGrid(buildGridLevel2_);
+    };
+    const auto drawFoundationGrid = [&] {
+        if (drewFoundationGrid) return;
+        drewFoundationGrid = true;
+        drawGrid(buildGridFoundation_);
     };
 
     // Floor shadows are only drawn while the game is live.
@@ -148,18 +171,32 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
         draw(quad, 6);
     };
 
-    const auto drawSprite = [&](const LotScene::Sprite& sprite, SpritePassMode passMode) {
-        if (scene.RoofsVisible == true && sprite.Junction && !sprite.Junction->Down && sprite.Junction->Roofed) return;
-        if (zoom == LotZoom::Far && sprite.HideAtFarZoom == true) return;
-        if (passMode == SpritePassMode::EdgeFringe && !sprite.DepthTexture) return;
+    const auto drawSprite = [&](const LotScene::Sprite& source, SpritePassMode passMode) {
+        if (scene.RoofsVisible == true && source.Junction && !source.Junction->Down && source.Junction->Roofed) return;
+        if (zoom == LotZoom::Far && source.HideAtFarZoom == true) return;
+        const bool painting = ShowsPlacement && source.Wall && wallPaint_.Data;
+        if (passMode == SpritePassMode::EdgeFringe && !source.DepthTexture && !painting) return;
+
+        // A wall under the wallpaper brush shows the preview's sprite instead.
+        const LotScene::Sprite* shown = &source;
+        const std::vector<GPUTexturePtr>* colors = &sceneTextures_;
+        Base::Vector2 offset;
+        if (painting) {
+            if (const auto found = wallPaintByWall_.find(KeyOf(*source.Wall)); found != wallPaintByWall_.end()) {
+                shown = &wallPaint_.Data->Scene.Sprites[found->second];
+                colors = &wallPaint_.Textures;
+                offset = {wallPaint_.Data->X, wallPaint_.Data->Y};
+            }
+        }
+        const LotScene::Sprite& sprite = *shown;
 
         int colorIndex = sprite.Texture;
         std::optional<int> depthIndex = sprite.DepthTexture;
-        Base::Vector4 rect{sprite.X, sprite.Y, sprite.Width, sprite.Height};
+        Base::Vector4 rect{sprite.X + offset.X, sprite.Y + offset.Y, sprite.Width, sprite.Height};
         if (const auto* image = sprite.Image(assetZoom)) {
             colorIndex = image->Texture;
             depthIndex = image->DepthTexture;
-            rect = {sprite.X + image->X, sprite.Y + image->Y, image->Width, image->Height};
+            rect = {sprite.X + offset.X + image->X, sprite.Y + offset.Y + image->Y, image->Width, image->Height};
         }
         if (passMode == SpritePassMode::EdgeFringe && !depthIndex) return;
         if (outside(rect.X, rect.Y, rect.X + rect.Z, rect.Y + rect.W)) return;
@@ -167,7 +204,9 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
             std::max(rect.Z, rect.W) * scale < (scale < 0.14f ? 3.5f : 2.2f))
             return;
 
-        const auto* colorTex = texture(colorIndex);
+        const auto* colorTex = colorIndex >= 0 && colorIndex < static_cast<int>(colors->size())
+                                   ? (*colors)[static_cast<std::size_t>(colorIndex)].get()
+                                   : nullptr;
         if (!colorTex || colorTex->Format == SDL_GPU_TEXTUREFORMAT_R8_UNORM) return;
         const auto screenRect = onScreen(rect);
         const auto tint = EffectiveRoomTint(sprite.Room);
@@ -182,7 +221,9 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
             return;
         }
 
-        const auto* depthTex = texture(*depthIndex);
+        const auto* depthTex = *depthIndex >= 0 && *depthIndex < static_cast<int>(colors->size())
+                                   ? (*colors)[static_cast<std::size_t>(*depthIndex)].get()
+                                   : nullptr;
         if (!depthTex) return;
         const float depthNear = sprite.DepthNear.value_or(0.0f);
         const float depthFar = sprite.DepthFar.value_or(0.0f);
@@ -337,6 +378,10 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
             std::size_t sliceEnd = sliceStart + 1;
             while (sliceEnd < items.size() && itemGroup(items[sliceEnd]) == std::pair{level, layer}) sliceEnd++;
 
+            const int elevation = LotScene::Elevation(level), viewed = LotScene::Elevation(scene.SelectedLevel());
+            if (!buriedPhase && (elevation >= viewed || (elevation == viewed - 1 && layer >= 2))) drawLevel2Grid();
+            if (!buriedPhase && (level > 1 || layer >= 1)) drawFoundationGrid();
+
             if (!buriedPhase && layer >= 1 && lastShadowLevel < level) {
                 lastShadowLevel = level;
                 if (!drewSurroundingsShadows) drawSurroundingsShadows();
@@ -405,8 +450,73 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
 
     if (!drewSurroundingsShadows) drawSurroundingsShadows();
     if (!drewSurroundingsSprites) drawAllDecorations();
+    drawLevel2Grid();
+    drawFoundationGrid();
 
     EncodeTranslucentAvatars(pass, command, canvas, *viewport, sampleCount);
+    EncodePlacementTail(pass, command, canvas, *viewport, sampleCount);
+}
+
+// The footprint and the ghosts go over everything on the lot.
+void LotRenderer::EncodePlacementTail(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command, Base::Vector2 canvas,
+                                      const SceneViewport& viewport, SDL_GPUSampleCount sampleCount) {
+    const float scale = viewport.Scale;
+    const auto origin = viewport.Origin;
+    const LotZoom zoom = EffectiveVisualZoom();
+    const float artTexelScale = scale / Factor(AssetZoomForScale(scale));
+    auto* artSampler = std::abs(artTexelScale - std::round(artTexelScale)) <= 1e-4f ? GPU.PixelSampler : GPU.Sampler;
+
+    const auto bind = [&](GPUContext::Program program) {
+        SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(program, GPUContext::DepthMode::Flat, sampleCount));
+    };
+    const auto draw = [&](const Quad& quad, std::uint32_t vertexCount) {
+        SDL_PushGPUVertexUniformData(command, 0, &quad, sizeof(Quad));
+        SDL_DrawGPUPrimitives(pass, vertexCount, 1, 0, 0);
+    };
+    const auto drawFootprint = [&](const GPUBufferPtr& buffer) {
+        if (!ShowsPlacement || !buffer) return;
+        bind(GPUContext::Program::Placement);
+        SDL_BindGPUVertexStorageBuffers(pass, 0, &buffer->Handle, 1);
+        draw(Quad({origin.X, origin.Y, scale, scale}, canvas), static_cast<std::uint32_t>(buffer->Count));
+    };
+    const auto drawGhost = [&](const Ghost& held, float opacity, std::optional<Base::Vector2> tip) {
+        const auto& ghost = *held.Data;
+        bind(GPUContext::Program::Ghost);
+        Base::Vector2 shift;
+        if (tip && !ghost.Scene.Sprites.empty()) {
+            const auto& brush = ghost.Scene.Sprites.front();
+            Base::Vector4 rect{brush.X, brush.Y, brush.Width, brush.Height};
+            if (const auto* image = brush.Image(zoom))
+                rect = {brush.X + image->X, brush.Y + image->Y, image->Width, image->Height};
+            const float tipX = ghost.X + rect.X + (brush.Flip ? 0.12f : 0.88f) * rect.Z;
+            const float tipY = ghost.Y + rect.Y + 0.1f * rect.W;
+            shift = *tip - Base::Vector2{origin.X + tipX * scale, origin.Y + tipY * scale};
+        }
+        for (const auto& sprite : ghost.Scene.Sprites) {
+            int texture = sprite.Texture;
+            Base::Vector4 rect{sprite.X, sprite.Y, sprite.Width, sprite.Height};
+            if (const auto* image = sprite.Image(zoom)) {
+                texture = image->Texture;
+                rect = {sprite.X + image->X, sprite.Y + image->Y, image->Width, image->Height};
+            }
+            if (texture < 0 || texture >= static_cast<int>(held.Textures.size()) ||
+                !held.Textures[static_cast<std::size_t>(texture)])
+                continue;
+            const SDL_GPUTextureSamplerBinding binding{held.Textures[static_cast<std::size_t>(texture)]->Handle,
+                                                       artSampler};
+            SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+            Quad quad({origin.X + (ghost.X + rect.X) * scale + shift.X, origin.Y + (ghost.Y + rect.Y) * scale + shift.Y,
+                       rect.Z * scale, rect.W * scale},
+                      canvas, sprite.Flip, opacity);
+            quad.DepthInterval = {0.0f, 0.0f, 0.0f, SpriteCoreModeFlag()};
+            draw(quad, 6);
+        }
+    };
+
+    drawFootprint(placementBuffer_);
+    if (ShowsGhost && placementGhost_.Data) drawGhost(placementGhost_, 0.6f, std::nullopt);
+    drawFootprint(upperPlacementBuffer_);
+    if (ShowsBuildCursor && buildCursor_.Data) drawGhost(buildCursor_, 1.0f, BuildCursorTip);
 }
 
 // Ghosts: a depth pass for the frontmost surface, then colour where the depth is equal, so inner limbs never

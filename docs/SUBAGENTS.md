@@ -39,11 +39,11 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 8 | Control panel drawing | 2, 4 | 4 | done |
 | 9 | Panel clicks and tooltips | 8 | 5 | done except: centring by right click on a portrait, panel minimize, queue fly animation |
 | 10 | Pie menu, left click, cursors | 2 | 4 | done |
-| 11 | Placement ghost, grid, object previews | 5 | 6 | |
+| 11 | Placement ghost, grid, object previews | 5 | 6 | done |
 | 12 | Buy mode | 9, 11 | 7 | |
 | 13 | Walls, floors, wallpaper | 6, 12 | 8+ | |
 | 14 | Terrain, pools, roofs, foundations | 13 | 8+ | |
-| 15 | Neighborhood screen, opening a house | 2 | 6 | |
+| 15 | Neighborhood screen, opening a house | 2 | 6 | done; no Neighborhoods switcher, splash or lot thumbnails |
 | 16 | Move in, evict, bulldoze, import | 15 | 8+ | |
 | 17 | Save logic | none | 7 | |
 | 18 | Save screen | 2, 17 | 8+ | |

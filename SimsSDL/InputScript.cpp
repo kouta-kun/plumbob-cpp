@@ -71,11 +71,16 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
         std::fprintf(stderr, "script: %s\n", message.c_str());
         return Result{std::nullopt, true};
     };
-    if (menuDeadline_ != 0) {
-        if (live && live->MenuOpen())
-            menuDeadline_ = 0;
-        else if (frame_ >= menuDeadline_)
-            return fail("waitfor menu timed out");
+    if (conditionDeadline_ != 0) {
+        const bool holds = live && (condition_ == "menu"              ? live->MenuOpen()
+                                    : condition_ == "catalog"         ? live->ScriptCatalogReady()
+                                    : condition_ == "placement"       ? live->ScriptPlacementChecked()
+                                    : condition_ == "placement valid" ? live->ScriptPlacementValid()
+                                                                      : live->ScriptBuildCursorShown());
+        if (holds)
+            conditionDeadline_ = 0;
+        else if (frame_ >= conditionDeadline_)
+            return fail("waitfor " + condition_ + " timed out");
         else
             return {};
     }
@@ -121,17 +126,52 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                                : argument == "dialog"     ? live->DialogUp()
                                                           : !live->DialogUp();
             if (holds) {
-                conditionDeadline_ = 0;
+                mapDeadline_ = 0;
                 continue;
             }
-            if (conditionDeadline_ == 0) conditionDeadline_ = frame_ + whole(2, 1800);
-            if (frame_ >= conditionDeadline_) return fail("waitfor " + argument + " timed out");
+            if (mapDeadline_ == 0) mapDeadline_ = frame_ + whole(2, 1800);
+            if (frame_ >= mapDeadline_) return fail("waitfor " + argument + " timed out");
             index_--;  // asked again next frame
             return {};
         }
-        if (command == "waitfor" && argument == "menu") {
-            menuDeadline_ = frame_ + whole(2, 600);
+        if (command == "waitfor" &&
+            (argument == "menu" || argument == "catalog" || argument == "placement" || argument == "cursor")) {
+            condition_ = argument;
+            std::size_t at = 2;
+            if (argument == "placement" && words.size() > 2 && words[2] == "valid") {
+                condition_ += " valid";
+                at = 3;
+            }
+            conditionDeadline_ = frame_ + whole(at, argument == "menu" ? 600 : 1800);
             return {};
+        }
+        if (live && (command == "catalogitem" || command == "clickobject")) {
+            std::string needle = argument;
+            for (std::size_t at = 2; at < words.size(); at++) needle += " " + words[at];
+            if (command == "catalogitem") {
+                if (!live->ScriptHoldCatalogItem(needle))
+                    return fail("line " + std::to_string(number) + ": no catalog item " + needle);
+            } else {
+                const auto at = live->PointOnObject(needle);
+                if (!at) return fail("line " + std::to_string(number) + ": object " + needle + " is not on screen");
+                std::fprintf(stderr, "script: object %s at %d,%d\n", needle.c_str(), static_cast<int>(at->X),
+                             static_cast<int>(at->Y));
+                live->Hover(*at);
+                live->Press(*at);
+                live->Release(*at);
+            }
+            waitFrames_ = 1;
+            return {};
+        }
+        if (live && command == "buildcursor") {
+            if (words.size() < 3) return fail("line " + std::to_string(number) + ": buildcursor needs x y");
+            LiveController::BuildCursorKey key;
+            key.Guid = 0x439;  // the wall tool
+            key.X = whole(1, 0);
+            key.Y = whole(2, 0);
+            key.Graphic = whole(3, 0);
+            live->ShowBuildCursor(key);
+            continue;
         }
         if (live && command == "choose") {
             std::string label = argument;
@@ -221,7 +261,8 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             return {};
         }
         if (command == "pan" || command == "move" || command == "click" || command == "rightclick" || command == "moveground" ||
-            command == "centerground" || command == "rightdrag") {
+            command == "centerground" || command == "rightdrag" || command == "drag" ||
+            command == "press" || command == "dragmove") {
             const auto x = number_(1), y = number_(2);
             if (!x || !y) return bad("needs two numbers");
             if (command == "pan") {
@@ -237,10 +278,22 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                 if (!point) return bad("cannot see that tile");
                 at = *point;
             }
+            if (command == "dragmove") {  // with the left button still held after press
+                live->Drag(at);
+                return {};
+            }
             live->Hover(at);
-            if (command == "click") {
+            if (command == "press") {
+                live->Press(at);
+            } else if (command == "click") {
                 live->Press(at);
                 live->Release(at);
+            } else if (command == "drag") {
+                const auto toX = number_(3), toY = number_(4);
+                if (!toX || !toY) return bad("needs x y x2 y2");
+                live->Press(at);
+                live->Drag({*toX, *toY});
+                live->Release({*toX, *toY});
             } else if (command == "rightclick") {
                 live->RightDown(at);
                 dragEnd_ = at;

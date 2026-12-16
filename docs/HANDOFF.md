@@ -4,18 +4,26 @@ Start here, then `SUBAGENTS.md` (rules, blocks, dependencies) and `CLIENT-PLAN.m
 
 ## Where it stands
 
-Playable a little: load a house (`--game --workspace --house 5 --speed 1`), Sims live, camera and wall controls,
+Playable a little: start on the neighborhood screen (`--game <dir> --workspace <dir>`, or `--house 5 --speed 1`), Sims live, camera and wall controls,
 dialogs, pie menu, speed control, panel with all its subpanels, popups and tooltips, portraits, needs, action queue, clock and funds.
-Blocks done: 1-5, 7-10 (9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
+Blocks done: 1-5, 7-11, 15 (9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
 
 ## Next, in order
 
-1. Blocks 11 (ghost and grid) and 12 (buy mode). Block 5's data is in `Core/CatalogAndPlacementModels.*`: responses
-   parse without validating, so call `Validate()`; `EditableLotObject` is built from the state's `objects` as in
-   `LiveController.SimulationEvents.cs`; `wallPreview` is read separately as `GhostData`.
-2. Block 15 (neighborhood screen), so a game can start without `--house`; then 17 and 18 (saving).
+1. Block 12 (buy mode). `b`/`f` already enter buy/build mode with grid and ghost, but there is no catalog overlay and
+   nothing can be bought, moved or sold. Interface on `LiveController`: `HoldCatalogObject`, `RotateHeld`,
+   `CancelHeldEditSelection` (also after a purchase or move), `HeldPlacementAt`, `ShowBuildCursor`; buying and moving
+   go into `EditObject`, and the temporary `buyPage_` should be replaced by the overlay's page. The panel's Buy and
+   Build buttons are not wired. C# opens a vacant lot ("Edit Lot") straight in buy mode; do that too.
+2. Blocks 17 and 18 (saving). Until then, leaving a house goes through the Options button, which asks to return
+   without saving.
+3. Blocks 16 (move in, evict, bulldoze, import) and 6, 13 (walls, floors).
 
 ## Check first (never tested or only reported)
+
+- Answering a dialog while in buy or build mode must leave the game paused (fixed, not exercised).
+- Neighborhood: lots on the Vacation, Studio Town and Magic Town maps, `--neighborhood` 2 and up, window resize.
+  C# draws HD backdrop and banner art there, so picture comparison needs the original bitmaps put back.
 
 - Click-test: cancelling an action, the panel's universal buttons, Yes/No answers, phone book, typing in a dialog.
 - A pie menu and a dialog used in the same session.

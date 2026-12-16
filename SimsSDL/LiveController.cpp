@@ -108,6 +108,7 @@ void LiveController::ApplyState(const Base::Json& state) {
         }
     }
     if (const auto value = Whole(state, "selectedSim")) selectedSim_ = *value;
+    ApplyEditingState(state);
     ReadDialog(state);
 }
 
@@ -179,7 +180,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (ok == false)
         std::fprintf(stderr, "%s failed: %s\n", Text(message, "operation").c_str(), Text(message, "error").c_str());
     // A dialog pauses the game.
-    if (chosenSpeed_ && ok == true && Text(message, "operation") == "dialogResponse")
+    if (chosenSpeed_ && !ui_.BuyMode && !ui_.BuildMode && ok == true && Text(message, "operation") == "dialogResponse")
         bridge_.Send("speed", Base::Json::Object({{"value", *chosenSpeed_}}));
 
     for (const char* name : {"state", "result"})
@@ -188,6 +189,8 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (pendingMenu_ && type == "response" && Text(message, "id") == pendingMenu_->Id) MenuResponse(message);
     if (pie_ && pie_->SelectedSim != selectedSim_) DismissMenu();
     if (!pendingHeadId_.empty() && type == "response" && Text(message, "id") == pendingHeadId_) PieHeadResponse(message);
+
+    EditingResponse(message);
 
     // The server writes the changed scene before it answers, so by now it has been loaded.
     if (const auto id = Text(message, "id"); !id.empty() && type == "response") {
@@ -415,11 +418,22 @@ bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
         case SDLK_PAGEDOWN: SelectStory(ViewLevel() - 1); return true;
         case SDLK_HOME: StepWallView(1); return true;
         case SDLK_END: StepWallView(-1); return true;
+        case SDLK_B: BrowseBuyCatalog(); return true;
+        case SDLK_F: BrowseBuildCatalog(); return true;
+        case SDLK_R: RotateHeld(1); return true;
+        case SDLK_ESCAPE: return CancelHeldEditSelection();
+        // With an object held these turn it, not the camera.
         case SDLK_COMMA:
         case SDLK_LESS:
-        case SDLK_LEFTBRACKET: RotateCamera(-1); return true;
+            if (ObjectEditing() && selection_.Target()) RotateHeld(-1);
+            else RotateCamera(-1);
+            return true;
         case SDLK_PERIOD:
         case SDLK_GREATER:
+            if (ObjectEditing() && selection_.Target()) RotateHeld(1);
+            else RotateCamera(1);
+            return true;
+        case SDLK_LEFTBRACKET: RotateCamera(-1); return true;
         case SDLK_RIGHTBRACKET: RotateCamera(1); return true;
         case SDLK_LEFT:
             if (shift) RotateCamera(-1);
@@ -557,15 +571,22 @@ void LiveController::Press(Base::Vector2 point) {
     ui_.Gameplay().DismissTooltips();
     if (OnMap() && !localDialog_) return ClickNeighborhood(point);
     if (ui_.Layers.Press({point.X, point.Y}) || localDialog_) return;
-    RequestMenu(point);
+    if (ui_.BuyMode || ui_.BuildMode)
+        EditingPress(point);
+    else
+        RequestMenu(point);
 }
 
 void LiveController::Drag(Base::Vector2 point) {
     pointer_ = point;
     ui_.Layers.Drag({point.X, point.Y});
+    EditingDrag(point);
 }
 
-void LiveController::Release(Base::Vector2 point) { ui_.Layers.Release({point.X, point.Y}); }
+void LiveController::Release(Base::Vector2 point) {
+    ui_.Layers.Release({point.X, point.Y});
+    EditingRelease(point);
+}
 
 bool LiveController::Wheel(Base::Vector2 point, int steps) {
     return ui_.Layers.Wheel({point.X, point.Y}, steps) || OnMap() || localDialog_;
@@ -580,7 +601,7 @@ void LiveController::RightDown(Base::Vector2 point) {
     rightScrolling_ = false;
     rightSelectedSim_ = false;
     const auto target = renderer_.ObjectAt(point, canvas_);
-    if (target && std::find(simIds_.begin(), simIds_.end(), *target) != simIds_.end()) {
+    if (!ui_.BuyMode && !ui_.BuildMode && target && std::find(simIds_.begin(), simIds_.end(), *target) != simIds_.end()) {
         if (*target != selectedSim_) SelectSim(*target, true);
         rightSelectedSim_ = true;
     }
@@ -595,7 +616,8 @@ void LiveController::RightMove(Base::Vector2 point) {
 }
 
 void LiveController::RightUp(Base::Vector2 point) {
-    if (rightOrigin_ && !rightScrolling_ && !rightSelectedSim_ && !blockingDialog_) {
+    if (rightOrigin_ && !rightScrolling_ && !rightSelectedSim_ && !blockingDialog_ &&
+        !((ui_.BuyMode || ui_.BuildMode) && CancelHeldEditSelection())) {
         if (const auto tile = renderer_.GroundTileAt(point, canvas_))
             renderer_.CentreGroundTile(tile->X, tile->Y, canvas_);
     }
@@ -622,6 +644,7 @@ void LiveController::Tick(Base::Vector2 canvas) {
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
+    UpdateEditing();
 
     const Uint64 now = SDL_GetTicks();
     const float seconds = std::min<Uint64>(now - lastTick_, 100) / 1000.0f;

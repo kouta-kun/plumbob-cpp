@@ -1,7 +1,11 @@
-// LotRenderer.GeometryAndGrid.cs: mesh and terrain buffers. Grids, ghosts and zooming come later.
+// LotRenderer.GeometryAndGrid.cs: mesh and terrain buffers, the build grid, placement and ghosts. The wall, floor
+// and foundation brushes are not ported.
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <set>
 
+#include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/LotSurroundings.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 
@@ -24,6 +28,54 @@ bool IsBiasedFloor(const LotScene::Mesh& mesh) {
 
 AvatarVertex ToAvatarVertex(const LotScene::MeshVertex& v) {
     return {{v.X, v.Y, v.Z, 1.0f}, {v.U, v.V}, {}, {v.NX, v.NY, v.NZ, 0.0f}};
+}
+
+TerrainVertex Flat(Base::Vector2 position, Base::Vector4 color) { return {position, {}, color, {}}; }
+
+void AppendEdgeQuad(std::vector<TerrainVertex>& vertices, Base::Vector2 a, Base::Vector2 b, float halfWidth,
+                    Base::Vector4 color) {
+    const Base::Vector2 delta = b - a;
+    const float lenSq = delta.X * delta.X + delta.Y * delta.Y;
+    if (lenSq < 1e-4f) return;
+    const float invLen = halfWidth / std::sqrt(lenSq);
+    const Base::Vector2 n{-delta.Y * invLen, delta.X * invLen};
+    const Base::Vector2 a0 = a - n, a1 = a + n, b0 = b - n, b1 = b + n;
+    for (const auto& point : {a0, b0, b1, b1, a1, a0}) vertices.push_back(Flat(point, color));
+}
+
+struct Diamond {
+    Base::Vector2 Top, Right, Bottom, Left;
+    Base::Vector2 Centre() const { return (Top + Right + Bottom + Left) * 0.25f; }
+};
+
+void AppendDiamondOutline(std::vector<TerrainVertex>& vertices, const Diamond& d, float insetRatio,
+                          Base::Vector4 color) {
+    const Base::Vector2 center = d.Centre();
+    const auto inset = [&](Base::Vector2 p) { return p + (center - p) * insetRatio; };
+    const Base::Vector2 top = inset(d.Top), right = inset(d.Right), bottom = inset(d.Bottom), left = inset(d.Left);
+    const auto quad = [&](Base::Vector2 o0, Base::Vector2 o1, Base::Vector2 i1, Base::Vector2 i0) {
+        for (const auto& point : {o0, o1, i1, i1, i0, o0}) vertices.push_back(Flat(point, color));
+    };
+    quad(d.Top, d.Right, right, top);
+    quad(d.Right, d.Bottom, bottom, right);
+    quad(d.Bottom, d.Left, left, bottom);
+    quad(d.Left, d.Top, top, left);
+}
+
+void AppendUnplaceableSymbol(std::vector<TerrainVertex>& vertices, const Diamond& d, Base::Vector4 color) {
+    const Base::Vector2 center = d.Centre();
+    constexpr int segments = 16;
+    constexpr float outerRadius = 12.5f, innerRadius = 9.5f;
+    constexpr float pi = 3.14159265f;
+    for (int i = 0; i < segments; i++) {
+        const float a0 = i * (pi * 2.0f / segments), a1 = (i + 1) * (pi * 2.0f / segments);
+        const Base::Vector2 d0{std::cos(a0), std::sin(a0)}, d1{std::cos(a1), std::sin(a1)};
+        const Base::Vector2 o0 = center + d0 * outerRadius, o1 = center + d1 * outerRadius;
+        const Base::Vector2 i0 = center + d0 * innerRadius, i1 = center + d1 * innerRadius;
+        for (const auto& point : {o0, o1, i1, i1, i0, o0}) vertices.push_back(Flat(point, color));
+    }
+    const float slash = innerRadius * 0.78f;
+    AppendEdgeQuad(vertices, center + Base::Vector2{-slash, -slash}, center + Base::Vector2{slash, slash}, 1.6f, color);
 }
 
 }  // namespace
@@ -151,6 +203,205 @@ std::pair<GPUBufferPtr, GPUTexturePtr> LotRenderer::DepthResetQuad() {
         depthResetTexture_ = GPU.UploadTextures({{1, 1, false, &white}}).front();
     }
     return {depthResetBuffer_, depthResetTexture_};
+}
+
+// --- placement and ghosts ----------------------------------------------------------------------------------------
+
+void LotRenderer::SetGhost(Ghost& ghost, std::optional<PlacementPreview::GhostData> data) {
+    if (!data) {
+        ghost = {};
+        return;
+    }
+    const auto& textures = data->Scene.Textures;
+    std::vector<std::string> keys;
+    keys.reserve(textures.size());
+    for (const auto& texture : textures) keys.push_back(texture.File);
+    if (keys != ghost.Keys || ghost.Textures.size() != textures.size()) {
+        const auto pixels = LotScene::ReadPixels(textures, sceneRoot_);
+        std::vector<Base::Bytes> prepared;
+        std::vector<GPUContext::Image> images;
+        prepared.reserve(textures.size());
+        for (std::size_t i = 0; i < textures.size(); i++) {
+            const auto& texture = textures[i];
+            prepared.push_back(texture.IsDepth() ? pixels[i]
+                                                 : SpritePixels::PremultipliedSRGB(pixels[i], false, false, true,
+                                                                                   texture.Width, texture.Height));
+            images.push_back({texture.Width, texture.Height, texture.IsDepth(), &prepared.back()});
+        }
+        std::vector<GPUTexturePtr> uploaded;
+        if (!images.empty()) GPU.BatchingUploads([&] { uploaded = GPU.UploadTextures(images); });
+        ghost.Textures = std::move(uploaded);
+        ghost.Keys = std::move(keys);
+    }
+    ghost.Data = std::move(data);
+}
+
+void LotRenderer::UpdatePlacement(const PlacementPreview* preview) {
+    placementIsValid_.reset();
+    placementBuffer_ = nullptr;
+    upperPlacementBuffer_ = nullptr;
+    if (!preview || !scene_) {
+        placementGhost_ = {};
+        return;
+    }
+
+    const auto diamonds = preview->TileDiamonds(*scene_);
+    placementIsValid_ = preview->Valid;
+    std::vector<TerrainVertex> lower, upper;
+    const Base::Vector4 yellow{1.0f, 1.0f, 0.0f, 1.0f}, red{1.0f, 0.0f, 0.0f, 1.0f};
+    const int selectedLevel = scene_->SelectedLevel();
+    for (const auto& tile : diamonds) {
+        auto& target = LotScene::Elevation(tile.Level) > LotScene::Elevation(selectedLevel) ? upper : lower;
+        const Diamond diamond{tile.Top, tile.Right, tile.Bottom, tile.Left};
+        AppendDiamondOutline(target, diamond, 0.14f, yellow);
+        if (!preview->Valid) AppendUnplaceableSymbol(target, diamond, red);
+    }
+    GPU.BatchingUploads([&] {
+        placementBuffer_ = GPU.MakeStorageBuffer(lower);
+        upperPlacementBuffer_ = GPU.MakeStorageBuffer(upper);
+    });
+    SetGhost(placementGhost_, preview->Ghost);
+}
+
+void LotRenderer::UpdateBuildCursor(std::optional<PlacementPreview::GhostData> ghost) {
+    if (ghost) ghost->Validate();
+    SetGhost(buildCursor_, std::move(ghost));
+}
+
+void LotRenderer::UpdateWallPaintPreview(std::optional<PlacementPreview::GhostData> ghost) {
+    wallPaintByWall_.clear();
+    if (ghost) ghost->Validate(true);
+    SetGhost(wallPaint_, std::move(ghost));
+    if (!wallPaint_.Data) return;
+    const auto& sprites = wallPaint_.Data->Scene.Sprites;
+    for (std::size_t i = 0; i < sprites.size(); i++)
+        if (sprites[i].Wall) wallPaintByWall_.try_emplace(KeyOf(*sprites[i].Wall), i);
+}
+
+// --- the build grid ----------------------------------------------------------------------------------------------
+
+void LotRenderer::SetBuildableAreas(std::optional<BuildableArea> level1, std::optional<BuildableArea> level2) {
+    if (buildableLevel1_ == level1 && buildableLevel2_ == level2) return;
+    buildableLevel1_ = std::move(level1);
+    buildableLevel2_ = std::move(level2);
+    buildGridDirty_ = true;
+}
+
+void LotRenderer::RebuildBuildGridBuffers(SDL_GPUCommandBuffer* command) {
+    buildGridDirty_ = false;
+    buildGridLevel1_ = nullptr;
+    buildGridLevel2_ = nullptr;
+    buildGridFoundation_ = nullptr;
+    if (!scene_ || !scene_->LotWidth || !scene_->LotHeight || !scene_->TerrainVertices) return;
+    const LotScene& scene = *scene_;
+    const int width = *scene.LotWidth, height = *scene.LotHeight;
+    const auto& terrain = *scene.TerrainVertices;
+    if (terrain.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 6) return;
+
+    const int heightStride = width + 1;
+    const auto* heights =
+        scene.TerrainHeights &&
+                scene.TerrainHeights->size() == static_cast<std::size_t>(heightStride) * static_cast<std::size_t>(height + 1)
+            ? &*scene.TerrainHeights
+            : nullptr;
+    const auto corners = [&](int x, int y, float raised) {
+        const auto start = static_cast<std::size_t>(y * width + x) * 6;
+        const auto at = [&](std::size_t i) {
+            return Base::Vector2{terrain[start + i].X, terrain[start + i].Y - raised};
+        };
+        return Diamond{at(0), at(1), at(2), at(4)};
+    };
+    const auto flatTile = [](const Diamond& d) {
+        return Base::DistanceSquared(d.Top, d.Bottom) <= 1.0f;
+    };
+
+    // The original terrain grid dots black every 2nd pixel on flat tiles and every 4th on slopes.
+    const Base::Vector4 flatGridColor{0.0f, 0.0f, 0.0f, 0.5f}, slopedGridColor{0.0f, 0.0f, 0.0f, 0.25f};
+    constexpr float gridHalfWidth = 0.45f;
+    const auto& area = buildableLevel1_;
+
+    std::vector<TerrainVertex> level1;
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            if (area && !area->Contains(x, y)) continue;
+            const Diamond d = corners(x, y, 0.0f);
+            if (flatTile(d)) continue;
+            bool flat = true;
+            if (heights) {
+                const auto at = [&](int cx, int cy) { return (*heights)[static_cast<std::size_t>(cy * heightStride + cx)]; };
+                const int h00 = at(x, y);
+                flat = at(x + 1, y) == h00 && at(x, y + 1) == h00 && at(x + 1, y + 1) == h00;
+            }
+            const Base::Vector4 color = flat ? flatGridColor : slopedGridColor;
+            AppendEdgeQuad(level1, d.Top, d.Left, gridHalfWidth, color);
+            AppendEdgeQuad(level1, d.Top, d.Right, gridHalfWidth, color);
+            const bool closeRight = area ? !area->Contains(x + 1, y) : x == width - 1;
+            const bool closeBottom = area ? !area->Contains(x, y + 1) : y == height - 1;
+            if (closeRight) AppendEdgeQuad(level1, d.Right, d.Bottom, gridHalfWidth, color);
+            if (closeBottom) AppendEdgeQuad(level1, d.Left, d.Bottom, gridHalfWidth, color);
+        }
+    }
+
+    // The top of a foundation that has no floor on it.
+    std::vector<TerrainVertex> slab;
+    if (scene.Meshes) {
+        std::set<std::pair<int, int>> bare, floored;
+        for (const auto& mesh : *scene.Meshes) {
+            const auto& top = mesh.FoundationTop;
+            if (top && top->size() == 3 && (*top)[2] == 0 && (*top)[0] >= 0 && (*top)[0] < width && (*top)[1] >= 0 &&
+                (*top)[1] < height)
+                bare.emplace((*top)[0], (*top)[1]);
+            else if (mesh.Floor && mesh.Floor->Level.value_or(1) == 1)
+                floored.emplace(mesh.Floor->X, mesh.Floor->Y);
+        }
+        for (const auto& tile : floored) bare.erase(tile);
+        for (const auto& [x, y] : bare) {
+            if (area && !area->Contains(x, y)) continue;
+            const Diamond d = corners(x, y, 0.0f);
+            AppendEdgeQuad(slab, d.Top, d.Left, gridHalfWidth, flatGridColor);
+            AppendEdgeQuad(slab, d.Top, d.Right, gridHalfWidth, flatGridColor);
+            if (!bare.count({x + 1, y})) AppendEdgeQuad(slab, d.Right, d.Bottom, gridHalfWidth, flatGridColor);
+            if (!bare.count({x, y + 1})) AppendEdgeQuad(slab, d.Left, d.Bottom, gridHalfWidth, flatGridColor);
+        }
+    }
+
+    std::vector<TerrainVertex> upperGrid;
+    const int selectedLevel = scene.SelectedLevel();
+    if (selectedLevel >= 2 && buildableLevel2_) {
+        std::set<std::pair<int, int>> floorUpper;
+        if (scene.Meshes)
+            for (const auto& mesh : *scene.Meshes)
+                if (mesh.Floor && mesh.Floor->Level.value_or(1) == selectedLevel)
+                    floorUpper.emplace(mesh.Floor->X, mesh.Floor->Y);
+
+        // The original empty upper tile: white top edges, black bottom edges, a faint fill.
+        const Base::Vector4 fill{0.0f, 0.0f, 0.0f, 0.125f}, white{1.0f, 1.0f, 1.0f, 1.0f}, black{0.0f, 0.0f, 0.0f, 1.0f};
+        const float lift = LotScene::Elevation(selectedLevel) * PlacementPreview::StoryLiftPerLevel;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (!buildableLevel2_->Contains(x, y) || floorUpper.count({x, y})) continue;
+                const auto index = static_cast<std::size_t>(y * width + x);
+                const float raised =
+                    lift + (scene.OverhangLift && index < scene.OverhangLift->size() ? (*scene.OverhangLift)[index] : 0.0f);
+                const Diamond d = corners(x, y, raised);
+                if (flatTile(d)) continue;
+                for (const auto& point : {d.Top, d.Right, d.Bottom, d.Bottom, d.Left, d.Top})
+                    upperGrid.push_back(Flat(point, fill));
+                AppendEdgeQuad(upperGrid, d.Top, d.Left, gridHalfWidth, white);
+                AppendEdgeQuad(upperGrid, d.Top, d.Right, gridHalfWidth, white);
+                AppendEdgeQuad(upperGrid, d.Right, d.Bottom, gridHalfWidth, black);
+                AppendEdgeQuad(upperGrid, d.Left, d.Bottom, gridHalfWidth, black);
+            }
+        }
+    }
+
+    GPU.BatchingUploads(
+        [&] {
+            buildGridLevel1_ = GPU.MakeStorageBuffer(level1);
+            buildGridFoundation_ = GPU.MakeStorageBuffer(slab);
+            buildGridLevel2_ = GPU.MakeStorageBuffer(upperGrid);
+        },
+        command);
 }
 
 }  // namespace SimsSDL

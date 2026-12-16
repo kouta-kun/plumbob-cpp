@@ -189,7 +189,11 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
             pan_ = SceneViewport::ClampedPan(pan, scene, scale);
             keepSurroundings = false;
         }
+        // A wall paint preview belongs to the view it was made for.
+        if (!scene_ || scene.Camera() != scene_->Camera() || scene.SelectedLevel() != scene_->SelectedLevel())
+            UpdateWallPaintPreview(std::nullopt);
         scene_ = std::move(scene);
+        buildGridDirty_ = true;
 
         terrainBuffer_ = scene_->TerrainVertices ? MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_)) : nullptr;
         if (!keepSurroundings) {
@@ -342,6 +346,13 @@ std::optional<int> LotRenderer::ObjectAt(Base::Vector2 point, Base::Vector2 canv
     return hit;
 }
 
+std::optional<LotScene::WallSide> LotRenderer::WallAt(Base::Vector2 point, Base::Vector2 canvas) {
+    const auto viewport = Viewport(canvas);
+    if (!viewport || point.X < 0 || point.Y < 0 || point.X >= canvas.X || point.Y >= canvas.Y) return std::nullopt;
+    return PickWall(*scene_, drawItems_, (point - viewport->Origin) / viewport->Scale, EffectiveVisualZoom(),
+                    [this](int texture) -> const PickMask& { return Mask(texture); });
+}
+
 std::optional<Base::Vector2> LotRenderer::ScreenPoint(float x, float y, Base::Vector2 canvas) const {
     const auto viewport = Viewport(canvas);
     if (!viewport || !scene_->LotWidth || !scene_->LotHeight || !scene_->OriginX || !scene_->OriginY)
@@ -444,6 +455,7 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
                          msaaColor->SampleCount == msaaDepth->SampleCount;
     ApplyPendingAnimation(command);
     UpdateSurroundings(canvas, command);
+    if (buildGridDirty_ && ShowsPlacement) RebuildBuildGridBuffers(command);
     const auto overlayBatch = PrepareOverlayBatch(command);
     const bool censors = scene_ && scene_->CensorRects && !scene_->CensorRects->empty();
     const auto samples = useMsaa ? msaaColor->SampleCount : SDL_GPU_SAMPLECOUNT_1;
