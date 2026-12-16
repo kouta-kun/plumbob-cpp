@@ -1,17 +1,19 @@
 #pragma once
 
 // LiveController*.cs: ties the simulation to the renderer. Loads a house, applies what the server sends, and turns
-// keys and the pointer into requests. The interface (panel, pie menu, dialogs) is not here yet: dialogs are printed,
-// and Enter presses their first button.
+// keys and the pointer into requests. The interface gets the pointer and the keys first (LiveUI). Of it, only the
+// speed control and the pause banner are here: dialogs are printed, and Enter presses their first button.
 #include <SDL3/SDL.h>
 
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
 #include "Base/Json.hpp"
 #include "SimsSDL/Client/SimulationBridge.hpp"
+#include "SimsSDL/LiveUI.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 
 namespace SimsSDL {
@@ -39,7 +41,17 @@ public:
     // True if the key means something to the game.
     bool HandleKeyDown(SDL_Keycode key, bool shift);
     void Hover(Base::Vector2 point);
-    void Leave() { pointer_.reset(); }
+    void Leave();
+    // The left button. Only the interface uses it so far.
+    void Press(Base::Vector2 point);
+    void Drag(Base::Vector2 point);
+    void Release(Base::Vector2 point);
+    // The left button is held on something that follows it.
+    bool PrimaryGesture() const { return ui_.Layers.Captured(); }
+    // True if the interface used the wheel.
+    bool Wheel(Base::Vector2 point, int steps);
+    LiveUI& Ui() { return ui_; }
+    int Speed() const { return speed_; }
     void RightDown(Base::Vector2 point);
     void RightMove(Base::Vector2 point);
     void RightUp(Base::Vector2 point);
@@ -89,6 +101,8 @@ private:
     LotRenderer& renderer_;
     LiveOptions options_;
     SimulationBridge bridge_;
+    GameContent content_;
+    LiveUI ui_;
     long long sceneRevision_ = 0;
     std::unordered_set<std::string> answeredDialogs_;
     std::string dialog_;  // the token of the one on show

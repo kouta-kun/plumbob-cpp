@@ -37,8 +37,14 @@ std::optional<bool> Flag(const Base::Json& object, const char* name) {
 LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options)
     : renderer_(renderer),
       options_(options),
-      bridge_(options.Workspace, options.DataRoot, options.Profile, options.Neighborhood) {
+      bridge_(options.Workspace, options.DataRoot, options.Profile, options.Neighborhood),
+      content_(options.Game),
+      ui_(content_) {
     renderer_.LiveMode = true;
+    // A click on pause while paused goes on at the last speed.
+    ui_.SpeedChosen = [this](int speed) {
+        if (!blockingDialog_) SendSpeed(speed == 0 && speed_ == 0 ? lastRunningSpeed_ : speed);
+    };
     chosenSpeed_ = options_.Speed;
     bridge_.Start(options_.Game, options_.House);
 }
@@ -54,6 +60,7 @@ void LiveController::ApplyState(const Base::Json& state) {
     if (const auto value = Text(state, "wallMode"); !value.empty()) wallMode_ = value;
     if (const auto* dialogs = state.Find("dialogs"); dialogs && dialogs->IsArray())
         blockingDialog_ = !dialogs->Items().empty() && Flag(dialogs->Items().front(), "blocking").value_or(false);
+    ui_.IsModalDialogBlocking = blockingDialog_;
 
     if (const auto* sims = state.Find("sims"); sims && sims->IsArray()) {
         simIds_.clear();
@@ -297,6 +304,7 @@ void LiveController::UpdateCutaway() {
 // --- input -------------------------------------------------------------------------------------------------------
 
 bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
+    if (ui_.Layers.KeyDown(key, shift)) return true;
     if (key >= SDLK_KP_1 && key <= SDLK_KP_3) key = SDLK_1 + (key - SDLK_KP_1);
     if (key == SDLK_KP_0) key = SDLK_0;
     switch (key) {
@@ -350,11 +358,33 @@ void LiveController::Pan(Base::Vector2 delta) {
     if (!blockingDialog_) renderer_.SetPan(renderer_.Pan() + delta);
 }
 
-void LiveController::Hover(Base::Vector2 point) { pointer_ = point; }
+void LiveController::Hover(Base::Vector2 point) {
+    pointer_ = point;
+    ui_.Layers.Hover({point.X, point.Y});
+}
+
+void LiveController::Leave() {
+    pointer_.reset();
+    ui_.Layers.Leave();
+}
+
+void LiveController::Press(Base::Vector2 point) {
+    if (ui_.Layers.Press({point.X, point.Y})) return;
+    // What a left click does on the lot goes here.
+}
+
+void LiveController::Drag(Base::Vector2 point) {
+    pointer_ = point;
+    ui_.Layers.Drag({point.X, point.Y});
+}
+
+void LiveController::Release(Base::Vector2 point) { ui_.Layers.Release({point.X, point.Y}); }
+
+bool LiveController::Wheel(Base::Vector2 point, int steps) { return ui_.Layers.Wheel({point.X, point.Y}, steps); }
 
 // The right button selects a Sim, scrolls when dragged, or centres on the tile clicked.
 void LiveController::RightDown(Base::Vector2 point) {
-    if (blockingDialog_) return;
+    if (ui_.Layers.RightPress({point.X, point.Y}) || blockingDialog_) return;
     rightOrigin_ = point;
     rightCurrent_ = point;
     rightScrolling_ = false;
@@ -402,14 +432,16 @@ void LiveController::Tick(Base::Vector2 canvas) {
         return;
     }
 
-    // The pointer at an edge of the window scrolls.
-    if (!options_.EdgeScroll || !pointer_ || blockingDialog_) {
+    // The pointer at an edge of the lot scrolls; the lot ends where the control panel starts.
+    const float bottom = canvas.Y - static_cast<float>(ui_.Layers.BottomInset()) * Scale();
+    if (!options_.EdgeScroll || !pointer_ || blockingDialog_ || pointer_->Y >= bottom ||
+        ui_.Layers.Covers({pointer_->X, pointer_->Y})) {
         edgeRegion_.reset();
         return;
     }
     const float margin = 32.0f * Scale();
     const int x = pointer_->X < margin ? -1 : pointer_->X >= canvas.X - margin ? 1 : 0;
-    const int y = pointer_->Y < margin ? -1 : pointer_->Y >= canvas.Y - margin ? 1 : 0;
+    const int y = pointer_->Y < margin ? -1 : pointer_->Y >= bottom - margin ? 1 : 0;
     if (x == 0 && y == 0) {
         edgeRegion_.reset();
         return;

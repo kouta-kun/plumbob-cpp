@@ -1,0 +1,81 @@
+#pragma once
+
+// LiveUI.cs: the interface drawn over the lot. So far the pause banner and the speed control; the rest arrives as
+// overlays (UI/UIOverlay.hpp). Pointer positions are in canvas pixels.
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
+#include "SimsSDL/Core/Packs.hpp"
+#include "SimsSDL/UI/OriginalUIStrings.hpp"
+#include "SimsSDL/UI/SpeedControlOverlay.hpp"
+#include "SimsSDL/UI/UIOverlay.hpp"
+
+namespace SimsSDL {
+
+class LiveUI {
+public:
+    // Keeps a reference to the content.
+    explicit LiveUI(const GameContent& content);
+    LiveUI(const LiveUI&) = delete;
+    LiveUI& operator=(const LiveUI&) = delete;
+
+    const GameContent& Content;
+    const OriginalUIStrings Strings;
+    const SimsBitmapFont Font;  // variablesans 10, 12 and 18, and 48 where the language has it
+    const SimsBitmapFont MediumFont;
+    const SimsBitmapFont SplashFont;
+    const SimsBitmapFont PauseFont;
+    UILayers Layers;
+
+    // Seconds; a steady clock when not set.
+    std::function<double()> Clock;
+
+    // What is being done, which decides how the controls look.
+    bool BuyMode = false;
+    bool BuildMode = false;
+    bool OptionsMode = false;
+    bool CameraVisible = false;
+    bool LiveModeLocked = false;
+    bool PanelMinimized = false;
+    bool IsModalDialogBlocking = false;
+    bool InterfaceEffects = true;  // the game option; the pause button blinks
+    std::optional<int> HoveredSpeedControl;
+    // Called for a click on the speed control.
+    std::function<void(int speed)> SpeedChosen;
+
+    // A BMP of the game as a texture; `transparent` keys out magenta. Throws ContentError.
+    std::shared_ptr<UITexture> LoadTexture(const std::string& path, bool transparent = false) const;
+    // Null when it cannot be read.
+    std::shared_ptr<UITexture> TryLoadTexture(const std::string& path, bool transparent = false) const;
+
+    static float AutomaticUIScale(int width, int height, float pixelDensity);
+    static double FullscreenOverlayScale(CGSize canvas, float uiScale = 1.0f);
+
+    // The draw list for a frame, which input is then tested against.
+    std::vector<UIDraw> Draws(Base::Vector2 canvas, float scale, int speed);
+
+    double CurrentUptime() const;
+    std::optional<CGRect> PausedBannerRect(CGSize logicalCanvas) const;
+
+private:
+    enum class LotPauseMode { Live, Buy, Build, Options, Camera };
+
+    void UpdatePausedBannerState(int speed);
+
+    UIImage pausedBanner_;
+    int pausedBannerTextWidth_ = 0;
+    double pausedBannerTimeoutSeconds_ = 3;
+    std::optional<LotPauseMode> lastPauseMode_;
+    bool pausedBannerVisible_ = false;
+    std::optional<double> pausedBannerExpiresAt_;
+
+    // Attached to Layers, so they come last.
+    UniversalBackdropOverlay backdrop_;
+    SpeedControlOverlay speedControl_;
+};
+
+}  // namespace SimsSDL

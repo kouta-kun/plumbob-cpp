@@ -104,7 +104,12 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             waitFrames_ = 5;
             return {};
         }
-        if (command == "ui") continue;  // there is no interface to hide yet
+        if (command == "ui") {
+            std::transform(argument.begin(), argument.end(), argument.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            hideUi_ = argument == "off";
+            continue;
+        }
 
         const auto number_ = [&](std::size_t at) -> std::optional<float> {
             if (words.size() <= at) return std::nullopt;
@@ -136,7 +141,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             waitFrames_ = 1;
             return {};
         }
-        if (command == "pan" || command == "move" || command == "rightclick" || command == "moveground" ||
+        if (command == "pan" || command == "move" || command == "click" || command == "rightclick" || command == "moveground" ||
             command == "centerground" || command == "rightdrag") {
             const auto x = number_(1), y = number_(2);
             if (!x || !y) return bad("needs two numbers");
@@ -154,7 +159,10 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                 at = *point;
             }
             live->Hover(at);
-            if (command == "rightclick") {
+            if (command == "click") {
+                live->Press(at);
+                live->Release(at);
+            } else if (command == "rightclick") {
                 live->RightDown(at);
                 dragEnd_ = at;
             } else if (command == "rightdrag") {

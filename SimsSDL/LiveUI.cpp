@@ -1,0 +1,156 @@
+#include "SimsSDL/LiveUI.hpp"
+
+#include <chrono>
+#include <cmath>
+
+#include "SimsSDL/Core/OriginalUiLayouts.hpp"
+
+namespace SimsSDL {
+
+namespace {
+
+constexpr int PauseTextMargin = 4;
+constexpr double PauseTextTopY = 20.0;
+
+std::optional<Base::Bytes> TryRead(const GameContent& content, const std::string& path) {
+    try {
+        return content.Read(path);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+SimsBitmapFont ReadFont(const GameContent& content, const std::string& path, const SimsBitmapFont& fallback) {
+    if (const auto data = TryRead(content, path)) {
+        try {
+            return SimsBitmapFont(*data);
+        } catch (const std::exception&) {
+        }
+    }
+    return fallback;
+}
+
+SimsBitmapFont ReadPauseFont(const GameContent& content, const std::string& text, const SimsBitmapFont& fallback) {
+    const int code = content.Language().Code;
+    if (code == 11) return fallback;
+    auto data = code == 13   ? TryRead(content, "UIGraphics/Fonts/Russian/variablesans_48.ffn")
+                : code == 16 ? TryRead(content, "UIGraphics/Fonts/Polish/variablesans_48.ffn")
+                             : std::nullopt;
+    if (!data) data = TryRead(content, "UIGraphics/Fonts/variablesans_48.ffn");
+    if (data) {
+        try {
+            SimsBitmapFont font(*data);
+            if (font.CanRenderText(text)) return font;
+        } catch (const std::exception&) {
+        }
+    }
+    return fallback;
+}
+
+}  // namespace
+
+LiveUI::LiveUI(const GameContent& content)
+    : Content(content),
+      Strings(content),
+      Font(content.Read("UIGraphics/Fonts/variablesans_10.ffn")),
+      MediumFont(ReadFont(content, "UIGraphics/Fonts/variablesans_12.ffn", Font)),
+      SplashFont(ReadFont(content, "UIGraphics/Fonts/variablesans_18.ffn", Font)),
+      PauseFont(ReadPauseFont(content, Strings.PausedText(), MediumFont)),
+      pausedBannerTimeoutSeconds_(Strings.PausedTimeoutSeconds()),
+      backdrop_(*this),
+      speedControl_(*this) {
+    try {
+        const auto text = Strings.PausedText();
+        if (text.find_first_not_of(" \t\r\n") != std::string::npos) {
+            const auto raster = PauseFont.RasterizeHiDpi(text, 255, 0, 0, PauseTextMargin);
+            pausedBannerTextWidth_ = std::max(1, raster.LogicalWidth - 2 * PauseTextMargin);
+            if (raster.LogicalWidth > 0 && raster.LogicalHeight > 0) pausedBanner_ = CreateImage(raster);
+        }
+    } catch (const std::exception&) {
+        pausedBanner_ = {};
+    }
+    Layers.Attach(UILayer::Panel, backdrop_);
+    Layers.Attach(UILayer::Controls, speedControl_);
+}
+
+std::shared_ptr<UITexture> LiveUI::LoadTexture(const std::string& path, bool transparent) const {
+    const SimsBitmap bitmap(Content.Read(path));
+    return std::make_shared<UITexture>(bitmap.Width(), bitmap.Height(),
+                                       SpritePixels::PremultipliedSRGB(bitmap.Rgba(), transparent));
+}
+
+std::shared_ptr<UITexture> LiveUI::TryLoadTexture(const std::string& path, bool transparent) const {
+    try {
+        return LoadTexture(path, transparent);
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+}
+
+float LiveUI::AutomaticUIScale(int width, int height, float pixelDensity) {
+    return OriginalUIScalingLayout::AutomaticUIScale(width, height, pixelDensity);
+}
+
+double LiveUI::FullscreenOverlayScale(CGSize canvas, float uiScale) {
+    return OriginalUIScalingLayout::FullscreenOverlayScale(canvas, uiScale);
+}
+
+std::vector<UIDraw> LiveUI::Draws(Base::Vector2 canvas, float scale, int speed) {
+    Layers.Frame = {canvas, scale, speed};
+    std::vector<UIDraw> draws;
+    UpdatePausedBannerState(speed);
+    if (pausedBannerVisible_ && pausedBanner_.Texture) {
+        if (const auto rect = PausedBannerRect(Layers.Frame.Logical()))
+            draws.push_back({pausedBanner_.Texture, ScaledRect(*rect, scale), {0, 0, 1, 1}, 1});
+    }
+    Layers.Draw(draws);
+    return draws;
+}
+
+double LiveUI::CurrentUptime() const {
+    if (Clock) return Clock();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::optional<CGRect> LiveUI::PausedBannerRect(CGSize logicalCanvas) const {
+    if (!pausedBanner_.Texture) return std::nullopt;
+    return CGRect{std::floor((logicalCanvas.Width - pausedBannerTextWidth_) / 2.0) - PauseTextMargin,
+                  PauseTextTopY - PauseTextMargin, pausedBanner_.Size.Width, pausedBanner_.Size.Height};
+}
+
+void LiveUI::UpdatePausedBannerState(int speed) {
+    const auto mode = CameraVisible    ? LotPauseMode::Camera
+                      : BuildMode      ? LotPauseMode::Build
+                      : BuyMode        ? LotPauseMode::Buy
+                      : OptionsMode    ? LotPauseMode::Options
+                      : LiveModeLocked ? LotPauseMode::Buy
+                                       : LotPauseMode::Live;
+    const double now = CurrentUptime();
+    if (lastPauseMode_ != mode) {
+        lastPauseMode_ = mode;
+        switch (mode) {
+            case LotPauseMode::Buy:
+            case LotPauseMode::Build:
+            case LotPauseMode::Camera:
+                pausedBannerVisible_ = true;
+                pausedBannerExpiresAt_ = now + pausedBannerTimeoutSeconds_;
+                break;
+            case LotPauseMode::Options:
+                pausedBannerVisible_ = true;
+                pausedBannerExpiresAt_.reset();
+                break;
+            case LotPauseMode::Live:
+                pausedBannerVisible_ = speed == 0;
+                pausedBannerExpiresAt_.reset();
+                break;
+        }
+    } else if (mode == LotPauseMode::Live) {
+        pausedBannerVisible_ = speed == 0;
+        pausedBannerExpiresAt_.reset();
+    } else if (pausedBannerExpiresAt_ && now >= *pausedBannerExpiresAt_) {
+        pausedBannerVisible_ = false;
+        pausedBannerExpiresAt_.reset();
+    }
+}
+
+}  // namespace SimsSDL

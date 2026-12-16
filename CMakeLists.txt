@@ -56,9 +56,14 @@ target_link_libraries(sims_simulation PUBLIC sims_engine)
 set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/Core/BitmapAndFontDecoders.cpp
   SimsSDL/Core/InstalledGameLanguage.cpp
+  SimsSDL/Core/OriginalUiLayouts.cpp
   SimsSDL/Core/Packs.cpp
   SimsSDL/UI/OriginalUIStrings.cpp
-  SimsSDL/UI/UITexture.cpp)
+  SimsSDL/UI/UITexture.cpp
+  SimsSDL/UI/UIDraw.cpp
+  SimsSDL/UI/UIOverlay.cpp
+  SimsSDL/UI/SpeedControlOverlay.cpp
+  SimsSDL/LiveUI.cpp)
 add_library(sims_sdl_content STATIC ${SIMS_SDL_CONTENT_SOURCES})
 target_link_libraries(sims_sdl_content PUBLIC sims_engine)
 

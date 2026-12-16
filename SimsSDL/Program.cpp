@@ -134,16 +134,6 @@ void RenderPng(const Options& options) {
                         SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*targets.Color), options.Width, options.Height));
 }
 
-// OriginalUIScalingLayout.AutomaticUIScale: as large as an 800x600 screen still fits, within the display's scaling.
-float AutomaticUIScale(int width, int height, float pixelDensity) {
-    constexpr float Boost = 1.15f;
-    if (width <= 0 || height <= 0) return std::max(1.0f, pixelDensity) * Boost;
-    const float fit = std::min(width / 800.0f, height / 600.0f);
-    float target = std::max(1.0f, pixelDensity) * Boost;
-    if (fit >= 1.80f) target = std::max(target, std::nearbyint(fit * 0.72f * 100.0f) / 100.0f);
-    return std::max(0.25f, std::min(target, fit));
-}
-
 float EffectiveDisplayScale(SDL_Window* window) {
     auto display = SDL_GetDisplayForWindow(window);
     if (!display) display = SDL_GetPrimaryDisplay();
@@ -199,7 +189,7 @@ void RunWindow(const Options& options) {
     const Window window(gpu.Device(), options.Width, options.Height);
     std::unique_ptr<RenderTargets> targets;
     float chosenScale = options.Scale.value_or(0.0f);  // 0: from the window's size
-    bool running = true, dragging = false;
+    bool running = true, dragging = false, leftDown = false;
     Uint64 lastFrame = SDL_GetTicksNS();
     std::unique_ptr<SimsSDL::InputScript> script;
     if (!options.Script.empty()) script = std::make_unique<SimsSDL::InputScript>(options.Script);
@@ -256,6 +246,8 @@ void RunWindow(const Options& options) {
                 case SDL_EVENT_MOUSE_WHEEL: {
                     const auto at = std::find(Zooms.begin(), Zooms.end(), renderer.Zoom()) - Zooms.begin();
                     const int delta = event.wheel.y > 0 ? 1 : event.wheel.y < 0 ? -1 : 0;
+                    if (live && live->Wheel(Base::Vector2{event.wheel.mouse_x, event.wheel.mouse_y} * density, delta))
+                        break;
                     renderer.SetZoom(Zooms[static_cast<std::size_t>(std::clamp<long>(at + delta, 0, 5))], false);
                     break;
                 }
@@ -267,6 +259,15 @@ void RunWindow(const Options& options) {
                             live->RightDown(at);
                         else
                             live->RightUp(at);
+                    } else if (live && event.button.button == SDL_BUTTON_LEFT) {
+                        const auto at = Base::Vector2{event.button.x, event.button.y} * density;
+                        leftDown = event.button.down;
+                        if (event.button.down) {
+                            live->Hover(at);
+                            live->Press(at);
+                        } else {
+                            live->Release(at);
+                        }
                     } else if (event.button.button == SDL_BUTTON_MIDDLE || event.button.button == SDL_BUTTON_RIGHT) {
                         dragging = event.button.down;
                     }
@@ -275,13 +276,18 @@ void RunWindow(const Options& options) {
                     if (dragging) moveBy(Base::Vector2{event.motion.xrel, event.motion.yrel} * density);
                     if (live) {
                         const auto at = Base::Vector2{event.motion.x, event.motion.y} * density;
-                        live->RightMove(at);
-                        live->Hover(at);
+                        if (leftDown && live->PrimaryGesture()) {
+                            live->Drag(at);
+                        } else {
+                            live->RightMove(at);
+                            live->Hover(at);
+                        }
                     }
                     break;
                 case SDL_EVENT_WINDOW_MOUSE_LEAVE:
                 case SDL_EVENT_WINDOW_FOCUS_LOST:
                     dragging = false;
+                    leftDown = false;
                     if (live) live->Leave();
                     break;
                 default: break;
@@ -327,8 +333,15 @@ void RunWindow(const Options& options) {
         }
 
         const int w = static_cast<int>(width), h = static_cast<int>(height);
-        renderer.UIScale = chosenScale > 0.0f ? chosenScale : AutomaticUIScale(w, h, EffectiveDisplayScale(window.Handle));
+        renderer.UIScale = chosenScale > 0.0f ? chosenScale : SimsSDL::LiveUI::AutomaticUIScale(w, h, EffectiveDisplayScale(window.Handle));
         if (!targets || targets->Width != w || targets->Height != h) targets = std::make_unique<RenderTargets>(gpu, w, h);
+        if (live) {
+            renderer.Overlay = live->Ui().Draws({static_cast<float>(w), static_cast<float>(h)}, renderer.UIScale,
+                                                live->Speed());
+            if (script && script->HideUi()) renderer.Overlay.clear();
+            if (!renderer.Overlay.empty())
+                gpu.BatchingUploads([&] { renderer.UploadOverlay(); }, command);
+        }
         targets->Encode(renderer, command);
 
         SDL_GPUBlitInfo blit{};

@@ -1,7 +1,7 @@
 #pragma once
 
 // InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor scene, zoom, key, pan, move, moveground,
-// centerground, rightclick, rightclicksim, rightdrag, ui, shot and quit.
+// centerground, click, rightclick, rightclicksim, rightdrag, ui, shot and quit.
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +22,8 @@ public:
     // live is null when showing a still scene.
     Result Step(LiveController* live, LotRenderer& renderer, Base::Vector2 canvas);
     const std::optional<std::string>& Failed() const { return failed_; }
+    // After "ui off" the interface is not drawn; it still takes input.
+    bool HideUi() const { return hideUi_; }
 
 private:
     struct Line {
@@ -33,6 +35,7 @@ private:
     std::size_t index_ = 0;
     int waitFrames_ = 0;
     int frame_ = 0;
+    bool hideUi_ = false;
     int sceneDeadline_ = 0;  // non-zero while waiting for a scene
     Uint64 sceneDeadlineTime_ = 0;
     std::optional<std::string> failed_;
