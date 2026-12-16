@@ -61,6 +61,21 @@ More than 2 stories and basements are not in the original game and are gated off
 (`LotGeometry::LotEnhancements`). Do not port their floor selector or basement mode. Lots that already have them
 still load.
 
+## Stage 3 map
+
+The first build needs roughly 6-7k of the 18k lines (an estimate from method ranges, not a line audit). `InputScript`
+and `LiveController` read `LiveUI`, so stage 3 starts with a small headless `LiveUI`. Order, each step compared with
+the C# client running on the C++ server:
+
+1. Headless bridge to the in-process server (setup as in `ServingEntry.cpp`; `Run` on its own thread; input blocks at
+   128 queued lines, which must not stall the UI).
+2. First live scene from `scene`/`state` events.
+3. `InputScript` core (`wait`, `waitfor scene`, `shot`, `key`, `zoom`, `pan`, `quit`).
+4. Moving Sims (`SceneAnimation`, not ported yet; acknowledge backpressure).
+5. Camera rotation, wall modes, stories, cutaway.
+6. Picking and pointer.
+7. Dialogs and Sim selection. Directing Sims through the pie menu waits for stage 4.
+
 ## Audio
 
 The first build has no audio: skip `SDLAudioPlayer` and MP3 in stage 4 and add them afterwards.
@@ -80,6 +95,6 @@ From reading the C# source only; nothing here was run.
   decoder interface. From a web survey (2026-12-16): start with minimp3 or its wrapper dr_mp3 (float, CC0 /
   public domain, no published port to those consoles found) and time it on the hardware; libmad is fixed point
   with PS2 and GameCube/Wii ports but is GPLv2+; Helix does not build on MIPS, SH or PPC as forked.
-- Stage 6, fonts: `TrueTypeFont.cs` does cmap 4/12, composite glyphs, `kern` format 0, an 8-sample rasterizer with
-  its own gamma, and no hinting; bold "erode" and bitmap fallback matter to the look. Porting it (about 1,000
-  lines) keeps the output; `stb_truetype` needs that logic around it and rasterizes differently.
+- Fonts: use the game's own FFN bitmap fonts and do not port `TrueTypeFont.cs`, which only serves sharp (HD) text.
+  Stage 4 ports `SimsBitmapFont` with its cap metrics (layouts use them even with sharp text off) and forces
+  `SharpTextEnabled` and the `SharpText` option off; both default to on in C#.
