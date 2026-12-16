@@ -1,7 +1,13 @@
-// Program.cs: so far only `--scene scene.json --png out.png`, a still picture of an exported lot.
+// Program.cs: an exported lot, either in a window that can be panned and zoomed or, with --png, as a still picture.
+// The live game is not here yet.
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
+#include <memory>
+#include <optional>
 #include <string>
 
 #include "Base/File.hpp"
@@ -11,14 +17,14 @@
 namespace {
 
 constexpr const char* Usage =
-    "usage: SimsSDL --scene <scene.json> --png <out.png> [--width 1160] [--height 820]\n"
+    "usage: SimsSDL --scene <scene.json> [--png <out.png>] [--width 1160] [--height 820]\n"
     "               [--zoom far|medium|near|closer|closest] [--scale 2] [--no-lighting] [--no-ambient]\n";
 
 struct Options {
     std::string Scene, Png;
     int Width = 1160, Height = 820;
     SimsSDL::LotZoom Zoom = SimsSDL::LotZoom::Medium;
-    float Scale = 2.0f;
+    std::optional<float> Scale;  // a window picks one from its size; a picture uses 2
     bool Lighting = true, Ambient = true;
 };
 
@@ -51,38 +57,217 @@ Options Parse(int argc, char** argv) {
         else if (name == "--no-ambient") options.Ambient = false;
         else throw Base::ArgumentException("unknown argument: " + name);
     }
-    if (options.Scene.empty() || options.Png.empty()) throw Base::ArgumentException("--scene and --png are required");
+    if (options.Scene.empty()) throw Base::ArgumentException("--scene is required");
     return options;
 }
+
+struct RenderTargets {
+    int Width, Height;
+    SimsSDL::GPUTexturePtr Color, Depth, MsaaColor, MsaaDepth;
+
+    RenderTargets(SimsSDL::GPUContext& gpu, int width, int height) : Width(width), Height(height) {
+        using SimsSDL::GPUContext;
+        Color = gpu.MakeTexture(width, height, GPUContext::ColorFormat,
+                                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        Depth = gpu.MakeTexture(width, height, GPUContext::DepthFormat,
+                                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        if (gpu.PreferredSampleCount > SDL_GPU_SAMPLECOUNT_1) {
+            MsaaColor = gpu.MakeTexture(width, height, GPUContext::ColorFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, 1,
+                                        gpu.PreferredSampleCount);
+            MsaaDepth = gpu.MakeTexture(width, height, GPUContext::DepthFormat,
+                                        SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, 1, gpu.PreferredSampleCount);
+        }
+    }
+
+    void Encode(SimsSDL::LotRenderer& renderer, SDL_GPUCommandBuffer* command) const {
+        renderer.Encode(command, *Color, *Depth, MsaaColor.get(), MsaaDepth.get());
+    }
+};
 
 void RenderPng(const Options& options) {
     SimsSDL::GPUContext gpu;
     SimsSDL::LotRenderer renderer(gpu);
-    renderer.UIScale = options.Scale;
+    renderer.UIScale = options.Scale.value_or(2.0f);
     renderer.SetZoom(options.Zoom);
     renderer.LightingEnabled = options.Lighting;
     renderer.AmbientEnabled = options.Ambient;
     renderer.LoadScene(options.Scene);
 
-    const auto color = gpu.MakeTexture(options.Width, options.Height, SimsSDL::GPUContext::ColorFormat,
-                                       SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    const auto depth = gpu.MakeTexture(options.Width, options.Height, SimsSDL::GPUContext::DepthFormat,
-                                       SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    SimsSDL::GPUTexturePtr msaaColor, msaaDepth;
-    if (gpu.PreferredSampleCount > SDL_GPU_SAMPLECOUNT_1) {
-        msaaColor = gpu.MakeTexture(options.Width, options.Height, SimsSDL::GPUContext::ColorFormat,
-                                    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, 1, gpu.PreferredSampleCount);
-        msaaDepth = gpu.MakeTexture(options.Width, options.Height, SimsSDL::GPUContext::DepthFormat,
-                                    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, 1, gpu.PreferredSampleCount);
-    }
+    const RenderTargets targets(gpu, options.Width, options.Height);
 
     auto* command = SDL_AcquireGPUCommandBuffer(gpu.Device());
     if (!command) throw SimsSDL::SDLError("SDL_AcquireGPUCommandBuffer");
-    renderer.Encode(command, *color, *depth, msaaColor.get(), msaaDepth.get());
+    targets.Encode(renderer, command);
     if (!SDL_SubmitGPUCommandBuffer(command)) throw SimsSDL::SDLError("SDL_SubmitGPUCommandBuffer");
 
     Base::WriteAllBytes(options.Png,
-                        SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*color), options.Width, options.Height));
+                        SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*targets.Color), options.Width, options.Height));
+}
+
+// OriginalUIScalingLayout.AutomaticUIScale: as large as an 800x600 screen still fits, within the display's scaling.
+float AutomaticUIScale(int width, int height, float pixelDensity) {
+    constexpr float Boost = 1.15f;
+    if (width <= 0 || height <= 0) return std::max(1.0f, pixelDensity) * Boost;
+    const float fit = std::min(width / 800.0f, height / 600.0f);
+    float target = std::max(1.0f, pixelDensity) * Boost;
+    if (fit >= 1.80f) target = std::max(target, std::nearbyint(fit * 0.72f * 100.0f) / 100.0f);
+    return std::max(0.25f, std::min(target, fit));
+}
+
+float EffectiveDisplayScale(SDL_Window* window) {
+    auto display = SDL_GetDisplayForWindow(window);
+    if (!display) display = SDL_GetPrimaryDisplay();
+    const float content = display ? SDL_GetDisplayContentScale(display) : 1.0f;
+    return std::max({1.0f, SDL_GetWindowPixelDensity(window), content});
+}
+
+bool IsToggleFullscreenShortcut(SDL_Keycode key, SDL_Keymod mods) {
+    if (key != SDLK_RETURN && key != SDLK_KP_ENTER) return false;
+    const bool leftAltOnly = (mods & SDL_KMOD_LALT) && !(mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_GUI));
+    const bool rightAlt = (mods & SDL_KMOD_RALT) && !(mods & (SDL_KMOD_SHIFT | SDL_KMOD_GUI));
+    return leftAltOnly || rightAlt;
+}
+
+struct Window {
+    SDL_Window* Handle;
+    SDL_GPUDevice* Device;
+
+    Window(SDL_GPUDevice* device, int width, int height) : Device(device) {
+        Handle = SDL_CreateWindow("Plumbob Engine", width, height,
+                                  SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (!Handle) throw SimsSDL::SDLError("SDL_CreateWindow");
+        if (!SDL_ClaimWindowForGPUDevice(Device, Handle)) {
+            SDL_DestroyWindow(Handle);
+            throw SimsSDL::SDLError("SDL_ClaimWindowForGPUDevice");
+        }
+        if (SDL_WindowSupportsGPUSwapchainComposition(Device, Handle, SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR))
+            SDL_SetGPUSwapchainParameters(Device, Handle, SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR,
+                                          SDL_GPU_PRESENTMODE_VSYNC);
+    }
+    ~Window() {
+        SDL_WaitForGPUIdle(Device);
+        SDL_ReleaseWindowFromGPUDevice(Device, Handle);
+        SDL_DestroyWindow(Handle);
+    }
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+};
+
+void RunWindow(const Options& options) {
+    using SimsSDL::LotZoom;
+    constexpr std::array<LotZoom, 6> Zooms{LotZoom::Farthest, LotZoom::Far,    LotZoom::Medium,
+                                           LotZoom::Near,     LotZoom::Closer, LotZoom::Closest};
+    constexpr double BackgroundFrameSeconds = 1.0 / 30.0;
+
+    SimsSDL::GPUContext gpu;
+    SimsSDL::LotRenderer renderer(gpu);
+    renderer.SetZoom(options.Zoom);
+    renderer.LightingEnabled = options.Lighting;
+    renderer.AmbientEnabled = options.Ambient;
+    renderer.LoadScene(options.Scene);
+
+    const Window window(gpu.Device(), options.Width, options.Height);
+    std::unique_ptr<RenderTargets> targets;
+    std::optional<float> chosenScale = options.Scale;
+    bool running = true, dragging = false;
+    Uint64 lastFrame = SDL_GetTicksNS();
+
+    const auto moveBy = [&](Base::Vector2 delta) { renderer.SetPan(renderer.Pan() + delta); };
+    const auto onKey = [&](const SDL_KeyboardEvent& key) {
+        if (IsToggleFullscreenShortcut(key.key, key.mod)) {
+            if (!key.repeat)
+                SDL_SetWindowFullscreen(window.Handle, !(SDL_GetWindowFlags(window.Handle) & SDL_WINDOW_FULLSCREEN));
+            return;
+        }
+        if (SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) {
+            const auto step = [&](float by) {
+                chosenScale = std::nearbyint(std::clamp(renderer.UIScale + by, 0.75f, 3.5f) * 100.0f) / 100.0f;
+            };
+            if (key.key == SDLK_MINUS || key.key == SDLK_KP_MINUS) return step(-0.15f);
+            if (key.key == SDLK_EQUALS || key.key == SDLK_PLUS || key.key == SDLK_KP_PLUS) return step(0.15f);
+            if (key.key == SDLK_0 || key.key == SDLK_KP_0) {
+                chosenScale.reset();
+                return;
+            }
+        }
+        if (key.key == SDLK_ESCAPE) running = false;
+    };
+
+    while (running) {
+        const auto flags = SDL_GetWindowFlags(window.Handle);
+        if ((flags & SDL_WINDOW_OCCLUDED) || !(flags & SDL_WINDOW_INPUT_FOCUS)) {
+            const double remaining = BackgroundFrameSeconds - (SDL_GetTicksNS() - lastFrame) * 1e-9;
+            if (remaining >= 0.001) SDL_Delay(static_cast<Uint32>(remaining * 1000.0));
+        }
+        const Uint64 now = SDL_GetTicksNS();
+        const double dt = std::clamp((now - lastFrame) * 1e-9, 0.0, 0.1);
+        lastFrame = now;
+        const float density = std::max(SDL_GetWindowPixelDensity(window.Handle), 0.01f);
+
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            switch (event.type) {
+                case SDL_EVENT_QUIT:
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
+                case SDL_EVENT_KEY_DOWN: onKey(event.key); break;
+                case SDL_EVENT_MOUSE_WHEEL: {
+                    const auto at = std::find(Zooms.begin(), Zooms.end(), renderer.Zoom()) - Zooms.begin();
+                    const int delta = event.wheel.y > 0 ? 1 : event.wheel.y < 0 ? -1 : 0;
+                    renderer.SetZoom(Zooms[static_cast<std::size_t>(std::clamp<long>(at + delta, 0, 5))], false);
+                    break;
+                }
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                    if (event.button.button == SDL_BUTTON_MIDDLE || event.button.button == SDL_BUTTON_RIGHT)
+                        dragging = event.button.down;
+                    break;
+                case SDL_EVENT_MOUSE_MOTION:
+                    if (dragging) moveBy(Base::Vector2{event.motion.xrel, event.motion.yrel} * density);
+                    break;
+                case SDL_EVENT_WINDOW_FOCUS_LOST: dragging = false; break;
+                default: break;
+            }
+        }
+
+        const bool* keys = SDL_GetKeyboardState(nullptr);
+        Base::Vector2 arrows{static_cast<float>(keys[SDL_SCANCODE_LEFT]) - keys[SDL_SCANCODE_RIGHT],
+                             static_cast<float>(keys[SDL_SCANCODE_UP]) - keys[SDL_SCANCODE_DOWN]};
+        if (arrows.X != 0.0f || arrows.Y != 0.0f) {
+            if (arrows.X != 0.0f && arrows.Y != 0.0f) arrows = arrows * 0.70710678f;
+            const auto seconds = static_cast<float>(std::min(dt, 0.05));
+            moveBy(arrows * (520.0f * std::max(1.0f, renderer.UIScale) * seconds));
+        }
+        renderer.StepSmoothZoom(dt);
+
+        auto* command = SDL_AcquireGPUCommandBuffer(gpu.Device());
+        if (!command) throw SimsSDL::SDLError("SDL_AcquireGPUCommandBuffer");
+        SDL_GPUTexture* swapchain = nullptr;
+        Uint32 width = 0, height = 0;
+        if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, window.Handle, &swapchain, &width, &height))
+            throw SimsSDL::SDLError("SDL_WaitAndAcquireGPUSwapchainTexture");
+        if (!swapchain || width == 0 || height == 0) {  // minimised
+            SDL_SubmitGPUCommandBuffer(command);
+            SDL_Delay(16);
+            continue;
+        }
+
+        const int w = static_cast<int>(width), h = static_cast<int>(height);
+        renderer.UIScale = chosenScale.value_or(AutomaticUIScale(w, h, EffectiveDisplayScale(window.Handle)));
+        if (!targets || targets->Width != w || targets->Height != h) targets = std::make_unique<RenderTargets>(gpu, w, h);
+        targets->Encode(renderer, command);
+
+        SDL_GPUBlitInfo blit{};
+        blit.source.texture = targets->Color->Handle;
+        blit.source.w = width;
+        blit.source.h = height;
+        blit.destination.texture = swapchain;
+        blit.destination.w = width;
+        blit.destination.h = height;
+        blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        blit.filter = SDL_GPU_FILTER_NEAREST;
+        SDL_BlitGPUTexture(command, &blit);
+        if (!SDL_SubmitGPUCommandBuffer(command)) throw SimsSDL::SDLError("SDL_SubmitGPUCommandBuffer");
+    }
 }
 
 }  // namespace
@@ -91,7 +276,10 @@ int main(int argc, char** argv) {
     try {
         const auto options = Parse(argc, argv);
         if (!SDL_Init(SDL_INIT_VIDEO)) throw SimsSDL::SDLError("SDL_Init");
-        RenderPng(options);
+        if (options.Png.empty())
+            RunWindow(options);
+        else
+            RenderPng(options);
         SDL_Quit();
         return 0;
     } catch (const std::exception& error) {

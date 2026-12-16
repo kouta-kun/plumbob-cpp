@@ -34,10 +34,11 @@ public:
     bool SmoothSpriteEdges = true;
 
     LotZoom Zoom() const { return zoom_; }
-    void SetZoom(LotZoom zoom) {
-        zoom_ = zoom;
-        visualZoomFactor_ = Factor(zoom);
-    }
+    // Jumps to the level; StepSmoothZoom glides there after SetZoom with instant off.
+    void SetZoom(LotZoom zoom, bool instant = true);
+    void StepSmoothZoom(double dtSeconds, bool instant = false);
+    Base::Vector2 Pan() const { return pan_; }
+    void SetPan(Base::Vector2 pan);
     LotZoom EffectiveVisualZoom() const;
     const LotScene* Scene() const { return scene_ ? &*scene_ : nullptr; }
 

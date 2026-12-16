@@ -45,9 +45,13 @@ original bitmaps are used.
 
 Stage 1 is done. `build-release/SimsSDL --scene <dir/scene.json> --png out.png` draws the lot.
 
-Stage 2 is under way. The surroundings (`Core/LotSurroundings.cpp`) are in: on eleven lots, at several zooms, the
-picture is identical to the C# client's, pixel for pixel. Left: the window, the sprite atlas (a single frame never
-uses it), censor boxes, placement grids and ghosts.
+Stage 2 is done as far as a still lot can test it. The surroundings (`Core/LotSurroundings.cpp`) and the window
+(wheel zoom, right or middle drag, arrow keys, Ctrl +/-/0, fullscreen) are in. Ten exported lots at two zooms, plus
+the test lot, give the same pixels as the C# client, and so does the window after zooming and dragging. Arrow keys,
+UI scale keys and fullscreen have not been tested.
+
+Moved on, because only a live game exercises them: censor boxes, placement grids and ghosts, click picking. The
+sprite atlas is a speed measure and waits until there is a frame time to improve.
 
 Not ported from `GPU.cs`: shader hot reload, plugin pipelines, pipeline pre-warming, the upload buffer pool,
 texture sharing by content, Direct3D and Metal. Basement and see-through avatar drawing has not been compared.

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "SimsSDL/LotRenderer.hpp"
 
 #include <cmath>
@@ -21,6 +22,33 @@ Base::Vector4 SrgbTintToLinear(Base::Vector4 srgb) {
 }
 
 }  // namespace
+
+void LotRenderer::SetZoom(LotZoom level, bool instant) {
+    const float factor = Factor(level);
+    if (level == zoom_ && (!instant || std::abs(visualZoomFactor_ - factor) <= 1e-4f)) return;
+    zoom_ = level;
+    if (!instant) return;
+    const auto rescaled = pan_ * (factor / visualZoomFactor_);
+    visualZoomFactor_ = factor;
+    SetPan(rescaled);
+}
+
+void LotRenderer::StepSmoothZoom(double dtSeconds, bool instant) {
+    const float target = Factor(zoom_);
+    if (std::abs(target - visualZoomFactor_) <= 1e-5f) return;
+
+    const float previous = visualZoomFactor_;
+    const auto step = static_cast<float>(std::clamp(dtSeconds, 0.0, 0.1));
+    float next = instant ? target : previous + (target - previous) * (1.0f - std::exp(-18.0f * step));
+    if (std::abs(target - next) < 0.001f) next = target;
+
+    visualZoomFactor_ = next;
+    SetPan(pan_ * (next / previous));
+}
+
+void LotRenderer::SetPan(Base::Vector2 pan) {
+    pan_ = scene_ ? SceneViewport::ClampedPan(pan, *scene_, std::max(UIScale, 0.01f) * visualZoomFactor_) : pan;
+}
 
 LotZoom LotRenderer::EffectiveVisualZoom() const {
     if (visualZoomFactor_ < 0.70710678f) return LotZoom::Far;
