@@ -74,8 +74,9 @@ private:
 
 std::shared_ptr<const IffFile> CareerFile(std::uint16_t id, const std::vector<int>& requirements,
                                           const std::vector<int>& motives, int salary, int start, int end, int car) {
-    Base::Bytes body(12);
-    body.push_back(1);
+    // 12 zero bytes, then 1. Sized at once: GCC 16 reports a false -Warray-bounds for a push_back after body(12).
+    Base::Bytes body(13);
+    body[12] = 1;
     const auto name = Ascii(std::string("Test\0", 5));
     body.insert(body.end(), name.begin(), name.end());
     CareerFieldWriter bits(body);

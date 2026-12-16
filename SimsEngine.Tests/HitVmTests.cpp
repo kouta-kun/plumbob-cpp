@@ -54,6 +54,8 @@ constexpr int OpSetLL = 0x4a;
 constexpr int OpWaitEq = 0x4d;
 
 void Emit(Base::Bytes& buf, std::initializer_list<int> values) {
+    // Reserved first: GCC 16 reports a false -Wstringop-overflow when push_back's reallocation is inlined here.
+    buf.reserve(buf.size() + values.size());
     for (const int value : values) buf.push_back(static_cast<std::uint8_t>(value));
 }
 
