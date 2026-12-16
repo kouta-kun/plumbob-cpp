@@ -116,6 +116,19 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             sceneDeadlineTime_ = SDL_GetTicks() + static_cast<Uint64>(std::max(1, frames)) * 1000 / 60;
             return {};
         }
+        if (live && command == "waitfor" && (argument == "neighborhood" || argument == "dialog" || argument == "nodialog")) {
+            const bool holds = argument == "neighborhood" ? live->OnNeighborhoodScreen()
+                               : argument == "dialog"     ? live->DialogUp()
+                                                          : !live->DialogUp();
+            if (holds) {
+                conditionDeadline_ = 0;
+                continue;
+            }
+            if (conditionDeadline_ == 0) conditionDeadline_ = frame_ + whole(2, 1800);
+            if (frame_ >= conditionDeadline_) return fail("waitfor " + argument + " timed out");
+            index_--;  // asked again next frame
+            return {};
+        }
         if (command == "waitfor" && argument == "menu") {
             menuDeadline_ = frame_ + whole(2, 600);
             return {};

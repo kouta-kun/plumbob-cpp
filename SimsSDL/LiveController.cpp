@@ -70,11 +70,15 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
             case Action::Story1: SelectStory(1); break;
             case Action::Story2: SelectStory(2); break;
             case Action::Roofs: ToggleRoofs(); break;
+            case Action::Options: OfferReturnToNeighborhood(); break;
             default: break;  // the modes these open are not ported
         }
     };
     chosenSpeed_ = options_.Speed;
-    bridge_.Start(options_.Game, options_.House);
+    if (OnMap())
+        LoadBaseNeighborhood(options_.MapMode);
+    else
+        bridge_.Start(options_.Game, options_.House);
 }
 
 // --- what the server sends ---------------------------------------------------------------------------------------
@@ -383,6 +387,8 @@ void LiveController::UpdateCutaway() {
 
 bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
     if (ui_.Layers.KeyDown(key, shift)) return true;
+    // The map takes no keys, and a dialog of the client's own takes them all.
+    if (OnMap() || localDialog_) return true;
     if (key >= SDLK_KP_1 && key <= SDLK_KP_3) key = SDLK_1 + (key - SDLK_KP_1);
     if (key == SDLK_KP_0) key = SDLK_0;
     switch (key) {
@@ -442,6 +448,7 @@ void LiveController::Pan(Base::Vector2 delta) {
 void LiveController::Hover(Base::Vector2 point) {
     pointer_ = point;
     ui_.Layers.Hover({point.X, point.Y});
+    if (OnMap()) return HoverNeighborhood(point);
     HoverPanel(point);
 }
 
@@ -449,12 +456,20 @@ void LiveController::Leave() {
     pointer_.reset();
     ui_.Layers.Leave();
     ui_.HoveredUniversalControl.reset();
+    if (OnMap()) HoverNeighborhood({-1000, -1000});
     ui_.Gameplay().SetPanelTip(std::nullopt);
     ui_.Gameplay().SetHoveredNeed(std::nullopt);
     ui_.Gameplay().ClearInventoryHover();
 }
 
 std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
+    if (OnMap()) {
+        if (!neighborhood_) return {};
+        const CGSize canvas{canvas_.X, canvas_.Y};
+        auto controls = neighborhood_->BannerControls(canvas);
+        for (auto& control : neighborhood_->Controls(canvas)) controls.push_back(std::move(control));
+        return controls;
+    }
     auto& gameplay = ui_.Gameplay();
     const CGSize canvas = MenuFrame().Logical();
     auto controls = gameplay.Controls(canvas, ui_.PanelMinimized);
@@ -540,7 +555,8 @@ void LiveController::HoverPanel(Base::Vector2 point) {
 
 void LiveController::Press(Base::Vector2 point) {
     ui_.Gameplay().DismissTooltips();
-    if (ui_.Layers.Press({point.X, point.Y})) return;
+    if (OnMap() && !localDialog_) return ClickNeighborhood(point);
+    if (ui_.Layers.Press({point.X, point.Y}) || localDialog_) return;
     RequestMenu(point);
 }
 
@@ -551,12 +567,14 @@ void LiveController::Drag(Base::Vector2 point) {
 
 void LiveController::Release(Base::Vector2 point) { ui_.Layers.Release({point.X, point.Y}); }
 
-bool LiveController::Wheel(Base::Vector2 point, int steps) { return ui_.Layers.Wheel({point.X, point.Y}, steps); }
+bool LiveController::Wheel(Base::Vector2 point, int steps) {
+    return ui_.Layers.Wheel({point.X, point.Y}, steps) || OnMap() || localDialog_;
+}
 
 // The right button selects a Sim, scrolls when dragged, or centres on the tile clicked.
 void LiveController::RightDown(Base::Vector2 point) {
     ui_.Gameplay().DismissTooltips();
-    if (ui_.Layers.RightPress({point.X, point.Y}) || blockingDialog_) return;
+    if (ui_.Layers.RightPress({point.X, point.Y}) || blockingDialog_ || OnMap() || localDialog_) return;
     rightOrigin_ = point;
     rightCurrent_ = point;
     rightScrolling_ = false;
@@ -588,6 +606,8 @@ void LiveController::RightUp(Base::Vector2 point) {
 
 void LiveController::Tick(Base::Vector2 canvas) {
     canvas_ = canvas;
+    closedDialogs_.clear();
+    if (OnMap()) return TickNeighborhood();
     closedPies_.clear();
     if (pie_) pie_->TickDeadzoneRotation();
     RequestPieHead();

@@ -72,6 +72,8 @@ public:
     bool RoofsVisible = false;
     int ViewLevel = 1;
     OriginalGameplayOverlay& Gameplay() { return gameplay_; }
+    // Shows a screen of its own in place of the lot's interface.
+    void ShowScreen(UIOverlay* screen);
 
     // A BMP of the game as a texture; `transparent` keys out magenta. Throws ContentError.
     std::shared_ptr<UITexture> LoadTexture(const std::string& path, bool transparent = false) const;
@@ -92,6 +94,7 @@ private:
 
     void UpdatePausedBannerState(int speed);
 
+    UIOverlay* screen_ = nullptr;
     UIImage pausedBanner_;
     int pausedBannerTextWidth_ = 0;
     double pausedBannerTimeoutSeconds_ = 3;

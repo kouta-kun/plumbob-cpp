@@ -5,6 +5,8 @@
 // speed control, the pause banner and the dialogs are here.
 #include <SDL3/SDL.h>
 
+#include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -15,6 +17,7 @@
 #include "SimsSDL/Client/SimulationBridge.hpp"
 #include "SimsSDL/LiveUI.hpp"
 #include "SimsSDL/LotRenderer.hpp"
+#include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
 #include "SimsSDL/UI/OriginalPieOverlay.hpp"
 #include "SimsSDL/UI/OriginalDialogOverlay.hpp"
 
@@ -23,7 +26,8 @@ namespace SimsSDL {
 struct LiveOptions {
     std::string Game, Workspace, DataRoot, Profile = "player";
     int Neighborhood = 1;
-    int House = 0;
+    int House = 0;    // 0: the neighborhood screen
+    int MapMode = 1;  // which map that screen shows first
     std::optional<int> Speed;
     bool AnswerDialogs = false;  // press the first button of every dialog
     bool EdgeScroll = true;
@@ -50,6 +54,12 @@ public:
     void Release(Base::Vector2 point);
     // The left button is held on something that follows it.
     bool PrimaryGesture() const { return ui_.Layers.Captured(); }
+    // The house or the neighborhood to show instead of this; the program makes a new controller for it.
+    const std::optional<LiveOptions>& Next() const { return next_; }
+    bool QuitRequested() const { return quitRequested_; }
+    // For scripts: the map is up and nothing is over it; a dialog waits for an answer.
+    bool OnNeighborhoodScreen() const { return neighborhood_ && !localDialog_ && !neighborhoodExport_.valid(); }
+    bool DialogUp() const { return localDialog_ || (dialogOverlay_ && !dialogOverlay_->Submitting); }
     // Typed text, for a dialog that asks for some.
     bool AcceptsText() const { return dialogOverlay_ && dialogOverlay_->AcceptsTextInput(); }
     void TextInput(std::string_view text) {
@@ -103,6 +113,25 @@ private:
         int Level = 0;
     };
 
+    // LiveController.Neighborhood.cpp.
+    bool OnMap() const { return options_.House == 0; }
+    void LoadBaseNeighborhood(int mode);
+    void TickNeighborhood();
+    void HoverNeighborhood(Base::Vector2 point);
+    void ClickNeighborhood(Base::Vector2 point);
+    void SelectNeighborhoodHouse(int house);
+    void OfferVacantResidentialLot(int house);
+    void OpenNeighborhoodHouse(int house);
+    void ChooseBannerAction(BannerAction action);
+    void ConfirmQuit();
+    void OfferReturnToNeighborhood();
+    void PresentLocal(GameDialog dialog, std::function<void(std::uint8_t)> response);
+    void PresentLocalFeedback(const std::string& title, const std::string& message,
+                              std::function<void()> dismissed = nullptr);
+    void PresentLocalConfirmation(const std::string& title, const std::string& message, const std::string& yes,
+                                  const std::string& no, std::optional<std::string> cancel,
+                                  std::function<void(std::uint8_t)> response);
+
     // LiveController.PieMenu.cpp.
     void RequestMenu(Base::Vector2 point);
     void MenuResponse(const Base::Json& message);
@@ -151,6 +180,13 @@ private:
     int dialogKind_ = 0;
     std::unique_ptr<OriginalDialogOverlay> dialogOverlay_;  // none if it could not be drawn
     std::optional<std::string> failed_;
+
+    std::unique_ptr<OriginalNeighborhoodOverlay> neighborhood_;
+    std::future<std::string> neighborhoodExport_;  // the session directory it wrote
+    std::unique_ptr<OriginalDialogOverlay> localDialog_;
+    std::vector<std::unique_ptr<OriginalDialogOverlay>> closedDialogs_;
+    std::optional<LiveOptions> next_;
+    bool quitRequested_ = false;
 
     Base::Vector2 canvas_;
     std::optional<Base::Vector2> pointer_;
