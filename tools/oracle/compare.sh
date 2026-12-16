@@ -49,6 +49,16 @@ if [[ -n "$game" ]]; then
   check anim anim "$game"
   check avatar avatar "$game"
   check catalogart catalogart "$game"
+  # Both sides write the same content-named pictures, each into its own fresh directory.
+  dotnet "$oracle" catalogpages "$game" "$out/pages-csharp" >"$out/catalogpages.csharp"
+  "$build/sims_dump" catalogpages "$game" "$out/pages-cpp" >"$out/catalogpages.cpp"
+  if cmp -s "$out/catalogpages.csharp" "$out/catalogpages.cpp"; then
+    echo "catalogpages: identical ($(wc -l <"$out/catalogpages.cpp") lines)"
+  else
+    echo "catalogpages: DIFFERENT, see $out/catalogpages.{csharp,cpp}"
+    status=1
+  fi
+  rm -rf "$out/pages-csharp" "$out/pages-cpp"
   check appearance appearance "$game" "$out/appearancework"
   # Each side decodes into its own directory; the C# run also writes the list of names both use.
   dotnet "$oracle" sound "$game" "$out/session-csharp" "$out/sound.names" >"$out/sound.csharp"

@@ -129,8 +129,12 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   and umbrellas (none installed) and `FloorArtworkChecks` with a scene path.
   `AvatarSceneGeometry::Forget(person)` must be called before a temporary person is destroyed (the C# table is weak).
 
+- [x] ObjectCatalog (page half), WallCatalogPage, FloorCatalogPage, SpecialBuildCatalogPage (`CatalogBitmap.hpp` holds the
+  BMP writing the C# repeats). Oracle mode `catalogpages <game> <workdir>` (every page of every category, room and lot type,
+  all build pages, 3,279 content-named pictures; 3,516 lines) identical.
+
 ## Pending (in order)
-- [ ] SimsSimulation: catalog pages and PanelImages, ObjectCatalog.
+- [ ] SimsSimulation: PanelImages.
 - [ ] SimsSimulation: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility).
 - [ ] SimsSimulation: profile/neighborhood/bootstrap (ProfileBootstrap, NeighborhoodEdits, NeighborhoodExport,
   WorldBootstrap, InMemorySessionAssets, RuntimeAdapters).

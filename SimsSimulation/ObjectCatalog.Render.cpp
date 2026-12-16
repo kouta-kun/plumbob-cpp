@@ -439,6 +439,10 @@ std::optional<Base::Bytes> RenderObjectFitting(const ObjectEntry& item, int maxW
 
 std::optional<Base::Bytes> ObjectCatalog::RenderedIcon(const ObjectEntry& item) { return RenderObjectFitting(item, 37, 37, 3); }
 
+std::optional<Base::Bytes> ObjectCatalog::RenderedCatalogIcon(const ObjectEntry& item) { return RenderObjectFitting(item, 37, 37, 3, true); }
+
+std::optional<Base::Bytes> ObjectCatalog::RenderedPreview(const ObjectEntry& item) { return RenderObjectFitting(item, 160, 119, 3); }
+
 std::optional<Base::Bytes> ObjectCatalog::RenderedDialogPreview(const ObjectEntry& item) { return RenderObjectFitting(item, 127, 97, std::nullopt); }
 
 std::optional<ObjectCatalog::Image> ObjectCatalog::RenderWallObject(const ObjectEntry& item) {
