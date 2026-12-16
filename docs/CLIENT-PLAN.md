@@ -65,20 +65,20 @@ More than 2 stories and basements are not in the original game and are gated off
 (`LotGeometry::LotEnhancements`). Do not port their floor selector or basement mode. Lots that already have them
 still load.
 
-## Stage 3 map
+## Stage 3
 
-The first build needs roughly 6-7k of the 18k lines (an estimate from method ranges, not a line audit). `InputScript`
-and `LiveController` read `LiveUI`, so stage 3 starts with a small headless `LiveUI`. Order, each step compared with
-the C# client running on the C++ server:
+Done: the in-process bridge (`Client/SimulationBridge.cpp`), loading a house (`--game --workspace --house`), animation
+frames, `--answer-dialogs`, and the script commands `wait`, `waitfor scene`, `zoom`, `shot`, `quit`.
 
-1. Headless bridge to the in-process server (setup as in `ServingEntry.cpp`; `Run` on its own thread; input blocks at
-   128 queued lines, which must not stall the UI).
-2. First live scene from `scene`/`state` events.
-3. `InputScript` core (`wait`, `waitfor scene`, `shot`, `key`, `zoom`, `pan`, `quit`).
-4. Moving Sims (`SceneAnimation`, not ported yet; acknowledge backpressure).
-5. Camera rotation, wall modes, stories, cutaway.
-6. Picking and pointer.
-7. Dialogs and Sim selection. Directing Sims through the pie menu waits for stage 4.
+Compared with the C# client on the C++ server: with full scenes (streaming off) house 7 gave identical pixels, and
+while running it differs by about 0.1% around the Sims. Paused at load, C# shows dimmer rooms than C++: it gets one
+more full export in before it asks for streaming, so this is timing. `tools/` has no comparison script yet.
+
+Left, in order: keys and speed changes, camera rotation, wall modes, stories and cutaway (cutaway deltas are ignored
+now), picking and pointer, Sim selection. Surroundings are rebuilt on every full scene, and each animation frame
+allocates its mesh buffer and sorts the whole draw list; measure on real hardware before optimising.
+
+The whole first build needs roughly 6-7k of stage 3's 18k lines (an estimate from method ranges).
 
 ## Audio
 

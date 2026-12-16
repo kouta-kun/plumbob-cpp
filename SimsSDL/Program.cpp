@@ -22,7 +22,8 @@ constexpr const char* Usage =
     "usage: SimsSDL --scene <scene.json> [--png <out.png>] [--width 1160] [--height 820]\n"
     "               [--zoom far|medium|near|closer|closest] [--scale 2] [--no-lighting] [--no-ambient]\n"
     "       SimsSDL --game <dir> --workspace <dir> --house <n> [--data-root <dir>] [--profile player]\n"
-    "               [--neighborhood 1] [--speed 0..3] [--script <file>], and the options above\n";
+    "               [--neighborhood 1] [--speed 0..3] [--script <file>] [--answer-dialogs],\n"
+    "               and the options above\n";
 
 struct Options {
     std::string Scene, Png;
@@ -69,6 +70,7 @@ Options Parse(int argc, char** argv) {
         else if (name == "--house") options.Live.House = std::stoi(value());
         else if (name == "--speed") options.Live.Speed = std::stoi(value());
         else if (name == "--script") options.Script = value();
+        else if (name == "--answer-dialogs") options.Live.AnswerDialogs = true;
         else throw Base::ArgumentException("unknown argument: " + name);
     }
     if (options.Live.House > 0) {

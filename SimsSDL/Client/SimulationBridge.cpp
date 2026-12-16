@@ -14,6 +14,114 @@
 
 namespace SimsSDL {
 
+namespace {
+
+using Exported = SimsSimulation::SceneExporter;
+
+std::optional<LotScene::ZoomImage> ToZoomImage(const std::optional<Exported::ZoomImage>& z) {
+    if (!z) return std::nullopt;
+    return LotScene::ZoomImage{z->Texture, z->X, z->Y, z->Width, z->Height, z->DepthTexture};
+}
+
+SceneLighting ToLighting(const SimsSimulation::SceneLighting::State& state) {
+    SceneLighting lighting;
+    lighting.Outside = {state.Outside.R, state.Outside.G, state.Outside.B};
+    for (const auto& r : state.Rooms)
+        lighting.Rooms.push_back({r.Id, r.Outside, r.Ambient, r.Daylight, r.R, r.G, r.B});
+    lighting.Minutes = state.Minutes;
+    lighting.Phase = state.Phase;
+    if (state.Lights) {
+        lighting.Lights.emplace();
+        for (const auto& l : *state.Lights)
+            lighting.Lights->push_back({l.X, l.Y, l.Toward, l.Strength, l.Level, l.Fire});
+    }
+    if (state.Windows) {
+        lighting.Windows.emplace();
+        for (const auto& w : *state.Windows) lighting.Windows->push_back({w.X, w.Y, w.Level, w.Side});
+    }
+    lighting.Backdrop = SceneLighting::RGB{state.Backdrop.R, state.Backdrop.G, state.Backdrop.B};
+    return lighting;
+}
+
+LotScene::Sprite ToSprite(const Exported::SceneSprite& s) {
+    LotScene::Sprite sprite;
+    sprite.Texture = s.Texture;
+    sprite.X = s.X;
+    sprite.Y = s.Y;
+    sprite.Width = static_cast<float>(s.Width);
+    sprite.Height = static_cast<float>(s.Height);
+    sprite.Flip = s.Flip;
+    if (s.ObjectID != 0) sprite.ObjectID = s.ObjectID;
+    sprite.Depth = s.Depth;
+    sprite.Layer = s.Layer;
+    sprite.DepthTexture = s.DepthTexture;
+    sprite.DepthNear = s.DepthNear;
+    sprite.DepthFar = s.DepthFar;
+    if (s.Wall) {
+        const auto& w = *s.Wall;
+        sprite.Wall = LotScene::WallSide{w.Cut, w.X, w.Y, w.Level, w.Direction, w.Edge, w.Side};
+    }
+    sprite.Level = s.Level;
+    sprite.Room = s.Room;
+    if (s.Junction) {
+        const auto& j = *s.Junction;
+        sprite.Junction = LotScene::WallJunction{j.X, j.Y, j.Level, j.Flags, j.Frame, j.Down, j.Roofed};
+    }
+    if (s.ArchitectureDepth) {
+        const auto& d = *s.ArchitectureDepth;
+        sprite.ArchitectureDepth = LotScene::WallDepth{d.X, d.Y, d.Level, d.Configuration};
+    }
+    sprite.Near = ToZoomImage(s.Near);
+    sprite.Far = ToZoomImage(s.Far);
+    sprite.HideAtFarZoom = s.HideAtFarZoom;
+    sprite.DynamicShadow = s.DynamicShadow;
+    sprite.Shadow = s.Shadow;
+    sprite.ShadowBrightness = s.ShadowBrightness;
+    sprite.FloorShadow = ToZoomImage(s.FloorShadow);
+    sprite.FloorShadowNear = ToZoomImage(s.FloorShadowNear);
+    sprite.FloorShadowFar = ToZoomImage(s.FloorShadowFar);
+    return sprite;
+}
+
+// Copies out of the server's buffers, which it reuses for the next frame.
+SceneAnimation ToAnimation(const Exported::DirectAnimationFrame& frame) {
+    SceneAnimation animation;
+    animation.BaseRevision = frame.BaseRevision;
+    animation.Sequence = frame.Sequence;
+    animation.TextureStart = frame.TextureStart;
+    if (frame.Lighting) animation.Lighting = ToLighting(*frame.Lighting);
+    for (const auto& t : frame.Textures) {
+        LotScene::Texture texture{t.File, t.Width, t.Height, std::nullopt};
+        if (!t.Encoding.empty()) texture.Encoding = t.Encoding;
+        animation.Textures.push_back(std::move(texture));
+    }
+    animation.Sprites.reserve(frame.Sprites.size());
+    for (const auto& sprite : frame.Sprites) animation.Sprites.push_back(ToSprite(sprite));
+    animation.Meshes.reserve(frame.Meshes.size());
+    for (const auto& m : frame.Meshes) {
+        LotScene::Mesh mesh;
+        mesh.Texture = m.Texture;
+        mesh.ObjectID = m.ObjectID;
+        mesh.Room = m.Room;
+        mesh.Level = m.Level;
+        mesh.FloorShadow = ToZoomImage(m.FloorShadow);
+        mesh.FloorShadowNear = ToZoomImage(m.FloorShadowNear);
+        mesh.FloorShadowFar = ToZoomImage(m.FloorShadowFar);
+        mesh.Depth = m.Depth;
+        mesh.Vertices.reserve(m.Vertices.size());
+        for (const auto& v : m.Vertices)
+            mesh.Vertices.push_back({v.X + m.ShiftX, v.Y + m.ShiftY, v.Z, v.U, v.V, v.Nx, v.Ny, v.Nz});
+        mesh.Tint = m.Tint;
+        mesh.Indicator = m.Indicator;
+        animation.Meshes.push_back(std::move(mesh));
+    }
+    for (const auto& r : frame.CensorRects) animation.CensorRects.push_back({r.X, r.Y, r.Width, r.Height, r.Depth});
+    animation.NonInteractiveObjectIds = frame.NonInteractiveObjectIds;
+    return animation;
+}
+
+}  // namespace
+
 // Collects what the server writes, one message a line.
 class SimulationBridge::LineSink : public std::streambuf {
 public:
@@ -81,10 +189,18 @@ void SimulationBridge::Start(const std::string& game, int house) {
             std::ostream output(sink_.get());
             auto server = SimsSimulation::SimulationServer::Load(game, session_, profile,
                                                                  static_cast<std::int16_t>(house), output, 1, game);
-            // Animation frames are not drawn yet, so none are asked for. The sink also keeps them out of the
-            // message stream.
-            server->DirectAnimationSink = [](const auto&) {};
-            server->DirectAnimationReady = [] { return false; };
+            server->DirectAnimationSink = [this](const Exported::DirectAnimationFrame& frame) {
+                auto animation = ToAnimation(frame);
+                std::lock_guard lock(animationSync_);
+                animation_ = std::move(animation);
+                animationSent_ = std::chrono::steady_clock::now();
+                animationWaiting_ = true;
+            };
+            server->DirectAnimationReady = [this] {
+                std::lock_guard lock(animationSync_);
+                return !animationWaiting_ ||
+                       std::chrono::steady_clock::now() - animationSent_ >= std::chrono::milliseconds(250);
+            };
             server->Run(input);
         } catch (const std::exception& error) {
             sink_->Add(Base::Json::Object({{"type", "error"}, {"error", std::string(error.what())}}).ToString());
@@ -114,6 +230,12 @@ std::vector<Base::Json> SimulationBridge::Poll() {
     return messages;
 }
 
+std::optional<SceneAnimation> SimulationBridge::TakeAnimation() {
+    std::lock_guard lock(animationSync_);
+    animationWaiting_ = false;
+    return std::exchange(animation_, std::nullopt);
+}
+
 void SimulationBridge::Close() {
     if (!thread_.joinable()) return;
     Send("quit");
@@ -122,6 +244,8 @@ void SimulationBridge::Close() {
     thread_.join();
     unsent_.clear();
     input_.reset();
+    animation_.reset();
+    animationWaiting_ = false;
     SimsSimulation::InMemorySessionAssets::DisableAndClearRoot(session_);
     std::error_code ignored;
     std::filesystem::remove_all(session_, ignored);

@@ -2,8 +2,10 @@
 #include "SimsSDL/LotRenderer.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/GeometryAndJsonPrimitives.hpp"
@@ -76,33 +78,48 @@ Base::Vector4 LotRenderer::EffectiveRoomTint(std::optional<int> room) const {
     return SrgbTintToLinear(lit ? scene_->Lighting->Multiplier(room) : Base::Vector4{1, 1, 1, 1});
 }
 
-void LotRenderer::LoadScene(const std::string& path) {
-    auto [scene, pixelRoot] = LotScene::LoadMetadataWithRoot(path);
-    auto pixels = LotScene::ReadPixelsFromResolvedRoot(scene.Textures, pixelRoot);
+std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene::Texture>& textures,
+                                                     SDL_GPUCommandBuffer* command) {
+    std::vector<LotScene::Texture> missing;
+    std::unordered_set<std::string> seen;
+    for (const auto& texture : textures)
+        if (!textureCache_.count(texture.File) && seen.insert(texture.File).second) missing.push_back(texture);
 
-    // Textures that name the same file share one upload.
-    std::unordered_map<std::string, std::size_t> byFile;
-    std::vector<std::size_t> slot;
-    std::vector<Base::Bytes> prepared;
-    std::vector<GPUContext::Image> images;
-    std::vector<bool> mipmapped;
-    prepared.reserve(scene.Textures.size());
-    for (std::size_t i = 0; i < scene.Textures.size(); i++) {
-        const auto& texture = scene.Textures[i];
-        const auto [entry, added] = byFile.try_emplace(texture.File, images.size());
-        slot.push_back(entry->second);
-        if (!added) continue;
-        prepared.push_back(texture.IsDepth() ? std::move(pixels[i])
-                                             : SpritePixels::PremultipliedSRGB(pixels[i], true, texture.Width,
-                                                                               texture.Height));
-        images.push_back({texture.Width, texture.Height, texture.IsDepth(), &prepared.back()});
-        mipmapped.push_back(!texture.IsDepth() && (texture.Width > 1 || texture.Height > 1));
+    if (!missing.empty()) {
+        auto pixels = LotScene::ReadPixelsFromResolvedRoot(missing, sceneRoot_);
+        std::vector<Base::Bytes> prepared;
+        std::vector<GPUContext::Image> images;
+        std::vector<bool> mipmapped;
+        prepared.reserve(missing.size());
+        for (std::size_t i = 0; i < missing.size(); i++) {
+            const auto& texture = missing[i];
+            prepared.push_back(texture.IsDepth() ? std::move(pixels[i])
+                                                 : SpritePixels::PremultipliedSRGB(pixels[i], true, texture.Width,
+                                                                                   texture.Height));
+            images.push_back({texture.Width, texture.Height, texture.IsDepth(), &prepared.back()});
+            mipmapped.push_back(!texture.IsDepth() && (texture.Width > 1 || texture.Height > 1));
+        }
+        GPU.BatchingUploads(
+            [&] {
+                const auto uploaded = GPU.UploadTextures(images, mipmapped);
+                for (std::size_t i = 0; i < missing.size(); i++) textureCache_[missing[i].File] = uploaded[i];
+            },
+            command);
     }
 
+    std::vector<GPUTexturePtr> result;
+    result.reserve(textures.size());
+    for (const auto& texture : textures) result.push_back(textureCache_.at(texture.File));
+    return result;
+}
+
+void LotRenderer::LoadScene(const std::string& path) {
+    auto [scene, pixelRoot] = LotScene::LoadMetadataWithRoot(path);
+    if (pixelRoot != sceneRoot_) textureCache_.clear();
+    sceneRoot_ = pixelRoot;
+
     GPU.BatchingUploads([&] {
-        const auto uploaded = GPU.UploadTextures(images, mipmapped);
-        sceneTextures_.clear();
-        for (const auto index : slot) sceneTextures_.push_back(uploaded[index]);
+        sceneTextures_ = LoadTextures(scene.Textures, nullptr);
         scene_ = std::move(scene);
 
         terrainBuffer_ = scene_->TerrainVertices ? MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_)) : nullptr;
@@ -115,26 +132,81 @@ void LotRenderer::LoadScene(const std::string& path) {
         meshSlices_ = MakeCombinedMeshes(meshes, &floorDepth_);
         meshBounds_ = ComputeMeshBounds(meshes);
 
-        activeShadowSpriteIndices_.clear();
-        for (std::size_t i = 0; i < scene_->Sprites.size(); i++) {
-            const auto& sprite = scene_->Sprites[i];
-            if (!sprite.Wall && (sprite.FloorShadow || sprite.FloorShadowNear || sprite.FloorShadowFar))
-                activeShadowSpriteIndices_.push_back(static_cast<int>(i));
+        staticTextureCount_ = scene_->Textures.size();
+        staticSprites_.clear();
+        for (const auto& sprite : scene_->Sprites)
+            if (sprite.ObjectID.value_or(0) == 0) staticSprites_.push_back(sprite);
+        staticMeshes_.clear();
+        staticMeshSlices_.clear();
+        for (std::size_t i = 0; i < meshes.size(); i++) {
+            if (meshes[i].ObjectID != 0) continue;
+            staticMeshes_.push_back(meshes[i]);
+            staticMeshSlices_.push_back(meshSlices_[i]);
         }
 
-        // Items of a basement that is not being viewed come first and are drawn under the ground.
-        drawItems_ = SceneDrawItem::Ordered(*scene_);
-        std::size_t buried = 0;
-        for (; buried < drawItems_.size(); buried++) {
-            const auto item = drawItems_[buried];
-            const auto index = static_cast<std::size_t>(item.Index);
-            const auto level = item.IsSprite() ? scene_->Sprites[index].Level : meshes[index].Level;
-            if (!scene_->Buried(level.value_or(1))) break;
-        }
-        const auto end = drawItems_.begin() + static_cast<std::ptrdiff_t>(buried);
-        buriedItems_.assign(drawItems_.begin(), end);
-        drawItems_.erase(drawItems_.begin(), end);
+        UpdateDrawLists();
     });
+}
+
+void LotRenderer::UpdateDrawLists() {
+    activeShadowSpriteIndices_.clear();
+    for (std::size_t i = 0; i < scene_->Sprites.size(); i++) {
+        const auto& sprite = scene_->Sprites[i];
+        if (!sprite.Wall && (sprite.FloorShadow || sprite.FloorShadowNear || sprite.FloorShadowFar))
+            activeShadowSpriteIndices_.push_back(static_cast<int>(i));
+    }
+
+    // Items of a basement that is not being viewed come first and are drawn under the ground.
+    drawItems_ = SceneDrawItem::Ordered(*scene_);
+    std::size_t buried = 0;
+    for (; buried < drawItems_.size(); buried++) {
+        const auto item = drawItems_[buried];
+        const auto index = static_cast<std::size_t>(item.Index);
+        const auto level = item.IsSprite() ? scene_->Sprites[index].Level : (*scene_->Meshes)[index].Level;
+        if (!scene_->Buried(level.value_or(1))) break;
+    }
+    const auto end = drawItems_.begin() + static_cast<std::ptrdiff_t>(buried);
+    buriedItems_.assign(drawItems_.begin(), end);
+    drawItems_.erase(drawItems_.begin(), end);
+}
+
+void LotRenderer::ApplyPendingAnimation(SDL_GPUCommandBuffer* command) {
+    if (!pendingAnimation_ || !scene_ || pendingAnimation_->BaseRevision != sceneRevision_) return;
+    const auto frame = std::move(*pendingAnimation_);
+    pendingAnimation_.reset();
+    if (static_cast<std::size_t>(frame.TextureStart) != staticTextureCount_)
+    {
+        std::fprintf(stderr, "animation does not match the current scene\n");
+        return;
+    }
+
+    // Textures that only animation frames use pile up; start the cache over now and then.
+    if (textureCache_.size() > staticTextureCount_ + 1024) textureCache_.clear();
+    const auto appended = LoadTextures(frame.Textures, command);
+    sceneTextures_.resize(staticTextureCount_);
+    sceneTextures_.insert(sceneTextures_.end(), appended.begin(), appended.end());
+
+    auto& scene = *scene_;
+    scene.Textures.resize(staticTextureCount_);
+    scene.Textures.insert(scene.Textures.end(), frame.Textures.begin(), frame.Textures.end());
+    scene.Sprites = staticSprites_;
+    scene.Sprites.insert(scene.Sprites.end(), frame.Sprites.begin(), frame.Sprites.end());
+    auto meshes = staticMeshes_;
+    meshes.insert(meshes.end(), frame.Meshes.begin(), frame.Meshes.end());
+    scene.Meshes = std::move(meshes);
+    scene.CensorRects = frame.CensorRects;
+    scene.NonInteractiveObjectIds = frame.NonInteractiveObjectIds;
+    if (frame.Lighting) scene.Lighting = frame.Lighting;
+
+    meshSlices_ = staticMeshSlices_;
+    GPU.BatchingUploads(
+        [&] {
+            const auto dynamic = MakeCombinedMeshes(frame.Meshes);
+            meshSlices_.insert(meshSlices_.end(), dynamic.begin(), dynamic.end());
+        },
+        command);
+    meshBounds_ = ComputeMeshBounds(*scene.Meshes);
+    UpdateDrawLists();
 }
 
 SDL_GPURenderPass* LotRenderer::BeginPass(SDL_GPUCommandBuffer* command, const GPUTexture& color,
@@ -175,6 +247,7 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
                          msaaColor->Height == color.Height && msaaDepth->Width == depth.Width &&
                          msaaDepth->Height == depth.Height && msaaColor->SampleCount > SDL_GPU_SAMPLECOUNT_1 &&
                          msaaColor->SampleCount == msaaDepth->SampleCount;
+    ApplyPendingAnimation(command);
     UpdateSurroundings(canvas, command);
     auto* pass = BeginPass(command, useMsaa ? *msaaColor : color, useMsaa ? *msaaDepth : depth,
                            useMsaa ? &color : nullptr);

@@ -3,15 +3,18 @@
 // SimulationBridge.cs: runs the simulation server on its own thread and passes protocol messages both ways. The
 // C# posts to the main thread; here the main thread polls. Content mounting, packs, the external server, frontend
 // audio and the appearance and neighborhood exports are not ported.
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "Base/Json.hpp"
+#include "SimsSDL/Core/SceneAnimation.hpp"
 #include "SimsSimulation/InputWaiter.hpp"
 
 namespace SimsSDL {
@@ -31,6 +34,9 @@ public:
     std::string Send(const std::string& operation, Base::Json parameters = Base::Json::Object());
     // The messages received since the last call. Also hands over requests that did not fit the server's queue.
     std::vector<Base::Json> Poll();
+    // The newest animation frame not yet taken. The server sends the next one once this one is taken, or after a
+    // quarter of a second.
+    std::optional<SceneAnimation> TakeAnimation();
     void Close();
 
 private:
@@ -45,6 +51,10 @@ private:
     std::deque<std::string> unsent_;
     std::unique_ptr<LineSink> sink_;
     std::thread thread_;
+    std::mutex animationSync_;
+    std::optional<SceneAnimation> animation_;
+    std::chrono::steady_clock::time_point animationSent_{};
+    bool animationWaiting_ = false;
 };
 
 }  // namespace SimsSDL

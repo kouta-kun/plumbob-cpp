@@ -1,8 +1,9 @@
 #pragma once
 
-// LiveController.cs: ties the simulation to the renderer. So far it loads a house and installs the scenes the
-// server sends. Animation, input, the interface and dialogs are not here yet.
+// LiveController.cs: ties the simulation to the renderer. So far it loads a house and passes on the scenes and
+// animation frames the server sends. Input, the interface and dialogs are not here yet.
 #include <string>
+#include <unordered_set>
 
 #include "Base/Json.hpp"
 #include "SimsSDL/Client/SimulationBridge.hpp"
@@ -15,6 +16,7 @@ struct LiveOptions {
     int Neighborhood = 1;
     int House = 0;
     std::optional<int> Speed;
+    bool AnswerDialogs = false;  // press the first button of every dialog
 };
 
 class LiveController {
@@ -29,11 +31,13 @@ public:
 
 private:
     void SimulationEvent(const Base::Json& message);
+    void AnswerDialog(const Base::Json& state);
 
     LotRenderer& renderer_;
     LiveOptions options_;
     SimulationBridge bridge_;
     long long sceneRevision_ = 0;
+    std::unordered_set<std::string> answeredDialogs_;
     std::optional<std::string> failed_;
 };
 
