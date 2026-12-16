@@ -1,14 +1,18 @@
 #pragma once
 
-// LotRenderer.cs: so far one still frame of a lot and its surroundings. Not ported yet: the sprite atlas, placement grids and ghosts, wall paint, previews, upscaling and plugin passes.
+// LotRenderer.cs: a lot, its surroundings, and the placement grid and ghosts over it. Not ported yet: the sprite atlas, floor brushes, appearance previews, upscaling and plugin passes.
 #include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "SimsSDL/Core/BuildBrushes.hpp"
+#include "SimsSDL/Core/CatalogAndPlacementModels.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
 #include "SimsSDL/Core/SceneAnimation.hpp"
 #include "SimsSDL/Core/ScenePicking.hpp"
@@ -59,6 +63,7 @@ public:
     // Points are in pixels of a canvas of the given size.
     std::optional<GroundTile> GroundTileAt(Base::Vector2 point, Base::Vector2 canvas) const;
     std::optional<int> ObjectAt(Base::Vector2 point, Base::Vector2 canvas);
+    std::optional<LotScene::WallSide> WallAt(Base::Vector2 point, Base::Vector2 canvas);
     // Where a place on the lot, in tiles, is shown.
     std::optional<Base::Vector2> ScreenPoint(float x, float y, Base::Vector2 canvas) const;
     std::optional<Base::Vector2> TileCentre(int x, int y, Base::Vector2 canvas) const;
@@ -70,6 +75,22 @@ public:
     void SetSceneRevision(long long revision) { sceneRevision_ = revision; }
     void Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color, const GPUTexture& depth,
                 const GPUTexture* msaaColor = nullptr, const GPUTexture* msaaDepth = nullptr);
+
+    // Buy and build drawing (LotRenderer.GeometryAndGrid.cs). The Update functions upload at once, and throw on
+    // data that does not fit; nothing is shown until the matching Shows flag is set.
+    bool ShowsPlacement = false;   // the tile grid, footprint diamonds and wall paint preview
+    bool ShowsGhost = false;       // the object held over the lot
+    bool ShowsBuildCursor = false;
+    std::optional<Base::Vector2> BuildCursorTip;  // where the wallpaper brush's bristles go, in canvas pixels
+    // The footprint and ghost of a previewObject answer; null takes them away.
+    void UpdatePlacement(const PlacementPreview* preview);
+    std::optional<bool> PlacementIsValid() const { return placementIsValid_; }
+    void UpdateBuildCursor(std::optional<PlacementPreview::GhostData> ghost);
+    bool HasBuildCursor() const { return buildCursor_.Data.has_value(); }
+    void UpdateWallPaintPreview(std::optional<PlacementPreview::GhostData> ghost);
+    bool HasWallPaintPreview() const { return wallPaint_.Data.has_value(); }
+    // The tiles the grid covers, from a state.
+    void SetBuildableAreas(std::optional<BuildableArea> level1, std::optional<BuildableArea> level2);
 
 private:
     struct MeshSlice {
@@ -91,6 +112,22 @@ private:
         SDL_GPUTexture* Texture = nullptr;
         std::uint32_t FirstInstance = 0, InstanceCount = 0;
     };
+
+    struct Ghost {
+        std::optional<PlacementPreview::GhostData> Data;
+        std::vector<GPUTexturePtr> Textures;  // one for each of the ghost scene's
+        std::vector<std::string> Keys;        // their file names
+    };
+    // Takes the new ghost, keeping the textures if the files are the same.
+    void SetGhost(Ghost& ghost, std::optional<PlacementPreview::GhostData> data);
+    void RebuildBuildGridBuffers(SDL_GPUCommandBuffer* command);
+    using WallKey = std::tuple<int, int, int, int, int, int, int>;
+    static WallKey KeyOf(const LotScene::WallSide& wall) {
+        return {wall.Cut.value_or(-1), wall.X, wall.Y, wall.Level, wall.Direction, wall.Edge.value_or(-1),
+                wall.Side.value_or(-1)};
+    }
+    void EncodePlacementTail(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command, Base::Vector2 canvas,
+                             const SceneViewport& viewport, SDL_GPUSampleCount sampleCount);
 
     void EvictIdleUiTextures();
     // Fills the overlay's instance buffer and its runs; null when there is nothing to draw.
@@ -169,6 +206,14 @@ private:
     std::size_t overlayBatchRingSlot_ = 0;
     std::vector<SpriteBatchVertex> overlayBatchScratch_;
     std::vector<OverlayRun> overlayRuns_;
+
+    GPUBufferPtr placementBuffer_, upperPlacementBuffer_;
+    std::optional<bool> placementIsValid_;
+    Ghost placementGhost_, buildCursor_, wallPaint_;
+    std::map<WallKey, std::size_t> wallPaintByWall_;  // sprite of the wall paint preview's scene
+    std::optional<BuildableArea> buildableLevel1_, buildableLevel2_;
+    GPUBufferPtr buildGridLevel1_, buildGridLevel2_, buildGridFoundation_;
+    bool buildGridDirty_ = false;
 };
 
 }  // namespace SimsSDL

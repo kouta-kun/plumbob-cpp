@@ -112,7 +112,79 @@ float Alpha(const LotScene& scene, int texture, Base::Vector2 uv, bool repeating
     return top * (1 - fy) + bottom * fy;
 }
 
+// Between the wall's edges at the two sides of its texture, whatever is transparent there.
+bool IsInsideWallSpan(const LotScene& scene, int texture, Base::Vector2 uv, const PickMask& mask) {
+    const auto& info = scene.Textures.at(static_cast<std::size_t>(texture));
+    if (info.Width < 2 || info.Height < 2 || mask.empty()) return false;
+    const auto span = [&](int column) -> std::optional<std::pair<float, float>> {
+        int first = -1, last = -1;
+        for (int row = 0; row < info.Height; row++) {
+            if (mask.at(static_cast<std::size_t>(row * info.Width + column)) >= 64) {
+                if (first < 0) first = row;
+                last = row;
+            }
+        }
+        if (first < 0) return std::nullopt;
+        return std::pair{static_cast<float>(first), static_cast<float>(last + 1)};
+    };
+    const auto left = span(std::min(1, info.Width - 1)), right = span(std::max(0, info.Width - 2));
+    if (!left || !right) return false;
+    const float t = std::clamp(uv.X, 0.0f, 1.0f);
+    const float top = left->first * (1 - t) + right->first * t;
+    const float bottom = left->second * (1 - t) + right->second * t;
+    const float y = uv.Y * info.Height;
+    return y >= top && y <= bottom;
+}
+
 }  // namespace
+
+std::optional<LotScene::WallSide> PickWall(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                                           Base::Vector2 point, LotZoom zoom,
+                                           const std::function<const PickMask&(int texture)>& masks) {
+    if (!(point.X >= 0 && point.Y >= 0 && point.X < scene.Width && point.Y < scene.Height)) return std::nullopt;
+    float solidDepth = 1.0f, fallbackDepth = 1.0f;
+    std::optional<LotScene::WallSide> solid, fallback;
+    for (const auto item : items) {
+        if (!item.IsSprite()) continue;
+        const auto& sprite = scene.Sprites[static_cast<std::size_t>(item.Index)];
+        if (!sprite.Wall) continue;
+        const auto* image = sprite.Image(zoom);
+        const Base::Vector2 origin{sprite.X + (image ? image->X : 0.0f), sprite.Y + (image ? image->Y : 0.0f)};
+        const Base::Vector2 size{image ? static_cast<float>(image->Width) : sprite.Width,
+                                 image ? static_cast<float>(image->Height) : sprite.Height};
+        Base::Vector2 uv{(point.X - origin.X) / size.X, (point.Y - origin.Y) / size.Y};
+        if (uv.X < 0 || uv.Y < 0 || uv.X >= 1 || uv.Y >= 1) continue;
+        if (sprite.Flip) uv.X = 1 - uv.X;
+
+        const int color = image ? image->Texture : sprite.Texture;
+        const float opacity = Alpha(scene, color, uv, false, masks(color));
+        const auto depthTexture = image ? image->DepthTexture : sprite.DepthTexture;
+        if (depthTexture && sprite.DepthNear && sprite.DepthFar) {
+            const auto& info = scene.Textures.at(static_cast<std::size_t>(*depthTexture));
+            const int x = std::min(info.Width - 1, static_cast<int>(uv.X * info.Width));
+            const int y = std::min(info.Height - 1, static_cast<int>(uv.Y * info.Height));
+            const auto raw = masks(*depthTexture).at(static_cast<std::size_t>(y * info.Width + x));
+            const float near = *sprite.DepthNear, far = *sprite.DepthFar;
+            if (opacity >= 0.25f && raw != 255) {
+                const float depth = near + (far - near) * raw / 254.0f;
+                if (depth <= solidDepth) {
+                    solidDepth = depth;
+                    solid = sprite.Wall;
+                }
+            }
+            if (opacity >= 0.25f || IsInsideWallSpan(scene, color, uv, masks(color))) {
+                const float depth = raw != 255 ? near + (far - near) * raw / 254.0f : near + (far - near) * uv.X;
+                if (depth <= fallbackDepth) {
+                    fallbackDepth = depth;
+                    fallback = sprite.Wall;
+                }
+            }
+        } else if (opacity >= 0.01f) {
+            solid = sprite.Wall;
+        }
+    }
+    return solid ? solid : fallback;
+}
 
 std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDrawItem>& items,
                               const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
