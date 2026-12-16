@@ -18,7 +18,7 @@ coordinator merges both into `cpp-port` before the next pair starts.
   directory. Stop only processes you started, by process id.
 - Verify against the C# client: `CSHARP=/home/kouta/plumbob-engine tools/compare-client.sh HOUSE SCRIPT SPEED OUT`
   (the C# build is in the main tree; do not rebuild it). Compare paused (speed 0) for identical pixels. House 5 has
-  a family and two stories, house 7 is the tutorial. C# takes `--answer-dialogs` and `--no-autocenter` too.
+  a family and two stories, house 7 is the tutorial. The script passes `--no-autocenter` to both; add `--answer-dialogs` for houses with dialogs.
   Look at the pictures, not only the numbers. Script commands the C# client has can be added to `InputScript`.
 - Commit on your branch as files land (another session must be able to resume), with the two trailer lines given in
   your prompt. Do not edit `CLIENT-PLAN.md` or `PROGRESS.md`; put what you did, what you left out and what you did

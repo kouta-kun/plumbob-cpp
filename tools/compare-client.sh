@@ -11,10 +11,10 @@ export SDL_AUDIODRIVER=dummy
 rm -rf "$OUT"; mkdir -p "$OUT/cpp" "$OUT/cs"
 run() { timeout 300 xvfb-run -a -s "-screen 0 1280x960x24" bwrap --dev-bind / / --ro-bind "$GAME" "$GAME" "$@"; }
 (cd "$OUT/cpp" && run "$REPO/build-release/SimsSDL" --game "$GAME" --workspace "$OUT/ws-cpp" --house "$HOUSE" \
-    --speed "$SPEED" --no-edgescroll --script "$SCRIPT" "$@" >../cpp.log 2>&1) || echo "cpp failed, see $OUT/cpp.log"
+    --speed "$SPEED" --no-edgescroll --no-autocenter --script "$SCRIPT" "$@" >../cpp.log 2>&1) || echo "cpp failed, see $OUT/cpp.log"
 (cd "$OUT/cs" && SIMS_CPP_SERVER="$REPO/build-release/SimsSimulation" run dotnet \
     "$CSHARP/plumbob-upstream/native/SimsSDL/bin/Release/net9.0/SimsSDL.dll" --game "$GAME" --workspace "$CSHARP" \
-    --data-root "$OUT/ws-cs" --house "$HOUSE" --speed "$SPEED" --no-audio --no-edgescroll --script "$SCRIPT" "$@" \
+    --data-root "$OUT/ws-cs" --house "$HOUSE" --speed "$SPEED" --no-audio --no-edgescroll --no-autocenter --no-autocenter --script "$SCRIPT" "$@" \
     >../cs.log 2>&1) || echo "cs failed, see $OUT/cs.log"
 for f in "$OUT"/cpp/*.png; do
     n=${f##*/}
