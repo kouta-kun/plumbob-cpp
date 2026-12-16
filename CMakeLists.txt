@@ -52,7 +52,8 @@ add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
     tools/oracle/panels_dump.cpp
     tools/oracle/audio_dump.cpp
     tools/oracle/profiles_dump.cpp
-    tools/oracle/bootstrap_dump.cpp)
+    tools/oracle/bootstrap_dump.cpp
+    tools/oracle/neighborhood_dump.cpp)
 target_link_libraries(sims_dump PRIVATE sims_simulation)
 target_link_libraries(sims_dump PRIVATE sims_engine)
 

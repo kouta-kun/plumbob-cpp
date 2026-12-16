@@ -187,7 +187,8 @@ std::shared_ptr<ObjectRegistry> ObjectRegistry::WithRefreshedPeople(const std::o
     if (!gameRoot_ || gameRoot_->empty()) return ScanPeopleOnly(gameRoot_.value_or(""), peopleFolder);
 
     std::vector<Entry> peopleEntries;
-    for (const auto& entry : ScanCore(*gameRoot_, peopleFolder, false, true)->entries_)
+    const auto people = ScanCore(*gameRoot_, peopleFolder, false, true);  // must outlive the loop
+    for (const auto& entry : people->entries_)
         if (entry->Scan == ObjectScan::People) peopleEntries.push_back(entry);
     auto registry = std::make_shared<ObjectRegistry>();
     auto& merged = registry->entries_;

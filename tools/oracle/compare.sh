@@ -90,6 +90,15 @@ if [[ -n "$game" ]]; then
     status=1
   fi
   rm -rf "$out/profiles-csharp" "$out/profiles-cpp"
+  dotnet "$oracle" neighborhood "$game" "$out/nbhd-csharp" >"$out/neighborhood.csharp"
+  "$build/sims_dump" neighborhood "$game" "$out/nbhd-cpp" >"$out/neighborhood.cpp"
+  if cmp -s "$out/neighborhood.csharp" "$out/neighborhood.cpp"; then
+    echo "neighborhood: identical ($(wc -l <"$out/neighborhood.cpp") lines)"
+  else
+    echo "neighborhood: DIFFERENT, see $out/neighborhood.{csharp,cpp}"
+    status=1
+  fi
+  rm -rf "$out/nbhd-csharp" "$out/nbhd-cpp"
   # Uses the names the sound run wrote.
   dotnet "$oracle" audio "$game" "$out/audio-csharp" "$out/sound.names" >"$out/audio.csharp"
   "$build/sims_dump" audio "$game" "$out/audio-cpp" "$out/sound.names" >"$out/audio.cpp"

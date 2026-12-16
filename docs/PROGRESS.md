@@ -142,7 +142,8 @@ in-process over a JSON line channel, so the server is on the critical path.
 - [x] SimsSimulation: RuntimeAdapters (`audio` oracle mode; `Tick` not compared, it runs on the wall clock).
 - [x] SimsSimulation: ProfileBootstrap (`profiles` oracle mode; its self-test `Check` is left to the test port).
 - [x] SimsSimulation: WorldBootstrap (`bootstrap` oracle mode), with the missing engine TutorialEvents.
-- [ ] SimsSimulation: NeighborhoodEdits, NeighborhoodExport.
+- [x] SimsSimulation: NeighborhoodEdits, NeighborhoodExport (`neighborhood` oracle mode). This found a
+  use-after-free in `ObjectRegistry::WithRefreshedPeople`, now fixed.
 - [ ] SimsSimulation: the server (SimulationServer partials, InputWaiter, FrontendAudioServer), with plugin stubs.
 - [ ] Gate for phase 2: `serve-replay` oracle mode; JSON responses match the C# server.
 - [ ] Phase 3: SimsSDL client (platform, input, audio, SDL_GPU renderer, UI, live controller). Give the user a
