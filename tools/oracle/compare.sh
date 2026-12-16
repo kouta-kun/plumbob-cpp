@@ -60,6 +60,15 @@ if [[ -n "$game" ]]; then
   fi
   rm -rf "$out/pages-csharp" "$out/pages-cpp"
   check appearance appearance "$game" "$out/appearancework"
+  dotnet "$oracle" panels "$game" "$out/panels-csharp" >"$out/panels.csharp"
+  "$build/sims_dump" panels "$game" "$out/panels-cpp" >"$out/panels.cpp"
+  if cmp -s "$out/panels.csharp" "$out/panels.cpp"; then
+    echo "panels: identical ($(wc -l <"$out/panels.cpp") lines)"
+  else
+    echo "panels: DIFFERENT, see $out/panels.{csharp,cpp}"
+    status=1
+  fi
+  rm -rf "$out/panels-csharp" "$out/panels-cpp"
   # Each side decodes into its own directory; the C# run also writes the list of names both use.
   dotnet "$oracle" sound "$game" "$out/session-csharp" "$out/sound.names" >"$out/sound.csharp"
   "$build/sims_dump" sound "$game" "$out/session-cpp" "$out/sound.names" >"$out/sound.cpp"

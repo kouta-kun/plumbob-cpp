@@ -27,6 +27,7 @@ else if (args[0] == "shelter") ShelterDump.Run(output, args[1]);
 else if (args[0] == "scene") SceneDump.Run(output);
 else if (args[0] == "anim") AnimDump.Run(output, args[1]);
 else if (args[0] == "avatar") AvatarDump.Run(output, args[1]);
+else if (args[0] == "panels") PanelsDump.Run(output, args[1], args[2]);
 else if (args[0] == "appearance") AppearanceDump.Run(output, args[1], args[2]);
 else if (args[0] == "catalogpages") CatalogPagesDump.Run(output, args[1], args[2]);
 else if (args[0] == "catalogart") CatalogArtDump.Run(output, args[1]);
