@@ -60,6 +60,7 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/Core/OriginalMessageDialogLayout.cpp
   SimsSDL/Core/DialogAndPersonalityModels.cpp
   SimsSDL/Core/GameplayPanel.cpp
+  SimsSDL/Core/PlacementTooltip.cpp
   SimsSDL/Core/OriginalGameplayLayout.cpp
   SimsSDL/Core/Packs.cpp
   SimsSDL/UI/OriginalUIStrings.cpp
@@ -68,6 +69,8 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/UI/UIOverlay.cpp
   SimsSDL/UI/SpeedControlOverlay.cpp
   SimsSDL/UI/OriginalGameplayOverlay.cpp
+  SimsSDL/UI/OriginalGameplayOverlay.ClicksAndTooltips.cpp
+  SimsSDL/UI/OriginalGameplayOverlay.LayoutAndParts.cpp
   SimsSDL/UI/OriginalDialogOverlay.cpp
   SimsSDL/LiveUI.cpp)
 add_library(sims_sdl_content STATIC ${SIMS_SDL_CONTENT_SOURCES})

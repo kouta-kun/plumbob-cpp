@@ -41,6 +41,23 @@ SDL_Keycode KeyNamed(std::string name) {
     return name.size() == 1 ? static_cast<SDL_Keycode>(static_cast<unsigned char>(name[0])) : SDLK_UNKNOWN;
 }
 
+// An exact label, else one that contains the text; for hover, one that ends with it comes first.
+std::optional<CGRect> FindControl(const std::vector<std::pair<std::string, CGRect>>& controls,
+                                  const std::string& needle, bool suffix) {
+    const auto lower = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+    const auto wanted = lower(needle);
+    if (wanted.empty()) return std::nullopt;
+    for (const auto& [label, rect] : controls)
+        if (suffix ? lower(label).ends_with(wanted) : lower(label) == wanted) return rect;
+    for (const auto& [label, rect] : controls)
+        if (lower(label).find(wanted) != std::string::npos) return rect;
+    return std::nullopt;
+}
+
 }  // namespace
 
 InputScript::Result InputScript::Step(LiveController* live, LotRenderer& renderer, Base::Vector2 canvas) {
@@ -117,6 +134,27 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             live->Release(*at);
             waitFrames_ = 1;
             return {};
+        }
+        // control and hover take the name of a button or a part of it.
+        if (live && (command == "control" || command == "hover")) {
+            std::string needle = argument;
+            for (std::size_t at = 2; at < words.size(); at++) needle += " " + words[at];
+            const auto found = FindControl(live->ScriptControls(), needle, command == "hover");
+            if (!found) return fail("line " + std::to_string(number) + ": no control " + needle);
+            const Base::Vector2 at{static_cast<float>(found->MidX()), static_cast<float>(found->MidY())};
+            live->Hover(at);
+            if (command == "control") {
+                live->Press(at);
+                live->Release(at);
+            }
+            waitFrames_ = 1;
+            return {};
+        }
+        if (live && command == "controls") {
+            for (const auto& [label, rect] : live->ScriptControls())
+                std::fprintf(stderr, "control: %s at %d,%d\n", label.c_str(), static_cast<int>(rect.MidX()),
+                             static_cast<int>(rect.MidY()));
+            continue;
         }
         if (command == "zoom") {
             std::transform(argument.begin(), argument.end(), argument.begin(),

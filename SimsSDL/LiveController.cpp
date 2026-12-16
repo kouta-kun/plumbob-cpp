@@ -48,6 +48,9 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
     ui_.SimChosen = [this](int id) {
         if (!blockingDialog_) SelectSim(id, true);
     };
+    ui_.RelationshipPopupOpened = [this](int neighbor) {
+        bridge_.Send("relationshipPopup", Base::Json::Object({{"neighborID", neighbor}}));
+    };
     ui_.CancelChosen = [this](const std::string& token) {
         if (blockingDialog_) return;
         DismissMenu();
@@ -94,8 +97,10 @@ void LiveController::ApplyState(const Base::Json& state) {
             const auto id = Whole(entry, "id");
             if (!id) continue;
             if (Flag(entry, "household").value_or(false)) simIds_.push_back(*id);
+            auto tooltipName = Text(entry, "tooltipName");
+            if (tooltipName.empty()) tooltipName = Text(entry, "name");
             sims_[*id] = {Number(entry, "x").value_or(0), Number(entry, "y").value_or(0),
-                          Whole(entry, "level").value_or(1)};
+                          Whole(entry, "level").value_or(1), tooltipName, Flag(entry, "hideHover").value_or(false)};
         }
     }
     if (const auto value = Whole(state, "selectedSim")) selectedSim_ = *value;
@@ -437,14 +442,104 @@ void LiveController::Pan(Base::Vector2 delta) {
 void LiveController::Hover(Base::Vector2 point) {
     pointer_ = point;
     ui_.Layers.Hover({point.X, point.Y});
+    HoverPanel(point);
 }
 
 void LiveController::Leave() {
     pointer_.reset();
     ui_.Layers.Leave();
+    ui_.HoveredUniversalControl.reset();
+    ui_.Gameplay().SetPanelTip(std::nullopt);
+    ui_.Gameplay().SetHoveredNeed(std::nullopt);
+    ui_.Gameplay().ClearInventoryHover();
+}
+
+std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
+    auto& gameplay = ui_.Gameplay();
+    const CGSize canvas = MenuFrame().Logical();
+    auto controls = gameplay.Controls(canvas, ui_.PanelMinimized);
+    for (std::size_t i = 0; i < OriginalUniversalControl::All.size(); i++)
+        controls.emplace_back(OriginalUniversalControl::All[i].Label, gameplay.ControlRect(i, canvas));
+    controls.emplace_back("Budget", OriginalGameplayOverlay::FundsRect.OffsetBy(0, canvas.Height - 150));
+    const double scale = Scale();
+    for (auto& [label, rect] : controls)
+        rect = {rect.X * scale, rect.Y * scale, rect.Width * scale, rect.Height * scale};
+    return controls;
+}
+
+// The part of the C#'s Hover that is about the control panel and its tooltips.
+void LiveController::HoverPanel(Base::Vector2 point) {
+    auto& gameplay = ui_.Gameplay();
+    const UIFrame frame = MenuFrame();
+    const CGSize canvas = frame.Logical();
+    const CGPoint local = frame.Local({point.X, point.Y});
+    ui_.HoveredUniversalControl.reset();
+    if (dialogOverlay_ && (blockingDialog_ || (!pie_ && dialogOverlay_->Covers(frame, {point.X, point.Y})))) {
+        ui_.HoveredSpeedControl.reset();
+        gameplay.ClearInventoryHover();
+        return;
+    }
+
+    const bool suppress = dialogOverlay_ || pie_;
+    const bool modes = ui_.BuyMode || ui_.BuildMode || ui_.OptionsMode || ui_.CameraVisible;
+    const bool hidden = suppress || modes || ui_.PanelMinimized;
+    const double top = canvas.Height - 150;
+    if (suppress || ui_.PanelMinimized)
+        gameplay.SetHoveredPerson(std::nullopt);
+    else
+        gameplay.UpdatePersonHover(local, canvas);
+    const CGPoint panel{local.X, local.Y - top};
+    gameplay.HoveredPanelPoint = hidden ? std::nullopt : std::optional(panel);
+
+    std::optional<std::pair<int, CGRect>> panelTip;
+    if (!suppress) {
+        for (std::size_t i = 0; i < OriginalUniversalControl::All.size(); i++) {
+            const CGRect rect = gameplay.ControlRect(i, canvas);
+            if (!rect.Contains(local)) continue;
+            const auto& control = OriginalUniversalControl::All[i];
+            if (control.Kind != OriginalUniversalControl::Action::Live || !ui_.LiveModeLocked) {
+                ui_.HoveredUniversalControl = control.Kind;
+                panelTip = {control.TooltipIndex(), rect};
+            }
+            break;
+        }
+        const auto speed = modes ? std::nullopt
+                                 : OriginalSpeedControl::Hit({point.X, point.Y}, {canvas_.X, canvas_.Y}, Scale());
+        const auto* state = gameplay.State();
+        if (panelTip) {
+        } else if (speed) {
+            for (const auto& control : OriginalSpeedControl::All)
+                if (control.Speed == *speed)
+                    panelTip = {control.TooltipIndex(),
+                                {control.Position.X,
+                                 control.Position.Y + canvas.Height - OriginalSpeedControl::PanelHeight,
+                                 control.Size.Width, control.Size.Height}};
+        } else if (state && state->FamilyFriends &&
+                   gameplay.FamilyFriendsRect(*state->FamilyFriends).OffsetBy(0, top).Contains(local)) {
+            panelTip = {20, gameplay.FamilyFriendsRect(*state->FamilyFriends).OffsetBy(0, top)};
+        } else if (state && state->Budget && OriginalGameplayOverlay::FundsRect.OffsetBy(0, top).Contains(local)) {
+            panelTip = {14, OriginalGameplayOverlay::FundsRect.OffsetBy(0, top)};
+        }
+    }
+    gameplay.SetPanelTip(panelTip);
+    gameplay.SetHoveredNeed(hidden ? std::nullopt : gameplay.NeedIndexAtPanelPoint(panel, canvas));
+    auto peopleTip = suppress || modes ? std::nullopt : gameplay.PeopleTooltip(local, canvas, ui_.PanelMinimized);
+    // The name of the Sim under the pointer on the lot.
+    if (!suppress && !modes && !peopleTip && (ui_.PanelMinimized || local.Y < top) &&
+        !ui_.Layers.Covers({point.X, point.Y})) {
+        if (const auto target = renderer_.ObjectAt(point, canvas_)) {
+            const auto found = sims_.find(*target);
+            if (found != sims_.end() && !found->second.HideHover && !found->second.TooltipName.empty())
+                peopleTip = OriginalGameplayOverlay::TipAnchor{found->second.TooltipName,
+                                                               {local.X + 17, local.Y - 4, 0, 0}};
+        }
+    }
+    gameplay.SetHoveredPeopleTip(std::move(peopleTip));
+    gameplay.HoverInventory(suppress || ui_.PanelMinimized ? CGPoint{-1000, -1000} : local, canvas);
 }
 
 void LiveController::Press(Base::Vector2 point) {
+    ui_.Gameplay().DismissTooltips();
     if (ui_.Layers.Press({point.X, point.Y})) return;
     RequestMenu(point);
 }
@@ -460,6 +555,7 @@ bool LiveController::Wheel(Base::Vector2 point, int steps) { return ui_.Layers.W
 
 // The right button selects a Sim, scrolls when dragged, or centres on the tile clicked.
 void LiveController::RightDown(Base::Vector2 point) {
+    ui_.Gameplay().DismissTooltips();
     if (ui_.Layers.RightPress({point.X, point.Y}) || blockingDialog_) return;
     rightOrigin_ = point;
     rightCurrent_ = point;
@@ -502,6 +598,7 @@ void LiveController::Tick(Base::Vector2 canvas) {
     ui_.WallMode = wallMode_;
     ui_.RoofsVisible = RoofsVisible();
     ui_.ViewLevel = ViewLevel();
+    ui_.TooltipsHidden = pie_ || dialogOverlay_;
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
