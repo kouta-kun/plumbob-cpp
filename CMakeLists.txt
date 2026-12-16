@@ -52,13 +52,26 @@ list(REMOVE_ITEM SIMS_SIMULATION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SimsSimulat
 add_library(sims_simulation STATIC ${SIMS_SIMULATION_SOURCES})
 target_link_libraries(sims_simulation PUBLIC sims_engine)
 
+# The parts of the client that read the game's art and text need no SDL, so they are tested without it.
+set(SIMS_SDL_CONTENT_SOURCES
+  SimsSDL/Core/BitmapAndFontDecoders.cpp
+  SimsSDL/Core/InstalledGameLanguage.cpp
+  SimsSDL/Core/Packs.cpp
+  SimsSDL/UI/OriginalUIStrings.cpp
+  SimsSDL/UI/UITexture.cpp)
+add_library(sims_sdl_content STATIC ${SIMS_SDL_CONTENT_SOURCES})
+target_link_libraries(sims_sdl_content PUBLIC sims_engine)
+
 # The client needs SDL3; without it the server and tests still build.
 find_package(SDL3 CONFIG QUIET)
 if(SDL3_FOUND)
   file(GLOB_RECURSE SIMS_SDL_SOURCES CONFIGURE_DEPENDS SimsSDL/*.cpp)
   list(REMOVE_ITEM SIMS_SDL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SimsSDL/Program.cpp)
+  foreach(source ${SIMS_SDL_CONTENT_SOURCES})
+    list(REMOVE_ITEM SIMS_SDL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${source})
+  endforeach()
   add_library(sims_sdl STATIC ${SIMS_SDL_SOURCES})
-  target_link_libraries(sims_sdl PUBLIC sims_simulation SDL3::SDL3)
+  target_link_libraries(sims_sdl PUBLIC sims_sdl_content sims_simulation SDL3::SDL3)
   target_compile_definitions(sims_sdl PRIVATE
     SIMS_SDL_SOURCE_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders")
   add_executable(SimsSDL SimsSDL/Program.cpp)
@@ -89,7 +102,7 @@ target_link_libraries(sims_dump PRIVATE sims_engine)
 enable_testing()
 file(GLOB_RECURSE SIMS_TEST_SOURCES CONFIGURE_DEPENDS SimsEngine.Tests/*.cpp)
 add_executable(sims_tests ${SIMS_TEST_SOURCES})
-target_link_libraries(sims_tests PRIVATE sims_simulation sims_engine)
+target_link_libraries(sims_tests PRIVATE sims_sdl_content sims_simulation sims_engine)
 target_include_directories(sims_tests SYSTEM PRIVATE third_party/doctest)
 # doctest includes <ciso646>, which libstdc++ 16 flags in C++20.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")

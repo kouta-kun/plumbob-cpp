@@ -94,8 +94,8 @@ std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene:
         for (std::size_t i = 0; i < missing.size(); i++) {
             const auto& texture = missing[i];
             prepared.push_back(texture.IsDepth() ? std::move(pixels[i])
-                                                 : SpritePixels::PremultipliedSRGB(pixels[i], true, texture.Width,
-                                                                                   texture.Height));
+                                                 : SpritePixels::PremultipliedSRGB(pixels[i], false, false, true,
+                                                                                   texture.Width, texture.Height));
             images.push_back({texture.Width, texture.Height, texture.IsDepth(), &prepared.back()});
             mipmapped.push_back(!texture.IsDepth() && (texture.Width > 1 || texture.Height > 1));
         }

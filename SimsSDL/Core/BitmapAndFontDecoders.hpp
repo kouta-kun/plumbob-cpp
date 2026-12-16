@@ -1,16 +1,124 @@
 #pragma once
 
-// BitmapAndFontDecoders.cs: so far SpritePixels, without the magenta and blue keys. The rest comes with the UI art.
+// BitmapAndFontDecoders.cs. SimsBitmapFont has only the bitmap path: sharp (TrueType) text is not ported.
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
 #include "Base/Memory.hpp"
 
 namespace SimsSDL {
 
+// An 8-bit (plain or RLE), 24-bit or 32-bit BMP. Rgba is top-down, straight alpha.
+class SimsBitmap {
+public:
+    explicit SimsBitmap(Base::ByteSpan data);
+
+    int Width() const { return width_; }
+    int Height() const { return height_; }
+    const Base::Bytes& Rgba() const { return rgba_; }
+    bool HasAlpha() const { return hasAlpha_; }
+
+private:
+    int width_ = 0;
+    int height_ = 0;
+    Base::Bytes rgba_;
+    bool hasAlpha_ = false;
+};
+
+class SimsTarga {
+public:
+    explicit SimsTarga(Base::ByteSpan data);
+
+    int Width() const { return width_; }
+    int Height() const { return height_; }
+    const Base::Bytes& Rgba() const { return rgba_; }
+
+private:
+    int width_ = 0;
+    int height_ = 0;
+    Base::Bytes rgba_;
+};
+
 struct SpritePixels {
-    // Premultiplies in linear light. With `decontaminateEdges`, edge pixels first take their colour from the
-    // opaque pixels beside them.
-    static Base::Bytes PremultipliedSRGB(const Base::Bytes& pixels, bool decontaminateEdges = false, int width = 0,
-                                         int height = 0);
+    // Premultiplies in linear light. `removeMagenta` and `removeBlue` clear the key colour first. With
+    // `decontaminateEdges`, edge pixels first take their colour from the opaque pixels beside them.
+    static Base::Bytes PremultipliedSRGB(const Base::Bytes& pixels, bool removeMagenta = false, bool removeBlue = false,
+                                         bool decontaminateEdges = false, int width = 0, int height = 0);
     static Base::Bytes DownsamplePremultipliedSrgbBox(const Base::Bytes& src, int srcWidth, int srcHeight);
+};
+
+// One of the game's FFN bitmap fonts. Text is UTF-8; it is measured and drawn by UTF-16 code unit, as in the C#.
+class SimsBitmapFont {
+public:
+    static constexpr int HiDpiScale = 4;
+    static constexpr bool SharpTextEnabled = false;
+
+    struct Glyph {
+        int Width = 0, Height = 0, X = 0, Y = 0, OffsetX = 0, OffsetY = 0, Advance = 0;
+    };
+
+    // The colour is in every pixel a glyph rectangle covers; alpha is the coverage. Not premultiplied.
+    struct Raster {
+        int Width = 0;
+        int Height = 0;
+        Base::Bytes Rgba;
+    };
+
+    // With sharp text off the pixel size is the logical size.
+    struct HiDpiRaster {
+        int LogicalWidth = 0, LogicalHeight = 0, PixelWidth = 0, PixelHeight = 0;
+        Base::Bytes Rgba;
+    };
+
+    struct Color {
+        std::uint8_t R = 0, G = 0, B = 0;
+    };
+
+    explicit SimsBitmapFont(Base::ByteSpan data);
+
+    int Width() const { return width_; }
+    int Height() const { return height_; }
+    // The atlas, one byte of coverage per pixel.
+    const Base::Bytes& Coverage() const { return coverage_; }
+    const std::unordered_map<std::uint16_t, Glyph>& Glyphs() const { return glyphs_; }
+    int LineHeight() const { return lineHeight_; }
+    int SpaceAdvance() const { return spaceAdvance_; }
+    float CapInkSpanPx() const { return capInkSpanPx_; }
+    float CapBottomPx() const { return capBottomPx_; }
+    float CapTopPx() const { return capBottomPx_ - capInkSpanPx_; }
+    float CapMidYPx() const { return capBottomPx_ - 0.5f * capInkSpanPx_; }
+
+    bool CanRenderText(std::string_view text) const;
+    int Advance(std::uint16_t character) const;
+    int TextWidth(std::string_view text) const;
+    std::vector<std::string> WrappedLines(std::string_view text, int width) const;
+
+    // One line, with a margin of 3 pixels on every side.
+    Raster Rasterize(std::string_view text, Color color) const;
+    Raster Rasterize(std::string_view text, std::uint8_t r, std::uint8_t g, std::uint8_t b) const {
+        return Rasterize(text, Color{r, g, b});
+    }
+    HiDpiRaster RasterizeHiDpi(std::string_view text, Color color, int logicalMargin = 3) const;
+    HiDpiRaster RasterizeHiDpi(std::string_view text, std::uint8_t r, std::uint8_t g, std::uint8_t b,
+                               int logicalMargin = 3) const {
+        return RasterizeHiDpi(text, Color{r, g, b}, logicalMargin);
+    }
+
+private:
+    const Glyph* TryResolveGlyph(std::uint16_t character, std::uint16_t& resolvedCode) const;
+    Raster RasterizeBitmap1x(std::string_view text, Color color, int margin) const;
+
+    int width_ = 0;
+    int height_ = 0;
+    Base::Bytes coverage_;
+    std::unordered_map<std::uint16_t, Glyph> glyphs_;
+    int lineHeight_ = 0;
+    int spaceAdvance_ = 0;
+    float capInkSpanPx_ = 0;
+    float capBottomPx_ = 0;
 };
 
 }  // namespace SimsSDL

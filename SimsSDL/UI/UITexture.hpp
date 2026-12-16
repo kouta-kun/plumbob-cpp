@@ -1,0 +1,73 @@
+#pragma once
+
+// UITexture.cs: pixels kept on the CPU, uploaded to the GPU when drawn or when Version changes.
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+
+#include "Base/Memory.hpp"
+
+namespace SimsSDL {
+
+struct UIRegion {
+    int X = 0, Y = 0, Width = 0, Height = 0;
+
+    static UIRegion Make2D(int x, int y, int width, int height) { return {x, y, width, height}; }
+};
+
+// Premultiplied sRGB RGBA. Draw lists share textures, so hold them in a shared_ptr.
+class UITexture {
+public:
+    UITexture(int width, int height);
+    UITexture(int width, int height, Base::Bytes pixels);
+
+    int Width() const { return width_; }
+    int Height() const { return height_; }
+    const Base::Bytes& Pixels() const { return pixels_; }
+    Base::Bytes& Pixels() { return pixels_; }
+    int Version() const { return version_; }
+
+    // Copies rows of `region` from `bytes`; stops at the first row that does not fit either side.
+    void Replace(UIRegion region, int mipmapLevel, Base::ByteSpan bytes, int bytesPerRow);
+
+private:
+    int width_;
+    int height_;
+    Base::Bytes pixels_;
+    int version_ = 0;
+};
+
+class UITextureDescriptor {
+public:
+    enum class PixelFormat { Rgba8UnormSrgb };
+    enum class StorageModeKind { Shared };
+    enum class UsageKind { None = 0, ShaderRead = 1 };
+
+    int Width() const { return width_; }
+    int Height() const { return height_; }
+    PixelFormat Format() const { return format_; }
+    StorageModeKind StorageMode = StorageModeKind::Shared;
+    UsageKind Usage = UsageKind::ShaderRead;
+
+    static UITextureDescriptor Texture2DDescriptor(PixelFormat pixelFormat, int width, int height, bool mipmapped) {
+        static_cast<void>(mipmapped);
+        return {pixelFormat, width, height};
+    }
+
+private:
+    UITextureDescriptor(PixelFormat format, int width, int height) : width_(width), height_(height), format_(format) {}
+
+    int width_;
+    int height_;
+    PixelFormat format_;
+};
+
+struct UIDevice {
+    // Null for an empty size.
+    std::shared_ptr<UITexture> MakeTexture(const UITextureDescriptor& descriptor) const {
+        if (descriptor.Width() <= 0 || descriptor.Height() <= 0) return nullptr;
+        return std::make_shared<UITexture>(descriptor.Width(), descriptor.Height());
+    }
+};
+
+}  // namespace SimsSDL

@@ -1,0 +1,33 @@
+#include "SimsSDL/UI/UITexture.hpp"
+
+#include <cstring>
+#include <utility>
+
+namespace SimsSDL {
+
+UITexture::UITexture(int width, int height)
+    : width_(width), height_(height),
+      pixels_(static_cast<std::size_t>(std::max(0, width)) * static_cast<std::size_t>(std::max(0, height)) * 4) {}
+
+UITexture::UITexture(int width, int height, Base::Bytes pixels)
+    : width_(width), height_(height), pixels_(std::move(pixels)) {}
+
+void UITexture::Replace(UIRegion region, int, Base::ByteSpan bytes, int bytesPerRow) {
+    if (region.X < 0 || region.Y < 0 || region.Width < 0 || region.Height < 0) return;
+    if (region.Width == 0 || region.Height == 0) {
+        version_++;
+        return;
+    }
+    const std::int64_t rowBytes = std::int64_t{region.Width} * 4;
+    for (int row = 0; row < region.Height; row++) {
+        const std::int64_t target = ((std::int64_t{region.Y} + row) * width_ + region.X) * 4;
+        const std::int64_t source = std::int64_t{row} * bytesPerRow;
+        if (target + rowBytes > static_cast<std::int64_t>(pixels_.size()) || source < 0 ||
+            source + rowBytes > static_cast<std::int64_t>(bytes.size()))
+            return;
+        std::memcpy(pixels_.data() + target, bytes.data() + source, static_cast<std::size_t>(rowBytes));
+    }
+    version_++;
+}
+
+}  // namespace SimsSDL
