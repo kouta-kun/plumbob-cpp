@@ -18,6 +18,18 @@
 
 namespace SimsSDL {
 
+class LiveUI;
+
+// The panel's tooltips, which are drawn over the other overlays.
+class PanelTooltipOverlay : public UIOverlay {
+public:
+    explicit PanelTooltipOverlay(LiveUI& ui) : ui_(ui) {}
+    void Draw(const UIFrame& frame, std::vector<UIDraw>& draws) override;
+
+private:
+    LiveUI& ui_;
+};
+
 class LiveUI {
 public:
     // Keeps a reference to the content.
@@ -45,10 +57,14 @@ public:
     bool PanelMinimized = false;
     bool IsModalDialogBlocking = false;
     bool InterfaceEffects = true;  // the game option; the pause button blinks
+    bool QuickTips = true;         // the game option; tooltips come at once
     std::optional<int> HoveredSpeedControl;
+    std::optional<OriginalUniversalControl::Action> HoveredUniversalControl;
+    bool TooltipsHidden = false;  // while a dialog or the pie menu is open
     // Called for a click on the speed control.
     std::function<void(int speed)> SpeedChosen;
     std::function<void(int sim)> SimChosen;  // a portrait was clicked
+    std::function<void(int neighbor)> RelationshipPopupOpened;
     std::function<void(const std::string& token)> CancelChosen;  // a queued action was clicked
     std::function<void(OriginalUniversalControl::Action action)> ControlChosen;  // a universal control button
     // What the lot is shown as, for the buttons.
@@ -86,6 +102,7 @@ private:
     // Attached to Layers, so they come last.
     OriginalGameplayOverlay gameplay_;
     SpeedControlOverlay speedControl_;
+    PanelTooltipOverlay panelTooltips_{*this};
 };
 
 }  // namespace SimsSDL

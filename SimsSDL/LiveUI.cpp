@@ -49,6 +49,10 @@ SimsBitmapFont ReadPauseFont(const GameContent& content, const std::string& text
 
 }  // namespace
 
+void PanelTooltipOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws) {
+    if (!ui_.TooltipsHidden) Append(draws, ui_.Gameplay().TooltipParts(frame.Logical()), frame.Scale);
+}
+
 LiveUI::LiveUI(const GameContent& content)
     : Content(content),
       Strings(content),
@@ -71,6 +75,7 @@ LiveUI::LiveUI(const GameContent& content)
     }
     Layers.Attach(UILayer::Panel, gameplay_);
     Layers.Attach(UILayer::Controls, speedControl_);
+    Layers.Attach(UILayer::Tooltip, panelTooltips_);
 }
 
 std::shared_ptr<UITexture> LiveUI::LoadTexture(const std::string& path, bool transparent) const {

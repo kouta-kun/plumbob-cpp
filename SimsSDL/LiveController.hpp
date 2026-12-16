@@ -73,6 +73,9 @@ public:
     std::optional<Base::Vector2> PointOnMenuEntry(const std::string& label);
     std::vector<std::string> MenuLabels() const;
 
+    // For scripts: what the panel's buttons are called and where they are in canvas pixels.
+    std::vector<std::pair<std::string, CGRect>> ScriptControls();
+
     // The household's Sims.
     const std::vector<int>& SimIDs() const { return simIds_; }
     // A pixel where the pointer is on the Sim, if it can be seen.
@@ -82,6 +85,8 @@ private:
     struct SimPlace {
         float X = 0, Y = 0;
         int Level = 1;
+        std::string TooltipName;
+        bool HideHover = false;
     };
     // A view setting that has been asked for and not yet seen.
     struct PendingView {
@@ -110,6 +115,7 @@ private:
     void PieHeadResponse(const Base::Json& message);
 
     void SimulationEvent(const Base::Json& message);
+    void HoverPanel(Base::Vector2 point);
     void UpdatePanel(const Base::Json& message);
     void ApplyState(const Base::Json& state);
     void ReadDialog(const Base::Json& state);
