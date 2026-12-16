@@ -3,7 +3,7 @@
 // OriginalUIStrings.cs: the game's interface text, with the C#'s English fallbacks.
 //
 // The methods that read gameplay panel data are templates, so that this file does not depend on the panel types:
-// a property the C# computes (IsSchool, HasJob) is called, a stored one is a member.
+// a property the C# computes (IsSchool, HasJob, Lifetime, Crush, Friend) is a method, a stored one a member.
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -190,6 +190,7 @@ public:
     std::string EvictFailedMessage() const;
     std::string NothingToBulldozeTitle() const;
     std::string NothingToBulldozeMessage() const;
+    std::string OutfitText(bool pet, int index, std::string_view fallback) const;
     std::string SorryTitle() const;
     std::string CannotAffordMessage() const;
     std::string MoveInErrorTitle() const;
@@ -235,7 +236,7 @@ private:
 
 template <class Career>
 std::optional<OriginalUIStrings::TitledText> OriginalUIStrings::CareerSummaryPopup(int index,
-                                                                                  const Career& career) const {
+                                                                                   const Career& career) const {
     const auto LiveEntry = [&](int entry) -> const std::string* {
         if (entry < 0 || entry >= static_cast<int>(jobPopupText_.size())) return nullptr;
         const auto& text = jobPopupText_[static_cast<std::size_t>(entry)];
@@ -300,15 +301,17 @@ std::optional<OriginalUIStrings::TitledText> OriginalUIStrings::CareerSummaryPop
 
 template <class Relationship, class ZodiacOf, class Signs>
 std::optional<OriginalUIStrings::TitledText> OriginalUIStrings::RelationshipPopup(const Relationship& relationship,
-                                                                                 ZodiacOf zodiacOf,
-                                                                                 const Signs& signs) const {
+                                                                                  ZodiacOf zodiacOf,
+                                                                                  const Signs& signs) const {
     if (relationshipStrings_.size() < 15) return std::nullopt;
 
-    const int lifetime = relationship.Lifetime < -100 ? -100 : relationship.Lifetime > 100 ? 100 : relationship.Lifetime;
+    const int lifetime = relationship.Lifetime() < -100  ? -100
+                         : relationship.Lifetime() > 100 ? 100
+                                                         : relationship.Lifetime();
     const int level = (lifetime + 99) / 40 < 0 ? 0 : (lifetime + 99) / 40 > 4 ? 4 : (lifetime + 99) / 40;
     constexpr int Mapping[] = {0, 3, 1, 4, 2};
     const int index = Mapping[level];
-    const int pair = index == 2 && relationship.Crush ? 13 : index == 2 && relationship.Friend ? 11 : 1 + index * 2;
+    const int pair = index == 2 && relationship.Crush() ? 13 : index == 2 && relationship.Friend() ? 11 : 1 + index * 2;
 
     std::string details = relationship.Name;
     if (!details.empty()) {

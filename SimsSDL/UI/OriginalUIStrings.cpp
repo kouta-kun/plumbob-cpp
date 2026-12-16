@@ -13,14 +13,13 @@ namespace {
 using Strings = std::vector<std::string>;
 
 const char* const DefaultPeoplePanelTips[] = {
-    "Mood",   "Relationships", "Job",    "House",  "Personality",
-    "Interests", "Inventory",  "Skills", "Grades", "Not Available to Pets",
+    "Mood",      "Relationships", "Job",    "House",  "Personality",
+    "Interests", "Inventory",     "Skills", "Grades", "Not Available to Pets",
 };
 
 const std::set<std::uint16_t> DefaultChunks{
-    128, 129, 130, 131, 132, 134, 137, 138, 139, 140, 143, 144, 145, 146, 147, 150, 151, 152,
-    153, 154, 155, 156, 158, 160, 164, 165, 166, 169, 200, 201, 202, 203, 204, 205, 206, 207,
-    210, 220, 221, 225, 240, 241, 250, 251,
+    128, 129, 130, 131, 132, 134, 137, 138, 139, 140, 143, 144, 145, 146, 147, 150, 151, 152, 153, 154, 155, 156,
+    158, 160, 164, 165, 166, 169, 200, 201, 202, 203, 204, 205, 206, 207, 210, 220, 221, 225, 240, 241, 250, 251,
 };
 
 bool IsBlank(std::string_view text) {
@@ -103,8 +102,7 @@ std::optional<std::string> ReadCString(Base::ByteSpan data, std::size_t& positio
 
 using LanguageSets = std::array<Strings, 20>;
 
-std::optional<LanguageSets> ReadStringChunk(Base::ByteSpan data, std::size_t start, std::size_t end,
-                                            int languageCode) {
+std::optional<LanguageSets> ReadStringChunk(Base::ByteSpan data, std::size_t start, std::size_t end, int languageCode) {
     if (start + 2 > end) return std::nullopt;
 
     const auto U16 = [&](std::size_t at) { return static_cast<std::uint16_t>(data[at] | (data[at + 1] << 8)); };
@@ -122,8 +120,8 @@ std::optional<LanguageSets> ReadStringChunk(Base::ByteSpan data, std::size_t sta
         case 0:
         case -1:
             for (int i = 0; i < count; i++) {
-                auto value = format == 0 ? ReadPascalString(data, position, end, false)
-                                         : ReadCString(data, position, end, true);
+                auto value =
+                    format == 0 ? ReadPascalString(data, position, end, false) : ReadCString(data, position, end, true);
                 if (!value) return std::nullopt;
                 languages[0].push_back(std::move(*value));
             }
@@ -167,7 +165,8 @@ std::optional<LanguageSets> ReadStringChunk(Base::ByteSpan data, std::size_t sta
             return languages;
         }
 
-        default: return std::nullopt;
+        default:
+            return std::nullopt;
     }
 }
 
@@ -221,10 +220,10 @@ std::optional<OriginalStringResource> OriginalStringResource::TryParse(
 const std::vector<int> OriginalUIStrings::SplashProgressOrder{3, 5, 6, 7, 8, 14, 9, 16, 10, 4, 11, 12, 13};
 
 OriginalUIStrings::OriginalUIStrings(const GameContent& content) : languageCode_(content.Language().Code) {
-    const StringTables live = ReadTables(
-        content, {"GameData/Live.iff", "Live.iff"},
-        std::set<std::uint16_t>{130,  134,  141,  0x83, 0x84, 0xaa, 0x85, 0x87, 0x88, 0x89, 0x8a,
-                                0x8b, 0x8c, 0x8e, 0x8f, 0x90, 0x91, 0x92, 0x93, 0xab, 0xac, 0xb4});
+    const StringTables live =
+        ReadTables(content, {"GameData/Live.iff", "Live.iff"},
+                   std::set<std::uint16_t>{130,  134,  141,  0x83, 0x84, 0xaa, 0x85, 0x87, 0x88, 0x89, 0x8a,
+                                           0x8b, 0x8c, 0x8e, 0x8f, 0x90, 0x91, 0x92, 0x93, 0xab, 0xac, 0xb4});
 
     if (const auto inventory = GetTable(live, 141); !inventory.empty()) inventoryTitleText_ = inventory[0];
     motiveLabels_ = GetTable(live, 130);
@@ -327,7 +326,8 @@ std::optional<OriginalUIStrings::TitledText> OriginalUIStrings::ZodiacPopup(int 
     return Titled(entries->second, (zodiac - 1) * 2, (zodiac - 1) * 2 + 1);
 }
 
-OriginalUIStrings::TitleMessage OriginalUIStrings::AwayLeaveWithoutSavingConfirmation(int house, int lotTransitInfo) const {
+OriginalUIStrings::TitleMessage OriginalUIStrings::AwayLeaveWithoutSavingConfirmation(int house,
+                                                                                      int lotTransitInfo) const {
     const auto Pick = [](const Strings& list, int index, const char* fallback) {
         const auto* entry = At(list, index);
         return entry && !IsBlank(*entry) ? *entry : std::string(fallback);
@@ -335,20 +335,41 @@ OriginalUIStrings::TitleMessage OriginalUIStrings::AwayLeaveWithoutSavingConfirm
 
     if (house >= 21 && house <= 30)
         return {Pick(awayLeaveDowntown_, 1, "Leaving?"),
-                Pick(awayLeaveDowntown_, 0, "You have chosen to leave Downtown without saving. You will lose all relationship, fame, and inventory changes that occurred during your visit.  If you would like to save your relationship and inventory changes, please call the taxi from the pay phone to leave this lot.")};
+                Pick(awayLeaveDowntown_, 0,
+                     "You have chosen to leave Downtown without saving. You will lose all relationship, fame, and "
+                     "inventory changes that occurred during your visit.  If you would like to save your relationship "
+                     "and inventory changes, please call the taxi from the pay phone to leave this lot.")};
     if (house >= 40 && house <= 49)
-        return {Pick(awayLeaveVacation_, 1, "Leaving?"),
-                Pick(awayLeaveVacation_, 0, "You have chosen to leave Vacation Island without saving. You will lose all relationship, fame, and inventory changes that occurred during your visit and your date will end.  If you would like to save your relationship and inventory changes, please call the shuttle from the pay phone to return home.")};
+        return {
+            Pick(awayLeaveVacation_, 1, "Leaving?"),
+            Pick(
+                awayLeaveVacation_, 0,
+                "You have chosen to leave Vacation Island without saving. You will lose all relationship, fame, and "
+                "inventory changes that occurred during your visit and your date will end.  If you would like to save "
+                "your relationship and inventory changes, please call the shuttle from the pay phone to return home.")};
     if (house >= 81 && house <= 89)
         return {Pick(awayLeaveStudioTown_, 1, "Leaving?"),
-                Pick(awayLeaveStudioTown_, 0, "You have chosen to leave Studio Town without saving. You will lose all relationship, fame, and inventory changes that occurred during your visit.  If you would like to save your relationship and inventory changes, please use the pay phone to leave this lot.")};
+                Pick(awayLeaveStudioTown_, 0,
+                     "You have chosen to leave Studio Town without saving. You will lose all relationship, fame, and "
+                     "inventory changes that occurred during your visit.  If you would like to save your relationship "
+                     "and inventory changes, please use the pay phone to leave this lot.")};
     if (house >= 93 && house <= 99)
-        return {Pick(awayLeaveMagicTown_, 1, "Leaving?"),
-                lotTransitInfo == 1
-                    ? Pick(awayLeaveMagicTown_, 0, "You have chosen to leave Magic Town without saving. You will lose all relationship, fame, and inventory changes that occurred during your visit.  If you would like to save your relationship and inventory changes, please use the pay phone to leave this lot.")
-                    : Pick(awayLeaveMagicTown_, 2, "You have chosen to leave Magic Town without saving. You will lose all relationship, fame, and inventory changes that occurred during your visit.  If you would like to save your relationship and inventory changes, please use a \"Hole in the Ground\" to leave this lot.")};
+        return {
+            Pick(awayLeaveMagicTown_, 1, "Leaving?"),
+            lotTransitInfo == 1
+                ? Pick(awayLeaveMagicTown_, 0,
+                       "You have chosen to leave Magic Town without saving. You will lose all relationship, fame, and "
+                       "inventory changes that occurred during your visit.  If you would like to save your "
+                       "relationship and inventory changes, please use the pay phone to leave this lot.")
+                : Pick(awayLeaveMagicTown_, 2,
+                       "You have chosen to leave Magic Town without saving. You will lose all relationship, fame, and "
+                       "inventory changes that occurred during your visit.  If you would like to save your "
+                       "relationship and inventory changes, please use a \"Hole in the Ground\" to leave this lot.")};
     return {Pick(awayLeaveCommunity_, 1, "Leaving?"),
-            Pick(awayLeaveCommunity_, 0, "You have chosen to leave a Community area without saving. You will lose all relationship, fame, and inventory changes that occurred during your visit.  If you would like to save your relationship and inventory changes, please call Old Town Shuttle from the pay phone to return home.")};
+            Pick(awayLeaveCommunity_, 0,
+                 "You have chosen to leave a Community area without saving. You will lose all relationship, fame, and "
+                 "inventory changes that occurred during your visit.  If you would like to save your relationship and "
+                 "inventory changes, please call Old Town Shuttle from the pay phone to return home.")};
 }
 
 std::string OriginalUIStrings::CatalogCategoryTip(int index, bool room, std::string_view fallback) const {
@@ -357,12 +378,21 @@ std::string OriginalUIStrings::CatalogCategoryTip(int index, bool room, std::str
 
 std::string OriginalUIStrings::CatalogFunctionSubsortTip(int category, int index, std::string_view fallback) const {
     switch (index) {
-        case 0: case 1: case 2: case 3: return Value(static_cast<std::uint16_t>(200 + category), index, fallback);
-        case 4: return Value(210, 3, fallback);
-        case 5: return Value(210, 4, fallback);
-        case 6: return Value(210, 1, fallback);
-        case 7: return Value(210, 2, fallback);
-        default: return std::string(fallback);
+        case 0:
+        case 1:
+        case 2:
+        case 3:
+            return Value(static_cast<std::uint16_t>(200 + category), index, fallback);
+        case 4:
+            return Value(210, 3, fallback);
+        case 5:
+            return Value(210, 4, fallback);
+        case 6:
+            return Value(210, 1, fallback);
+        case 7:
+            return Value(210, 2, fallback);
+        default:
+            return std::string(fallback);
     }
 }
 
@@ -602,77 +632,152 @@ std::string OriginalUIStrings::Value(std::uint16_t table, int index, std::string
 std::string OriginalUIStrings::PhoneBookCallVerb() const { return Value(180, 0, "Call"); }
 std::string OriginalUIStrings::PhoneBookCallButton() const { return Value(180, 1, "Call"); }
 std::string OriginalUIStrings::PhoneBookDoesNotKnowAnyone() const { return Value(180, 2, "doesn't know anyone."); }
-std::string OriginalUIStrings::Camera(int index, std::string_view fallback) const { return Value(140, index, fallback); }
+std::string OriginalUIStrings::Camera(int index, std::string_view fallback) const {
+    return Value(140, index, fallback);
+}
 std::string OriginalUIStrings::PictureInPictureTip() const { return Value(156, 0, "Click to center"); }
 std::string OriginalUIStrings::PausedText() const { return Value(148, 0, "Paused"); }
 std::string OriginalUIStrings::Album(int index, std::string_view fallback) const { return Value(144, index, fallback); }
 std::string OriginalUIStrings::AlbumDescription() const { return Value(154, 3, "No Description"); }
 std::string OriginalUIStrings::InsufficientFunds() const { return Value(137, 24, "Insufficient funds"); }
-std::string OriginalUIStrings::Family(int index, std::string_view fallback) const { return Value(129, index, fallback); }
+std::string OriginalUIStrings::Family(int index, std::string_view fallback) const {
+    return Value(129, index, fallback);
+}
 std::string OriginalUIStrings::FamilyCancelConfirmationTitle() const { return Family(7, "Cancel?"); }
-std::string OriginalUIStrings::FamilyCancelConfirmationMessage() const { return Family(8, "Are you sure you want to cancel and lose this family?"); }
+std::string OriginalUIStrings::FamilyCancelConfirmationMessage() const {
+    return Family(8, "Are you sure you want to cancel and lose this family?");
+}
 std::string OriginalUIStrings::FamilyDoneConfirmationTitle() const { return Family(13, "Finished?"); }
-std::string OriginalUIStrings::FamilyDoneConfirmationMessage() const { return Family(14, "Are you sure you are finished? You cannot return to the Create A Family screen to edit this family again."); }
+std::string OriginalUIStrings::FamilyDoneConfirmationMessage() const {
+    return Family(
+        14,
+        "Are you sure you are finished? You cannot return to the Create A Family screen to edit this family again.");
+}
 std::string OriginalUIStrings::FamilyDeleteConfirmationTitle() const { return Family(5, "Delete Sim?"); }
-std::string OriginalUIStrings::FamilyDeleteConfirmationMessage() const { return Family(6, "Are you sure you would like to delete this Sim?"); }
+std::string OriginalUIStrings::FamilyDeleteConfirmationMessage() const {
+    return Family(6, "Are you sure you would like to delete this Sim?");
+}
 std::string OriginalUIStrings::Sim(int index, std::string_view fallback) const { return Value(130, index, fallback); }
 std::string OriginalUIStrings::Sign(int index, std::string_view fallback) const { return Value(164, index, fallback); }
 std::string OriginalUIStrings::SaveHouseTitle() const { return Value(153, 15, "Save House"); }
-std::string OriginalUIStrings::SaveConfirmationMessage() const { return Value(153, 4, "Do you want to save the game?"); }
+std::string OriginalUIStrings::SaveConfirmationMessage() const {
+    return Value(153, 4, "Do you want to save the game?");
+}
 std::string OriginalUIStrings::LoadHouseTitle() const { return Value(153, 19, "Load House"); }
 std::string OriginalUIStrings::LoadConfirmationMessage() const { return Value(131, 8, "Are you sure?"); }
 std::string OriginalUIStrings::QuitTitle() const { return Value(153, 1, "Quit?"); }
 std::string OriginalUIStrings::QuitSaveTitle() const { return Value(153, 5, "Quit?"); }
 std::string OriginalUIStrings::ResetTutorialTitle() const { return Value(153, 7, "Reset Tutorial"); }
-std::string OriginalUIStrings::ResetTutorialMessage() const { return Value(153, 8, "Are you sure you want to reset the tutorial? The current family in that lot will be evicted."); }
-std::string OriginalUIStrings::ResetTutorialFailedMessage() const { return Value(153, 9, "The tutorial could not be reset."); }
+std::string OriginalUIStrings::ResetTutorialMessage() const {
+    return Value(153, 8,
+                 "Are you sure you want to reset the tutorial? The current family in that lot will be evicted.");
+}
+std::string OriginalUIStrings::ResetTutorialFailedMessage() const {
+    return Value(153, 9, "The tutorial could not be reset.");
+}
 std::string OriginalUIStrings::QuitMessage() const { return Value(153, 2, "Are you sure you want to quit?"); }
-std::string OriginalUIStrings::SaveBeforeQuitMessage() const { return Value(153, 6, "Do you want to save before quitting?"); }
-std::string OriginalUIStrings::SaveFailedMessage() const { return Value(153, 14, "An error was encountered saving the house."); }
+std::string OriginalUIStrings::SaveBeforeQuitMessage() const {
+    return Value(153, 6, "Do you want to save before quitting?");
+}
+std::string OriginalUIStrings::SaveFailedMessage() const {
+    return Value(153, 14, "An error was encountered saving the house.");
+}
 std::string OriginalUIStrings::LoadFailedMessage() const { return Value(153, 18, "The house could not be loaded."); }
-std::string OriginalUIStrings::PickFamily(int index, std::string_view fallback) const { return Value(128, index, fallback); }
+std::string OriginalUIStrings::PickFamily(int index, std::string_view fallback) const {
+    return Value(128, index, fallback);
+}
 std::string OriginalUIStrings::PurchaseHouseTitle() const { return Value(132, 0, "Purchase House?"); }
-std::string OriginalUIStrings::PurchaseHouseMessage() const { return Value(132, 1, "Are you sure you want to buy this house?"); }
+std::string OriginalUIStrings::PurchaseHouseMessage() const {
+    return Value(132, 1, "Are you sure you want to buy this house?");
+}
 std::string OriginalUIStrings::VacantLotTitle() const { return Value(133, 0, "No one lives here!"); }
-std::string OriginalUIStrings::MissingPackTip(int index, std::string_view fallback) const { return Value(225, index, fallback); }
+std::string OriginalUIStrings::MissingPackTip(int index, std::string_view fallback) const {
+    return Value(225, index, fallback);
+}
 std::string OriginalUIStrings::ReturnTip(std::string_view fallback) const { return Value(169, 0, fallback); }
-std::string OriginalUIStrings::RelationshipFilterTip(int index, std::string_view fallback) const { return Value(240, index, fallback); }
-std::string OriginalUIStrings::InventorySortTip(int index, std::string_view fallback) const { return Value(241, index, fallback); }
-std::string OriginalUIStrings::PeoplePageTip(int index, std::string_view fallback) const { return Value(154, index, fallback); }
+std::string OriginalUIStrings::RelationshipFilterTip(int index, std::string_view fallback) const {
+    return Value(240, index, fallback);
+}
+std::string OriginalUIStrings::InventorySortTip(int index, std::string_view fallback) const {
+    return Value(241, index, fallback);
+}
+std::string OriginalUIStrings::PeoplePageTip(int index, std::string_view fallback) const {
+    return Value(154, index, fallback);
+}
 std::string OriginalUIStrings::CatalogBackTip(std::string_view fallback) const { return Value(210, 0, fallback); }
-std::string OriginalUIStrings::PeopleRatingTip(int index, std::string_view fallback) const { return Value(154, index, fallback); }
-std::string OriginalUIStrings::PanelTip(int index, std::string_view fallback) const { return Value(138, index, fallback); }
-std::string OriginalUIStrings::RoofString(int index, std::string_view fallback) const { return Value(147, index, fallback); }
-std::string OriginalUIStrings::BudgetCategory(int index, std::string_view fallback) const { return Value(146, index, fallback); }
-std::string OriginalUIStrings::BudgetLabel(int index, std::string_view fallback) const { return Value(146, index, fallback); }
-std::string OriginalUIStrings::NeighborhoodButtonTip(int index, std::string_view fallback) const { return Value(151, index, fallback); }
+std::string OriginalUIStrings::PeopleRatingTip(int index, std::string_view fallback) const {
+    return Value(154, index, fallback);
+}
+std::string OriginalUIStrings::PanelTip(int index, std::string_view fallback) const {
+    return Value(138, index, fallback);
+}
+std::string OriginalUIStrings::RoofString(int index, std::string_view fallback) const {
+    return Value(147, index, fallback);
+}
+std::string OriginalUIStrings::BudgetCategory(int index, std::string_view fallback) const {
+    return Value(146, index, fallback);
+}
+std::string OriginalUIStrings::BudgetLabel(int index, std::string_view fallback) const {
+    return Value(146, index, fallback);
+}
+std::string OriginalUIStrings::NeighborhoodButtonTip(int index, std::string_view fallback) const {
+    return Value(151, index, fallback);
+}
 std::string OriginalUIStrings::BulldozeTitle() const { return Value(131, 0, "Bulldoze House?"); }
 std::string OriginalUIStrings::BulldozeMessage() const { return Value(131, 1, "Do you want to bulldoze this house?"); }
 std::string OriginalUIStrings::RezoneTitle() const { return Value(250, 0, "Rezone House?"); }
-std::string OriginalUIStrings::RezoneMessage() const { return Value(250, 1, "This lot is currently zoned as a %s lot. Please choose what type of lot you want this to be:"); }
-std::string OriginalUIStrings::ZoningType(int index) const { return Value(251, index, index == 0 ? "Residential" : "Community"); }
+std::string OriginalUIStrings::RezoneMessage() const {
+    return Value(250, 1,
+                 "This lot is currently zoned as a %s lot. Please choose what type of lot you want this to be:");
+}
+std::string OriginalUIStrings::ZoningType(int index) const {
+    return Value(251, index, index == 0 ? "Residential" : "Community");
+}
 std::string OriginalUIStrings::RezoneEvictTitle() const { return Value(131, 6, "Are You Sure?"); }
-std::string OriginalUIStrings::RezoneEvictMessage() const { return Value(131, 7, "The %s family has net worth of %s. You cannot rezone this lot until the family that is living there is evicted. Proceed with the eviction?"); }
+std::string OriginalUIStrings::RezoneEvictMessage() const {
+    return Value(131, 7,
+                 "The %s family has net worth of %s. You cannot rezone this lot until the family that is living there "
+                 "is evicted. Proceed with the eviction?");
+}
 std::string OriginalUIStrings::RezoneBulldozeTitle() const { return Value(131, 8, "Are you sure?"); }
-std::string OriginalUIStrings::RezoneBulldozeMessage() const { return Value(131, 9, "You cannot rezone this lot until it has been bulldozed. Proceed with the bulldoze?"); }
+std::string OriginalUIStrings::RezoneBulldozeMessage() const {
+    return Value(131, 9, "You cannot rezone this lot until it has been bulldozed. Proceed with the bulldoze?");
+}
 std::string OriginalUIStrings::EvictTitle() const { return Value(131, 2, "Evict Family?"); }
 std::string OriginalUIStrings::VacationEvictTitle() const { return Value(131, 17, "Not So Fast!"); }
-std::string OriginalUIStrings::VacationEvictMessage() const { return Value(131, 16, "This family is currently on vacation. Strict laws forbid evictions of Sims while they are away from home."); }
-std::string OriginalUIStrings::EvictMessage() const { return Value(131, 3, "The %s family has net worth of %s.  Do you want to evict them?"); }
+std::string OriginalUIStrings::VacationEvictMessage() const {
+    return Value(
+        131, 16,
+        "This family is currently on vacation. Strict laws forbid evictions of Sims while they are away from home.");
+}
+std::string OriginalUIStrings::EvictMessage() const {
+    return Value(131, 3, "The %s family has net worth of %s.  Do you want to evict them?");
+}
 std::string OriginalUIStrings::EvictFailedMessage() const { return Value(131, 11, "Could not evict!"); }
 std::string OriginalUIStrings::NothingToBulldozeTitle() const { return Value(131, 4, "Nothing to Bulldoze"); }
-std::string OriginalUIStrings::NothingToBulldozeMessage() const { return Value(131, 5, "There is nothing here to bulldoze."); }
+std::string OriginalUIStrings::NothingToBulldozeMessage() const {
+    return Value(131, 5, "There is nothing here to bulldoze.");
+}
+std::string OriginalUIStrings::OutfitText(bool pet, int index, std::string_view fallback) const {
+    return Value(static_cast<std::uint16_t>(pet ? 221 : 220), index, fallback);
+}
 std::string OriginalUIStrings::SorryTitle() const { return Value(132, 2, "Sorry"); }
 std::string OriginalUIStrings::CannotAffordMessage() const { return Value(132, 3, "You can't afford it."); }
 std::string OriginalUIStrings::MoveInErrorTitle() const { return Value(132, 18, "Error!"); }
 std::string OriginalUIStrings::MoveInErrorMessage() const { return Value(132, 19, "Could not move in!"); }
 std::string OriginalUIStrings::CommunityLotTitle() const { return Value(132, 12, "Community Lot"); }
-std::string OriginalUIStrings::CommunityLotMessage() const { return Value(132, 13, "You cannot move a family into a community lot."); }
+std::string OriginalUIStrings::CommunityLotMessage() const {
+    return Value(132, 13, "You cannot move a family into a community lot.");
+}
 std::string OriginalUIStrings::HouseOccupiedTitle() const { return Value(132, 14, "House Occupied"); }
-std::string OriginalUIStrings::HouseOccupiedMessage() const { return Value(132, 15, "This house is occupied by another family."); }
+std::string OriginalUIStrings::HouseOccupiedMessage() const {
+    return Value(132, 15, "This house is occupied by another family.");
+}
 std::string OriginalUIStrings::ImportFamilyTitle() const { return Value(143, 8, "Import Family"); }
 std::string OriginalUIStrings::CorruptedFileTitle() const { return Value(154, 21, "Corrupted File"); }
-std::string OriginalUIStrings::NeighborhoodRollover(int index, std::string_view fallback) const { return Value(134, index, fallback); }
+std::string OriginalUIStrings::NeighborhoodRollover(int index, std::string_view fallback) const {
+    return Value(134, index, fallback);
+}
 std::string OriginalUIStrings::FatalErrorTitle() const { return Value(153, 21, "Fatal Error"); }
 std::string OriginalUIStrings::YesButton() const { return Value(152, 2, "Yes"); }
 std::string OriginalUIStrings::CancelButton() const { return Value(152, 1, "Cancel"); }
@@ -680,7 +785,9 @@ std::string OriginalUIStrings::NoButton() const { return Value(152, 3, "No"); }
 std::string OriginalUIStrings::OkButton() const { return Value(152, 0, "OK"); }
 std::string OriginalUIStrings::SaveMenuTitle() const { return Value(145, 3, "Save"); }
 std::string OriginalUIStrings::LoadMenuTitle() const { return Value(153, 19, "Load"); }
-std::string OriginalUIStrings::OptionString(int index, std::string_view fallback) const { return Value(145, index, fallback); }
+std::string OriginalUIStrings::OptionString(int index, std::string_view fallback) const {
+    return Value(145, index, fallback);
+}
 std::string OriginalUIStrings::SoundOptionsTitle() const { return Value(145, 9, "Sound Options"); }
 std::string OriginalUIStrings::SoundEffectVolume() const { return Value(145, 44, "F/X"); }
 std::string OriginalUIStrings::SoundMusicVolume() const { return Value(145, 47, "Music"); }
