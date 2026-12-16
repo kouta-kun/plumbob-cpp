@@ -248,7 +248,8 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             return {};
         }
         if (command == "pan" || command == "move" || command == "click" || command == "rightclick" || command == "moveground" ||
-            command == "centerground" || command == "rightdrag" || command == "drag") {
+            command == "centerground" || command == "rightdrag" || command == "drag" ||
+            command == "press" || command == "dragmove") {
             const auto x = number_(1), y = number_(2);
             if (!x || !y) return bad("needs two numbers");
             if (command == "pan") {
@@ -264,8 +265,14 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                 if (!point) return bad("cannot see that tile");
                 at = *point;
             }
+            if (command == "dragmove") {  // with the left button still held after press
+                live->Drag(at);
+                return {};
+            }
             live->Hover(at);
-            if (command == "click") {
+            if (command == "press") {
+                live->Press(at);
+            } else if (command == "click") {
                 live->Press(at);
                 live->Release(at);
             } else if (command == "drag") {

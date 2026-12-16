@@ -1,7 +1,7 @@
 #pragma once
 
 // InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor (scene, menu, catalog, placement,
-// placement valid, cursor), zoom, key, pan, move, moveground, centerground, click, drag, rightclick, rightclicksim,
+// placement valid, cursor), zoom, key, pan, move, moveground, centerground, click, drag, press, dragmove, rightclick, rightclicksim,
 // rightdrag, choose, control, controls, hover, catalogitem, clickobject, ui, shot and quit. buildcursor x y [graphic]
 // is this client's own: the C# client gets its build cursor from the build panel.
 #include <optional>
