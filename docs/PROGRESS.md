@@ -134,14 +134,16 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   all build pages, 3,279 content-named pictures; 3,516 lines) identical.
 
 ## Pending (in order)
+Milestone 1 (user, 2026-12-16): get as much of the game running as possible. The plugin host is stubbed (always "no
+plugins"; run the C# side without plugins when comparing) and ported later. The SDL client runs `SimulationServer`
+in-process over a JSON line channel, so the server is on the critical path.
 - [ ] SimsSimulation: PanelImages.
-- [ ] SimsSimulation: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility).
-- [ ] SimsSimulation: profile/neighborhood/bootstrap (ProfileBootstrap, NeighborhoodEdits, NeighborhoodExport,
-  WorldBootstrap, InMemorySessionAssets, RuntimeAdapters).
-- [ ] SimsSimulation: the server (SimulationServer partials, ServingEntry, InputWaiter, FrontendAudioServer).
+- [ ] SimsSimulation: RuntimeAdapters, ProfileBootstrap.
+- [ ] SimsSimulation: NeighborhoodEdits, NeighborhoodExport, WorldBootstrap.
+- [ ] SimsSimulation: the server (SimulationServer partials, InputWaiter, FrontendAudioServer), with plugin stubs.
 - [ ] Gate for phase 2: `serve-replay` oracle mode; JSON responses match the C# server.
-- [ ] Content authoring and audit tools (OutfitMesh, ObjectAuthor, AnimationAuthor, OutfitAuthor, sweeper, census, TSO tools).
-- [ ] Port the C# tests that are still missing (cpp has ~40 test files vs 202 in C#).
-- [ ] Clang and ASan/UBSan runs after the simulation layer lands.
 - [ ] Phase 3: SimsSDL client (platform, input, audio, SDL_GPU renderer, UI, live controller). Give the user a
   Linux build as soon as anything is visible.
+- [ ] Later: plugin host (PluginHost, PluginWorld, PluginChecks, SaveCompatibility), authoring and audit tools
+  (OutfitMesh, ObjectAuthor, AnimationAuthor, OutfitAuthor, sweeper, census, TSO tools), missing C# tests, Clang and
+  ASan/UBSan runs.
