@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Unoptimised, the server cannot keep up with the game (an animation frame costs about 70 ms).
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 option(PLUMBOB_WERROR "Treat warnings as errors" ON)
 option(PLUMBOB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 

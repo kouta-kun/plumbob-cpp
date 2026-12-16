@@ -15,6 +15,13 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
 - Rules from the user: work sequentially, no subagents unless asked; commit locally only, never push.
 
 ## Completed
+
+- C# client on the C++ server (2026-12-16): with `SIMS_CPP_SERVER` set to the server executable, SimsSDL runs it as a
+  child process (`Client/ExternalSimulationServer.cs`) for both the lot server and the frontend audio server;
+  `tools/play.sh GAME` builds both and starts the game. Checked under Xvfb with `--script`, against the in-process
+  client: lot load, live play, buy/build screens, save, neighborhood screen, open a lot, leave it, open another,
+  move-in refusal. Sound output not heard (dummy driver); mods/packs not tried (they are mounted to disk for the child).
+  An animation frame costs 4.2 ms in C++ against 1.7 ms in C# (headless, house 5): a later optimisation.
 - [x] Phase 0: CMake, Base library (collections with .NET order, text, numbers, paths, files), test setup.
 - [x] Phase 1: SimsEngine (formats, content, world, SimAntics VM, routing, save/load, menus, wardrobe).
   Verified byte-identical to the C# in all oracle modes, including `sim` (every saved house, 200 and 1500
