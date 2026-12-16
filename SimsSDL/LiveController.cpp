@@ -127,6 +127,9 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     for (const char* name : {"state", "result"})
         if (const auto* state = message.Find(name); state && state->IsObject()) ApplyState(*state);
 
+    if (pendingMenu_ && type == "response" && Text(message, "id") == pendingMenu_->Id) MenuResponse(message);
+    if (pie_ && pie_->SelectedSim != selectedSim_) DismissMenu();
+
     // The server writes the changed scene before it answers, so by now it has been loaded.
     if (const auto id = Text(message, "id"); !id.empty() && type == "response") {
         if (id == pendingViewId_) {
@@ -235,6 +238,7 @@ void LiveController::RotateCamera(int delta) {
     const int current = pending_.Camera.value_or(static_cast<int>(scene->Camera()));
     const int next = ((current + delta) % 4 + 4) % 4;
     pending_.Camera = next;
+    DismissMenu();
     SendView("cameraOrientation", Base::Json::Object({{"value", next}}));
 }
 
@@ -352,7 +356,10 @@ bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
     }
 }
 
-void LiveController::Zoom(int steps) { renderer_.SetZoom(Stepped(renderer_.Zoom(), steps), false); }
+void LiveController::Zoom(int steps) {
+    DismissMenu();
+    renderer_.SetZoom(Stepped(renderer_.Zoom(), steps), false);
+}
 
 void LiveController::Pan(Base::Vector2 delta) {
     if (!blockingDialog_) renderer_.SetPan(renderer_.Pan() + delta);
@@ -370,7 +377,7 @@ void LiveController::Leave() {
 
 void LiveController::Press(Base::Vector2 point) {
     if (ui_.Layers.Press({point.X, point.Y})) return;
-    // What a left click does on the lot goes here.
+    RequestMenu(point);
 }
 
 void LiveController::Drag(Base::Vector2 point) {
@@ -416,6 +423,7 @@ void LiveController::RightUp(Base::Vector2 point) {
 
 void LiveController::Tick(Base::Vector2 canvas) {
     canvas_ = canvas;
+    closedPies_.clear();
     for (const auto& message : bridge_.Poll()) SimulationEvent(message);
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();

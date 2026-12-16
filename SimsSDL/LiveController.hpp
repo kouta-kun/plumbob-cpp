@@ -15,6 +15,7 @@
 #include "SimsSDL/Client/SimulationBridge.hpp"
 #include "SimsSDL/LiveUI.hpp"
 #include "SimsSDL/LotRenderer.hpp"
+#include "SimsSDL/UI/OriginalPieOverlay.hpp"
 
 namespace SimsSDL {
 
@@ -42,7 +43,7 @@ public:
     bool HandleKeyDown(SDL_Keycode key, bool shift);
     void Hover(Base::Vector2 point);
     void Leave();
-    // The left button. Only the interface uses it so far.
+    // The left button: the interface, or the menu of what was clicked.
     void Press(Base::Vector2 point);
     void Drag(Base::Vector2 point);
     void Release(Base::Vector2 point);
@@ -58,6 +59,13 @@ public:
     bool RightScrollActive() const { return rightScrolling_; }
     void Pan(Base::Vector2 delta);
     void Zoom(int steps);
+
+    // Moves the pointer to a place on the canvas.
+    std::function<void(Base::Vector2)> WarpPointer;
+    bool MenuOpen() const { return pie_ != nullptr; }
+    // For scripts.
+    std::optional<Base::Vector2> PointOnMenuEntry(const std::string& label);
+    std::vector<std::string> MenuLabels() const;
 
     // The household's Sims.
     const std::vector<int>& SimIDs() const { return simIds_; }
@@ -75,6 +83,23 @@ private:
         std::optional<bool> Roofs;
         std::optional<int> Level, Camera;
     };
+
+    struct MenuRequest {
+        std::string Id;
+        int Object = 0, Caller = 0;
+        CGPoint Anchor;
+        std::optional<GroundTile> Tile;  // for a menu of the ground
+        int Level = 0;
+    };
+
+    // LiveController.PieMenu.cpp.
+    void RequestMenu(Base::Vector2 point);
+    void MenuResponse(const Base::Json& message);
+    void SettleMenu(CGPoint clicked);
+    void DismissMenu();
+    void ChooseFromMenu(CGPoint point);
+    bool MenuKey(SDL_Keycode key);
+    UIFrame MenuFrame() const;
 
     void SimulationEvent(const Base::Json& message);
     void ApplyState(const Base::Json& state);
@@ -119,6 +144,12 @@ private:
     std::map<int, SimPlace> sims_;
     std::string wallMode_ = "down";
     bool simless_ = false, blockingDialog_ = false, centreOnSelected_ = false;
+
+    std::optional<MenuRequest> pendingMenu_;
+    std::unique_ptr<OriginalPieOverlay> pie_;
+    std::vector<std::unique_ptr<OriginalPieOverlay>> closedPies_;
+    std::optional<GroundTile> menuTile_;
+    int menuLevel_ = 0;
 
     PendingView pending_;
     std::string pendingViewId_;

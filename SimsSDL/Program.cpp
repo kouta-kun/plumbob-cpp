@@ -195,6 +195,11 @@ void RunWindow(const Options& options) {
     if (!options.Script.empty()) script = std::make_unique<SimsSDL::InputScript>(options.Script);
     std::unique_ptr<SimsSDL::LiveController> live;
     if (options.Live.House > 0) live = std::make_unique<SimsSDL::LiveController>(renderer, options.Live);
+    if (live)
+        live->WarpPointer = [&window](Base::Vector2 at) {
+            const float density = std::max(SDL_GetWindowPixelDensity(window.Handle), 0.01f);
+            SDL_WarpMouseInWindow(window.Handle, at.X / density, at.Y / density);
+        };
 
     const auto moveBy = [&](Base::Vector2 delta) { renderer.SetPan(renderer.Pan() + delta); };
     const auto onKey = [&](const SDL_KeyboardEvent& key) {

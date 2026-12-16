@@ -31,6 +31,7 @@ SDL_Keycode KeyNamed(std::string name) {
     if (name == "space") return SDLK_SPACE;
     if (name == "tab") return SDLK_TAB;
     if (name == "enter") return SDLK_RETURN;
+    if (name == "escape") return SDLK_ESCAPE;
     if (name == "home") return SDLK_HOME;
     if (name == "end") return SDLK_END;
     if (name == "pageup") return SDLK_PAGEUP;
@@ -53,6 +54,14 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
         std::fprintf(stderr, "script: %s\n", message.c_str());
         return Result{std::nullopt, true};
     };
+    if (menuDeadline_ != 0) {
+        if (live && live->MenuOpen())
+            menuDeadline_ = 0;
+        else if (frame_ >= menuDeadline_)
+            return fail("waitfor menu timed out");
+        else
+            return {};
+    }
     if (sceneDeadline_ != 0) {
         if (live ? live->SceneReady() : renderer.Scene() != nullptr)
             sceneDeadline_ = 0;
@@ -88,6 +97,25 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             const int frames = whole(2, 1800);
             sceneDeadline_ = frame_ + frames;
             sceneDeadlineTime_ = SDL_GetTicks() + static_cast<Uint64>(std::max(1, frames)) * 1000 / 60;
+            return {};
+        }
+        if (command == "waitfor" && argument == "menu") {
+            menuDeadline_ = frame_ + whole(2, 600);
+            return {};
+        }
+        if (live && command == "choose") {
+            std::string label = argument;
+            for (std::size_t at = 2; at < words.size(); at++) label += " " + words[at];
+            const auto at = live->PointOnMenuEntry(label);
+            if (!at) {
+                std::string available;
+                for (const auto& name : live->MenuLabels()) available += " [" + name + "]";
+                return fail("line " + std::to_string(number) + ": no pie entry " + label + "; available:" + available);
+            }
+            live->Hover(*at);
+            live->Press(*at);
+            live->Release(*at);
+            waitFrames_ = 1;
             return {};
         }
         if (command == "zoom") {

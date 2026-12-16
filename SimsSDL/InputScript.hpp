@@ -1,7 +1,8 @@
 #pragma once
 
 // InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor scene, zoom, key, pan, move, moveground,
-// centerground, click, rightclick, rightclicksim, rightdrag, ui, shot and quit.
+// centerground, click, rightclick, rightclicksim, rightdrag, choose, waitfor menu, ui, shot and
+// quit.
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +39,7 @@ private:
     bool hideUi_ = false;
     int sceneDeadline_ = 0;  // non-zero while waiting for a scene
     Uint64 sceneDeadlineTime_ = 0;
+    int menuDeadline_ = 0;  // non-zero while waiting for a menu
     std::optional<std::string> failed_;
     std::optional<Base::Vector2> dragEnd_;  // where a right drag is to be let go
 };
