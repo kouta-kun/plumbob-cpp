@@ -64,6 +64,14 @@ private:
     std::map<std::string, UIImage> resources_;
     std::string root_;
 
+    // Made again only when their look changes, so that they are not uploaded every frame.
+    template <std::size_t N>
+    struct Cached {
+        std::array<std::uint32_t, N> Key{};
+        UIImage Image;
+    };
+    std::array<Cached<3>, MotiveCount> barImages_;
+    std::array<Cached<6>, MotiveCount> arrowImages_;
     std::array<OriginalGameplayLayout::MotiveBarState, MotiveCount> bars_;
     std::array<OriginalGameplayLayout::MotiveArrowsState, MotiveCount> arrows_;
     std::map<int, Trackers> trackers_;

@@ -347,33 +347,42 @@ void OriginalGameplayOverlay::AppendNeeds(double top, std::uint64_t nowMs, std::
     for (std::size_t i = 0; i < bars_.size(); i++) {
         const CGRect need = Layout::NeedRect(static_cast<int>(i), 800);
         const auto bar = bars_[i].Evaluate(nowMs);
-        parts.push_back({SolidBar(60, 5, Layout::BarWidth(bars_[i].Value()),
-                                  Layout::MotiveColorRamp::UnpackRgb(bar.GreenRgb),
-                                  Layout::MotiveColorRamp::UnpackRgb(bar.RedRgb)),
-                         {need.X + 20, need.Y + 12 + top, 60, 5}});
+        const int width = Layout::BarWidth(bars_[i].Value());
+        const std::array<std::uint32_t, 3> barKey{static_cast<std::uint32_t>(width), bar.GreenRgb, bar.RedRgb};
+        auto& barImage = barImages_[i];
+        if (!barImage.Image.Texture || barImage.Key != barKey)
+            barImage = {barKey, SolidBar(60, 5, width, Layout::MotiveColorRamp::UnpackRgb(bar.GreenRgb),
+                                         Layout::MotiveColorRamp::UnpackRgb(bar.RedRgb))};
+        parts.push_back({barImage.Image, {need.X + 20, need.Y + 12 + top, 60, 5}});
 
         const auto arrows = arrows_[i].Evaluate(nowMs);
         if (!arrows.Visible) continue;
-        Base::Bytes pixels(19 * 5 * 4);
-        const CGRect strip = Layout::MotiveArrowStripRect({0, 0, 0, 0}, arrows.Rising);
-        for (int arrow = 0; arrow < 5; arrow++) {
-            const auto color = arrows.Colors[static_cast<std::size_t>(arrow)];
-            if (color == Layout::MotiveArrowBackgroundRgb) continue;
-            const auto rgb = Layout::MotiveColorRamp::UnpackRgb(color);
-            const int left = static_cast<int>(Layout::MotiveArrowOrigin({0, 0, 0, 0}, arrows.Rising, arrow).X - strip.X);
-            for (int y = 0; y < 5; y++) {
-                for (int x = 0; x < 3; x++) {
-                    if (!Layout::MotiveArrowMaskPixel(arrows.Rising, x, y)) continue;
-                    const auto offset = static_cast<std::size_t>(y * 19 + left + x) * 4;
-                    pixels[offset] = rgb.X;
-                    pixels[offset + 1] = rgb.Y;
-                    pixels[offset + 2] = rgb.Z;
-                    pixels[offset + 3] = 255;
+        std::array<std::uint32_t, 6> key{arrows.Rising ? 1u : 0u};
+        std::copy(arrows.Colors.begin(), arrows.Colors.end(), key.begin() + 1);
+        auto& cached = arrowImages_[i];
+        if (!cached.Image.Texture || cached.Key != key) {
+            Base::Bytes pixels(19 * 5 * 4);
+            const CGRect strip = Layout::MotiveArrowStripRect({0, 0, 0, 0}, arrows.Rising);
+            for (int arrow = 0; arrow < 5; arrow++) {
+                const auto color = arrows.Colors[static_cast<std::size_t>(arrow)];
+                if (color == Layout::MotiveArrowBackgroundRgb) continue;
+                const auto rgb = Layout::MotiveColorRamp::UnpackRgb(color);
+                const int left = static_cast<int>(Layout::MotiveArrowOrigin({0, 0, 0, 0}, arrows.Rising, arrow).X - strip.X);
+                for (int y = 0; y < 5; y++) {
+                    for (int x = 0; x < 3; x++) {
+                        if (!Layout::MotiveArrowMaskPixel(arrows.Rising, x, y)) continue;
+                        const auto offset = static_cast<std::size_t>(y * 19 + left + x) * 4;
+                        pixels[offset] = rgb.X;
+                        pixels[offset + 1] = rgb.Y;
+                        pixels[offset + 2] = rgb.Z;
+                        pixels[offset + 3] = 255;
+                    }
                 }
             }
+            cached = {key, CreateImage(19, 5, pixels)};
         }
         const CGRect place = Layout::MotiveArrowStripRect(need, arrows.Rising);
-        parts.push_back({CreateImage(19, 5, pixels), {place.X, place.Y + top, place.Width, place.Height}});
+        parts.push_back({cached.Image, {place.X, place.Y + top, place.Width, place.Height}});
     }
 }
 
