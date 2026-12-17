@@ -424,6 +424,9 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
         const auto missing = BannerActions::MissingPackTooltipIndex(action);
         if (!present && missing)
             bannerTooltips_[action] = strings_.MissingPackTip(*missing, "Please purchase the expansion pack to use this");
+        else if (action == BannerAction::Neighborhoods)
+            // The C# takes game string 0 for it, which is the family button's.
+            bannerTooltips_[action] = BannerActions::FallbackTooltip(action);
         else if (action == BannerAction::ReturnHome)
             bannerTooltips_[action] = strings_.ReturnTip(BannerActions::FallbackTooltip(action));
         else
