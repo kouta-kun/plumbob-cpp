@@ -76,6 +76,7 @@ CGPoint BannerActions::Position(BannerAction action, int mapMode) {
         case BannerAction::Quit: return {600, 0};
         case BannerAction::Internet: return {758, 0};
         case BannerAction::Credits: return {195, 540};
+        case BannerAction::Neighborhoods: return {150, 0};
         case BannerAction::ImportFamily: return {mapMode == 1 ? 250.0 : 422.0, 0};
         case BannerAction::Downtown: return {400, 0};
         case BannerAction::SimsLogo: return {5, 0};
@@ -125,6 +126,7 @@ std::string BannerActions::FallbackTooltip(BannerAction action) {
         "Switch to Magic Town View",
     };
     if (action == BannerAction::ReturnHome) return "Return to Neighborhood View";
+    if (action == BannerAction::Neighborhoods) return "Choose Neighborhood";
     return FallbackTooltips[static_cast<std::size_t>(TooltipIndex(action))];
 }
 
@@ -233,6 +235,38 @@ OriginalNeighborhoodOverlay::Entry ReadEntry(const Base::Json& json) {
 UIImage ClassicBitmapImage(const GameContent& content, const std::string& path) {
     const SimsBitmap bitmap(content.Read(path));
     return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+}
+
+// Four frames as in the game's button sheets: normal, pressed, under the pointer, disabled.
+UIImage NeighborhoodsButton(CGSize sheet) {
+    const int frame = std::max(16, static_cast<int>(sheet.Width) / 4), height = std::max(16, static_cast<int>(sheet.Height));
+    const int width = frame * 4;
+    Base::Bytes rgba(static_cast<std::size_t>(width) * height * 4);
+    constexpr std::array<std::array<std::uint8_t, 3>, 4> Colors{
+        {{195, 205, 205}, {0, 255, 255}, {255, 255, 255}, {108, 120, 152}}};
+    const int size = std::min(frame, height);
+    for (int state = 0; state < 4; state++) {
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < frame; x++) {
+                const float dx = x + 0.5f - frame * 0.5f, dy = y + 0.5f - height * 0.5f;
+                if (std::hypot(dx, dy) > size * 0.45f) continue;
+                // Three houses: a triangle on a box, the middle one higher.
+                const float u = dx / size, v = dy / size;
+                bool house = false;
+                for (const auto& [cx, cy] : {std::pair{-0.22f, 0.08f}, std::pair{0.0f, -0.08f}, std::pair{0.22f, 0.08f}}) {
+                    const float a = std::abs(u - cx), b = v - cy;
+                    house = house || (a < 0.09f && b >= 0 && b < 0.16f) || (b < 0 && b > -0.12f && a < 0.12f + b);
+                }
+                auto* out = &rgba[(static_cast<std::size_t>(y) * width + state * frame + x) * 4];
+                const auto& color = Colors[static_cast<std::size_t>(state)];
+                out[0] = house ? color[0] : 30;
+                out[1] = house ? color[1] : 48;
+                out[2] = house ? color[2] : 112;
+                out[3] = 255;
+            }
+        }
+    }
+    return CreateImage(width, height, rgba);
 }
 
 UIImage TryBannerImage(const GameContent& content, const std::string& path) {
@@ -530,7 +564,12 @@ void OriginalNeighborhoodOverlay::RebuildBannerChrome(const GameContent& content
                                                  : "UIGraphics/NghUI/banner_downtown.bmp");
     bannerButtons_.clear();
     for (const auto action : BannerActions::ActionsForMapMode(mode_))
-        bannerButtons_[action] = ClassicBitmapImage(content, BannerActions::Resource(action, mode_));
+        if (action != BannerAction::Neighborhoods)
+            bannerButtons_[action] = ClassicBitmapImage(content, BannerActions::Resource(action, mode_));
+    // The C# draws the Neighborhoods button from vector art; this one is three houses, in the size of the others.
+    if (mode_ == 1)
+        bannerButtons_[BannerAction::Neighborhoods] =
+            NeighborhoodsButton(bannerButtons_.at(BannerAction::SelectFamily).Size);
 }
 
 // --- hit testing -------------------------------------------------------------------------------------------------
@@ -873,7 +912,8 @@ bool OriginalNeighborhoodOverlay::IsEnabled(BannerAction action) const {
         case BannerAction::Rezone: return true;
         case BannerAction::ImportFamily: return importEnabled_;
         case BannerAction::SelectFamily: return mode_ == 1 || mode_ == 7;
-        case BannerAction::Credits: return mode_ == 1;
+        case BannerAction::Credits:
+        case BannerAction::Neighborhoods: return mode_ == 1;
         case BannerAction::Internet: return mode_ == 1 || mode_ == 2 || mode_ == 3 || mode_ == 5;
         case BannerAction::Downtown:
         case BannerAction::Vacation:

@@ -32,6 +32,8 @@ public:
     bool AcceptsTextInput() const { return dialog_.Kind == 3 && !Submitting && (dialog_.Blocking || inputFocused_); }
     // Typed text, UTF-8.
     void TextInput(std::string_view text);
+    const std::string& EnteredText() const { return text_; }
+    void SetText(std::string text) { text_ = std::move(text); }
 
     void Draw(const UIFrame& frame, std::vector<UIDraw>& draws) override;
     bool Covers(const UIFrame& frame, CGPoint point) const override;

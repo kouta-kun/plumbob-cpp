@@ -1,7 +1,7 @@
 #pragma once
 
 // OriginalNeighborhoodOverlay.cs: the map of the neighborhood or of a destination, its banner and the popups over lots
-// and buttons. Left out: the HD backdrop, vector banner and lot thumbnails, the Mods and Neighborhoods buttons, the
+// and buttons. Left out: the HD backdrop, vector banner and lot thumbnails, the Mods button, the town name, the
 // travel filter (only used when a Sim leaves a lot), Nessie, the cars, the web export and the plugin hooks.
 //
 // Unlike the rest of the interface, it works in canvas pixels, as the C# does.
@@ -33,15 +33,16 @@ enum class BannerAction {
     StudioTown,
     MagicTown,
     ReturnHome,
+    Neighborhoods,
 };
 
 namespace BannerActions {
 
-inline constexpr std::array<BannerAction, 13> AllCases{
+inline constexpr std::array<BannerAction, 14> AllCases{
     BannerAction::SelectFamily, BannerAction::Bulldoze,   BannerAction::Quit,      BannerAction::Internet,
     BannerAction::Credits,      BannerAction::ImportFamily, BannerAction::Downtown, BannerAction::SimsLogo,
     BannerAction::Vacation,     BannerAction::Rezone,     BannerAction::StudioTown, BannerAction::MagicTown,
-    BannerAction::ReturnHome,
+    BannerAction::ReturnHome,   BannerAction::Neighborhoods,
 };
 
 std::vector<BannerAction> ActionsForMapMode(int mode);

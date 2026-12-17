@@ -20,6 +20,7 @@
 #include "SimsSDL/LiveUI.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
+#include "SimsSDL/UI/OriginalSavesOverlay.hpp"
 #include "SimsSDL/UI/OriginalPieOverlay.hpp"
 #include "SimsSDL/UI/OriginalDialogOverlay.hpp"
 
@@ -64,9 +65,9 @@ public:
     bool OnNeighborhoodScreen() const { return neighborhood_ && !localDialog_ && !neighborhoodExport_.valid(); }
     bool DialogUp() const { return localDialog_ || (dialogOverlay_ && !dialogOverlay_->Submitting); }
     // Typed text, for a dialog that asks for some.
-    bool AcceptsText() const { return dialogOverlay_ && dialogOverlay_->AcceptsTextInput(); }
+    bool AcceptsText() const { return TextDialog() && TextDialog()->AcceptsTextInput(); }
     void TextInput(std::string_view text) {
-        if (dialogOverlay_) dialogOverlay_->TextInput(text);
+        if (TextDialog()) TextDialog()->TextInput(text);
     }
     // Saving, loading and leaving (LiveController.Saves.cpp). The options panel and the save screen call these.
     void SaveGame();  // asks, then saves the house
@@ -75,6 +76,8 @@ public:
     void ReturnToNeighborhood(bool saving, std::optional<int> mode = std::nullopt);
     // The question the panel's Neighborhood button asks, which offers to save.
     void OfferReturnToNeighborhood();
+    // The save screen, from the map's Neighborhoods button (LiveController.Neighborhood.cpp).
+    void OpenSavesOverlay();
     // The window is being closed: asks, offering to save a house.
     void ConfirmQuit();
     // Plays another neighborhood (SaveManager lists them).
@@ -181,6 +184,11 @@ private:
     bool OnMap() const { return options_.House == 0; }
     void LoadBaseNeighborhood(int mode);
     void TickNeighborhood();
+    void HandleSavesOverlay(const OriginalSavesOverlay::Action& action);
+    void CloseSavesOverlay();
+    void PresentLocalInput(const std::string& title, const std::string& message, const std::string& initialText,
+                           std::function<void(const std::string&)> submitted);
+    OriginalDialogOverlay* TextDialog() const { return localDialog_ ? localDialog_.get() : dialogOverlay_.get(); }
     void HoverNeighborhood(Base::Vector2 point);
     void ClickNeighborhood(Base::Vector2 point);
     void SelectNeighborhoodHouse(int house);
@@ -284,6 +292,7 @@ private:
     std::optional<std::string> failed_;
 
     std::unique_ptr<OriginalNeighborhoodOverlay> neighborhood_;
+    std::unique_ptr<OriginalSavesOverlay> saves_;
     std::future<std::string> neighborhoodExport_;  // the session directory it wrote
     std::unique_ptr<OriginalDialogOverlay> localDialog_;
     std::vector<std::unique_ptr<OriginalDialogOverlay>> closedDialogs_;
