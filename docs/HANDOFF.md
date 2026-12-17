@@ -10,7 +10,12 @@ Blocks done: 1-13, 15-18, 21 (9 lacks right-click centring on a portrait, panel 
 
 ## Next, in order
 
-1. Block 22 (household creation). Hook: the Add button's `Kind::CreateFamily` case in `HandleFamilyPicker`
+1. Block 22 (household creation), started 2026-12-17. Done: `Core/HouseholdCreation.*` (request, catalog, selection
+   cache, personality steps; tested). Left, in order: `UI/OriginalHouseholdCreationOverlay` (C# 1715 lines), the
+   controller glue (`LiveController.HouseholdAndOutfits.cs`: open on an empty lot with `createHousehold`, catalog and
+   preview requests, submit with `createHousehold`, cancel back to the map or picker), and the Sim picture in
+   `LotRenderer` (C# `AppearancePreview`; `HouseholdAppearancePreview.Load` is not ported). The server side
+   (`createHousehold`, `appearanceCatalog`, `appearancePreview`) already exists. Hook: the Add button's `Kind::CreateFamily` case in `HandleFamilyPicker`
    (LiveController.Neighborhood.cpp), which now shows "not available yet"; the picker should reopen after cancel.
 2. Block 14 (terrain, pools, roofs, foundations: build tools 0, 1 and 10 are greyed out in
    `UI/OriginalBuildOverlay.*`; foundation-side picking is missing).
