@@ -318,6 +318,7 @@ TEST_SUITE("TerrainBrushRequestTests") {
         const int width = scene.LotWidth.value();
         const int height = scene.LotHeight.value();
 
+        const auto initialHeights = *scene.TerrainHeights;  // the server drops older scene files
         const auto send = [&](const ArchitectureCommandRequest& request) {
             auto payload = request.Payload();
             const auto answer = AskScene(bridge, "architecture", payload);
@@ -327,7 +328,7 @@ TEST_SUITE("TerrainBrushRequestTests") {
             return (*s.TerrainHeights)[static_cast<std::size_t>(y * width + x)];
         };
 
-        // Raise one vertex somewhere inside the lot; positions that hold a wall or an object are refused, so try a
+        // Raise one vertex somewhere inside the lot; positions that hold a wall or an object are refused (applied, but nothing changed), so try a
         // few until one is applied.
         bool raised = false;
         GroundTile target;
@@ -342,11 +343,11 @@ TEST_SUITE("TerrainBrushRequestTests") {
                 const auto* result = answer.Response.Find("result");
                 const auto* applied = result ? result->Find("applied") : nullptr;
                 if (applied == nullptr || applied->kind() != Json::Kind::True) continue;
-                INFO(answer.Response.ToString());
+                const auto* changed = result->Find("changed");
+                if (changed == nullptr || changed->TryInt32().value_or(0) < 1) continue;  // refused
                 if (!answer.Scene.empty()) std::tie(scene, pixels) = LotScene::Load(answer.Scene);
                 target = GroundTile(x, y);
-                before = static_cast<std::int16_t>(
-                    (*LotScene::Load(reply.Scene).first.TerrainHeights)[static_cast<std::size_t>(y * width + x)]);
+                before = initialHeights[static_cast<std::size_t>(y * width + x)];
                 raised = true;
             }
         }
