@@ -61,7 +61,12 @@ public:
     bool IsZoomInterpolating() const { return visualZoomFactor_ != Factor(zoom_); }
 
     // Points are in pixels of a canvas of the given size.
+    std::optional<FloorTileHit> FloorHitAt(Base::Vector2 point, Base::Vector2 canvas) const;
     std::optional<GroundTile> GroundTileAt(Base::Vector2 point, Base::Vector2 canvas) const;
+    // The corner of the tiles nearest the point; the wall one prefers the end of a foundation edge (not ported).
+    std::optional<LotVertex> LotVertexAt(Base::Vector2 point, Base::Vector2 canvas) const;
+    std::optional<LotVertex> WallVertexAt(Base::Vector2 point, Base::Vector2 canvas) const;
+    int ViewLevel() const { return scene_ ? scene_->SelectedLevel() : 1; }
     std::optional<int> ObjectAt(Base::Vector2 point, Base::Vector2 canvas);
     std::optional<LotScene::WallSide> WallAt(Base::Vector2 point, Base::Vector2 canvas);
     // Where a place on the lot, in tiles, is shown.
@@ -85,6 +90,10 @@ public:
     // The footprint and ghost of a previewObject answer; null takes them away.
     void UpdatePlacement(const PlacementPreview* preview);
     std::optional<bool> PlacementIsValid() const { return placementIsValid_; }
+    // The wall or floor being dragged; null takes it away. A floor with a texture file shows the floor itself.
+    void UpdateWallBrush(const std::optional<WallBrushSelection>& line);
+    void UpdateFloorBrush(const std::optional<FloorBrushSelection>& rectangle, bool deleting = false,
+                          const std::optional<std::string>& textureFile = std::nullopt);
     void UpdateBuildCursor(std::optional<PlacementPreview::GhostData> ghost);
     bool HasBuildCursor() const { return buildCursor_.Data.has_value(); }
     void UpdateWallPaintPreview(std::optional<PlacementPreview::GhostData> ghost);
@@ -128,6 +137,9 @@ private:
     }
     void EncodePlacementTail(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command, Base::Vector2 canvas,
                              const SceneViewport& viewport, SDL_GPUSampleCount sampleCount);
+
+    // Shows a footprint of flat colour (the brushes) and nothing of what was placed.
+    void SetBrushVertices(std::vector<TerrainVertex> vertices);
 
     void EvictIdleUiTextures();
     // Fills the overlay's instance buffer and its runs; null when there is nothing to draw.
@@ -208,6 +220,10 @@ private:
     std::vector<OverlayRun> overlayRuns_;
 
     GPUBufferPtr placementBuffer_, upperPlacementBuffer_;
+    // The floor brush's picture.
+    GPUBufferPtr floorBrushBuffer_;
+    GPUTexturePtr floorBrushTexture_;
+    std::string floorBrushTextureKey_;
     std::optional<bool> placementIsValid_;
     Ghost placementGhost_, buildCursor_, wallPaint_;
     std::map<WallKey, std::size_t> wallPaintByWall_;  // sprite of the wall paint preview's scene

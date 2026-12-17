@@ -330,10 +330,30 @@ const PickMask& LotRenderer::Mask(int texture) {
     return maskCache_.emplace(info.File, std::move(mask)).first->second;
 }
 
-std::optional<GroundTile> LotRenderer::GroundTileAt(Base::Vector2 point, Base::Vector2 canvas) const {
+std::optional<FloorTileHit> LotRenderer::FloorHitAt(Base::Vector2 point, Base::Vector2 canvas) const {
     const auto viewport = Viewport(canvas);
     if (!viewport || point.X < 0 || point.Y < 0 || point.X >= canvas.X || point.Y >= canvas.Y) return std::nullopt;
-    return PickGroundTile(*scene_, (point - viewport->Origin) / viewport->Scale);
+    // The picker keeps a pointer to the scene, so it is made for each use rather than kept.
+    const auto picker = GroundTilePicker::Create(*scene_);
+    if (!picker) return std::nullopt;
+    return picker->Hit((point - viewport->Origin) / viewport->Scale);
+}
+
+std::optional<GroundTile> LotRenderer::GroundTileAt(Base::Vector2 point, Base::Vector2 canvas) const {
+    const auto hit = FloorHitAt(point, canvas);
+    return hit ? std::optional<GroundTile>(hit->Tile) : std::nullopt;
+}
+
+std::optional<LotVertex> LotRenderer::LotVertexAt(Base::Vector2 point, Base::Vector2 canvas) const {
+    const auto viewport = Viewport(canvas);
+    if (!viewport || point.X < 0 || point.Y < 0 || point.X >= canvas.X || point.Y >= canvas.Y) return std::nullopt;
+    const auto picker = LotVertexPicker::Create(*scene_);
+    if (!picker) return std::nullopt;
+    return picker->Vertex((point - viewport->Origin) / viewport->Scale);
+}
+
+std::optional<LotVertex> LotRenderer::WallVertexAt(Base::Vector2 point, Base::Vector2 canvas) const {
+    return LotVertexAt(point, canvas);
 }
 
 std::optional<int> LotRenderer::ObjectAt(Base::Vector2 point, Base::Vector2 canvas) {

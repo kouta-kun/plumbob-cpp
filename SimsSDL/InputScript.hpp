@@ -2,7 +2,7 @@
 
 // InputScript.cs: one command a line, run a frame at a time. So far wait, waitfor (scene, menu, catalog, placement,
 // placement valid, cursor), zoom, key, pan, move, moveground, centerground, click, drag, press, dragmove, rightclick, rightclicksim,
-// rightdrag, choose, waitfor (neighborhood, dialog, nodialog), control, controls, hover, catalogitem, clickobject, ui, shot and quit. buildcursor x y [graphic]
+// rightdrag, choose, waitfor (neighborhood, dialog, nodialog), control, controls, hover, catalogitem, clickobject, ui, shot and quit. hold ctrl|shift|alt|none, buildcursor x y [graphic]
 // is this client's own: the C# client gets its build cursor from the build panel.
 #include <optional>
 #include <string>

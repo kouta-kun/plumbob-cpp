@@ -146,6 +146,17 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
 
     // The second story's grid and the foundations' go in among the sprites, once, or else last.
     bool drewLevel2Grid = false, drewFoundationGrid = false;
+    bool drewFloorBrush = false;
+    const auto drawFloorBrush = [&] {
+        if (!ShowsPlacement || drewFloorBrush || !floorBrushBuffer_ || !floorBrushTexture_) return;
+        drewFloorBrush = true;
+        bind(GPUContext::Program::Surface, GPUContext::DepthMode::Flat);
+        bindTexture(*floorBrushTexture_, artSampler);
+        bindVertices(*floorBrushBuffer_);
+        Quad transform(lotTransform, canvas);
+        transform.Tint = {1.0f, 1.0f, 1.0f, 1.0f};
+        draw(transform, static_cast<std::uint32_t>(floorBrushBuffer_->Count));
+    };
     const auto drawLevel2Grid = [&] {
         if (drewLevel2Grid || scene.SelectedLevel() < 2) return;
         drewLevel2Grid = true;
@@ -381,6 +392,7 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
             const int elevation = LotScene::Elevation(level), viewed = LotScene::Elevation(scene.SelectedLevel());
             if (!buriedPhase && (elevation >= viewed || (elevation == viewed - 1 && layer >= 2))) drawLevel2Grid();
             if (!buriedPhase && (level > 1 || layer >= 1)) drawFoundationGrid();
+            if (!buriedPhase && (elevation > viewed || (elevation == viewed && layer >= 1))) drawFloorBrush();
 
             if (!buriedPhase && layer >= 1 && lastShadowLevel < level) {
                 lastShadowLevel = level;
@@ -452,6 +464,7 @@ void LotRenderer::EncodeLot(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* comma
     if (!drewSurroundingsSprites) drawAllDecorations();
     drawLevel2Grid();
     drawFoundationGrid();
+    drawFloorBrush();
 
     EncodeTranslucentAvatars(pass, command, canvas, *viewport, sampleCount);
     EncodePlacementTail(pass, command, canvas, *viewport, sampleCount);

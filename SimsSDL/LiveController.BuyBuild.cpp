@@ -1,12 +1,14 @@
 // LiveController.BuyBuild.cs and the parts of the other LiveController files that place objects: buy and build mode,
-// the held object's preview, buying, moving, selling and the build cursor. The build catalog, the brushes and plugin
-// catalog tabs are not ported.
+// the held object's preview, buying, moving, selling, the build cursor, and the build tools for walls, floors and
+// wallpaper. Terrain, pools, roofs, foundations and plugin catalog tabs are not ported.
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 
 #include "Base/File.hpp"
+#include "SimsSDL/Core/WallpaperBrush.hpp"
 #include "SimsSDL/LiveController.hpp"
 
 namespace SimsSDL {
@@ -80,18 +82,32 @@ void LiveController::ActivateBuildMode() {
     EnterEditingMode(false, false);
     if (!ui_.BuildMode) return;
     pendingCatalog_.clear();
+    pendingBuildCatalog_.clear();
     ui_.Buy().ClearPage();
+    ui_.Build().ChangeKind(BuildCatalogPage::CatalogKind::Floor);
+    RequestBuildCatalog(0);
 }
 
 void LiveController::LeaveEditingMode() {
     DismissMenu();
     CancelHeldEditSelection();
     ClearBuildCursor();
+    wallStroke_.reset();
+    floorStroke_.reset();
+    wallpaperStroke_.reset();
+    wallBrush_.reset();
+    FinishWallScaffold(false);
+    ClearFloorBrush();
+    renderer_.UpdateWallBrush(std::nullopt);
+    ShowBuildRefusal(std::nullopt);
     ui_.BuyMode = false;
     ui_.BuildMode = false;
     ui_.PanelMinimized = false;
     pendingCatalog_.clear();
+    pendingBuildCatalog_.clear();
     ui_.Buy().ClearPage();
+    ui_.Build().Clear();
+    ui_.Build().ClearHover();
     ui_.Buy().Hover(std::nullopt);
     ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
     ui_.CatalogPopup().ShowPlacementError(std::nullopt);
@@ -135,9 +151,119 @@ void LiveController::RequestCatalog(int offset) {
     pendingCatalog_ = bridge_.Send("catalogPage", std::move(parameters));
 }
 
+const char* BuildCatalogKindRawValue(BuildCatalogPage::CatalogKind kind) {
+    using Kind = BuildCatalogPage::CatalogKind;
+    switch (kind) {
+        case Kind::Floor: return "floor";
+        case Kind::Wall: return "wall";
+        case Kind::WallStyle: return "wallStyle";
+        case Kind::Water: return "water";
+        case Kind::Roof: return "roof";
+        case Kind::Foundation: return "foundation";
+    }
+    return "floor";
+}
+
+void LiveController::RequestBuildCatalog(int offset) {
+    const int count = OriginalBuildLayout::Capacity(MenuFrame().Logical());
+    const auto& build = ui_.Build();
+    if (const auto tool = build.ObjectTool(); tool && OriginalBuildObjectToolExtensions::Category(*tool)) {
+        pendingBuildCatalog_ = bridge_.Send(
+            "catalogPage", Base::Json::Object({{"category", *OriginalBuildObjectToolExtensions::Category(*tool)},
+                                               {"offset", offset},
+                                               {"count", count}}));
+    } else {
+        pendingBuildCatalog_ = bridge_.Send(
+            "buildCatalogPage",
+            Base::Json::Object({{"kind", BuildCatalogKindRawValue(build.Kind())}, {"offset", offset}, {"count", count}}));
+    }
+}
+
+// A press on the build panel: a tool, a page, a pattern or an object to hold.
+void LiveController::PressBuildPanel(CGPoint point, CGSize canvas) {
+    auto& build = ui_.Build();
+    const auto action = build.ActionAt(point, canvas);
+    if (!action) return;
+    using Kind = OriginalBuildOverlay::Action::Kind;
+    switch (action->What) {
+        case Kind::Page: RequestBuildCatalog(action->Offset); break;
+        case Kind::Select:
+            CancelHeldEditSelection();
+            build.Choose(action->Id);
+            if (pointer_) UpdateBuildPreview(*pointer_);
+            break;
+        case Kind::SelectObject:
+            ClearBuildCursor();
+            ClearFloorBrush();
+            if (!HoldBuildObject(action->Guid)) break;
+            bridge_.Send("cursorObjectCreated");
+            break;
+        case Kind::Kind: {
+            DismissMenu();
+            CancelHeldEditSelection();
+            ClearBuildCursor();
+            wallpaperStroke_.reset();
+            ClearFloorBrush();
+            // Roofs are not shown while building walls and floors.
+            if (RoofsVisible()) {
+                pending_.Roofs = false;
+                SendView("roofs", Base::Json::Object({{"visible", false}, {"doorWindowTool", false}}));
+            }
+            build.ChangeKind(action->Catalog);
+            RequestBuildCatalog(0);
+            break;
+        }
+        case Kind::ObjectTool: {
+            const auto tool = action->Tool;
+            DismissMenu();
+            CancelHeldEditSelection();
+            const bool doorWindow = tool == OriginalBuildObjectTool::Door || tool == OriginalBuildObjectTool::Window;
+            const bool category = OriginalBuildObjectToolExtensions::Category(tool).has_value();
+            if (doorWindow && RoofsVisible()) {
+                pending_.Roofs = false;
+                pending_.WallMode = "up";
+                SendView("walls", Base::Json::Object({{"mode", "up"}, {"doorWindowTool", true}}));
+            } else if (doorWindow) {
+                bridge_.Send("view", Base::Json::Object({{"editing", true}, {"doorWindowTool", true}}));
+            } else if (tool == OriginalBuildObjectTool::Plants && ViewLevel() != 1) {
+                SelectStory(1);
+            } else if (tool == OriginalBuildObjectTool::Stairs && renderer_.Scene() &&
+                       renderer_.Scene()->Stories.value_or(2) > 1 && (ViewLevel() < 2 || RoofsVisible())) {
+                SelectStory(std::max(2, ViewLevel()));
+            } else if (!category) {
+                if (RoofsVisible()) {
+                    pending_.Roofs = false;
+                    SendView("roofs", Base::Json::Object({{"visible", false},
+                                                          {"doorWindowTool", false},
+                                                          {"wallpaperTool", false}}));
+                } else {
+                    bridge_.Send("view", Base::Json::Object({{"editing", true},
+                                                             {"doorWindowTool", false},
+                                                             {"wallpaperTool", false}}));
+                }
+            }
+            build.ChangeObjectTool(tool);
+            ui_.Buy().ClearCategory(OriginalBuildObjectToolExtensions::Category(tool).value_or(0));
+            pendingBuildCatalog_.clear();
+            if (category) RequestBuildCatalog(0);
+            break;
+        }
+        case Kind::History: {
+            const auto* state = ui_.Gameplay().State();
+            if (!(action->Undo ? state && state->CanUndo.value_or(false) : state && state->CanRedo.value_or(false))) break;
+            DismissMenu();
+            const auto selected = build.Selected();
+            if (selected) build.Choose(*selected);
+            bridge_.Send(action->Undo ? "undo" : "redo");
+            break;
+        }
+    }
+}
+
 void LiveController::PressModePanel(CGPoint point, CGSize canvas) {
     if (blockingDialog_) return;
     if (ui_.ShowsDisposePanel() && LiveUI::DisposePanelRect(canvas).Contains(point)) return SellHeldObject();
+    if (ui_.BuildMode && !(ui_.ShowsDisposePanel() && point.X >= 220)) return PressBuildPanel(point, canvas);
     if (!ui_.BuyMode || (ui_.ShowsDisposePanel() && point.X >= 220)) return;
     auto& buy = ui_.Buy();
     const auto action = buy.ActionAt(point, canvas);
@@ -166,6 +292,23 @@ void LiveController::PressModePanel(CGPoint point, CGSize canvas) {
 
 // The tooltip and the card of what the pointer is on in the catalog.
 void LiveController::HoverCatalog(CGPoint point, CGSize canvas, bool suppress) {
+    if (ui_.BuildMode) {
+        auto& build = ui_.Build();
+        const bool overDispose = ui_.ShowsDisposePanel() && LiveUI::DisposePanelRect(canvas).Contains(point);
+        const bool here = !suppress && !overDispose;
+        build.Hover(here ? std::optional(point) : std::nullopt);
+        const auto* state = ui_.Gameplay().State();
+        if (here)
+            if (const auto tip = build.ToolTipAt(point, canvas, state && state->CanUndo.value_or(false),
+                                                 state && state->CanRedo.value_or(false)))
+                ui_.Gameplay().SetHoveredPeopleTip(OriginalGameplayOverlay::TipAnchor{tip->first, tip->second});
+        const auto popup = here ? build.PopupAt(point, canvas) : std::nullopt;
+        if (popup)
+            ui_.CatalogPopup().Hover(popup->Item, ui_.CurrentUptime(), popup->Icon, popup->AnchorMidX);
+        else
+            ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
+        return;
+    }
     auto& buy = ui_.Buy();
     const bool overDispose = ui_.ShowsDisposePanel() && LiveUI::DisposePanelRect(canvas).Contains(point);
     const bool here = ui_.BuyMode && !suppress && !overDispose;
@@ -227,8 +370,74 @@ void LiveController::DeleteOrCancelHeldObject() {
         CancelHeldEditSelection();
 }
 
+// What is chosen decides whether a click works on objects or on the architecture.
 bool LiveController::ObjectEditing() const {
-    return ui_.BuyMode || (ui_.BuildMode && selection_.Target());
+    if (ui_.BuyMode) return true;
+    if (!ui_.BuildMode) return false;
+    const auto& build = ui_.Build();
+    return build.ObjectTool() || build.SelectedObjectGUID() || selection_.Target() ||
+           (!build.Selected() && (build.Kind() == BuildCatalogPage::CatalogKind::WallStyle ||
+                                  build.Kind() == BuildCatalogPage::CatalogKind::Water));
+}
+
+bool LiveController::BuildToolsReady() const {
+    return ui_.BuildMode && !ui_.Build().ObjectTool() && !ui_.Build().SelectedObjectGUID() && !selection_.Target() &&
+           speed_ == 0 && !blockingDialog_;
+}
+
+bool LiveController::WallpaperToolActive() const {
+    return BuildToolsReady() && ui_.Build().Kind() == BuildCatalogPage::CatalogKind::Wall;
+}
+
+std::optional<GroundTile> LiveController::CutawayTileAt(Base::Vector2 point) {
+    if (WallpaperToolActive()) {
+        const auto wall = renderer_.WallAt(point, canvas_);
+        if (wall && wall->EdgeBit() && wall->Level == ViewLevel()) {
+            if (const auto* scene = renderer_.Scene()) {
+                const auto [x, y] = WallpaperBrush::ViewerSideTile(wall->X, wall->Y, *wall->EdgeBit(), *scene);
+                return GroundTile(x, y);
+            }
+            return GroundTile(wall->X, wall->Y);
+        }
+    }
+    return renderer_.GroundTileAt(point, canvas_);
+}
+
+bool LiveController::CanEditBuildObject(const EditableLotObject& object) const {
+    if (!ui_.BuildMode) return true;
+    const auto& build = ui_.Build();
+    if (const auto tool = build.ObjectTool())
+        return *tool == OriginalBuildObjectTool::Hand ||
+               object.CatalogCategory == OriginalBuildObjectToolExtensions::Category(*tool);
+    switch (build.Kind()) {
+        case BuildCatalogPage::CatalogKind::WallStyle: return object.CatalogCategory == 13;
+        case BuildCatalogPage::CatalogKind::Water: return object.CatalogCategory == 14;
+        default: return false;
+    }
+}
+
+std::optional<std::pair<int, int>> LiveController::CatalogItemInfo(std::uint32_t guid) const {
+    if (const auto* item = ui_.Buy().Item(guid)) return std::pair{item->Price, item->Category};
+    const auto& build = ui_.Build();
+    if (const auto& page = build.ObjectPage())
+        for (const auto& item : page->Items)
+            if (item.Guid == guid) return std::pair{item.Price, item.Category};
+    if (const auto& page = build.Page())
+        for (const auto& item : page->Items)
+            if (item.Guid == guid) return std::pair{item.Price, 13};
+    return std::nullopt;
+}
+
+// The Choose of LiveUI.ChooseCatalogObject for a build page.
+bool LiveController::HoldBuildObject(std::uint32_t guid) {
+    auto& build = ui_.Build();
+    build.ChooseObject(guid);
+    if (build.SelectedObjectGUID() != guid) return false;
+    CancelHeldEditSelection();
+    build.ChooseObject(guid);
+    selection_.ChooseCatalog(guid);
+    if (pointer_) UpdatePlacement(*pointer_);
+    return true;
 }
 
 // Called every frame, after the messages.
@@ -239,10 +448,22 @@ void LiveController::UpdateEditing() {
     renderer_.ShowsGhost = ObjectEditing();
     renderer_.ShowsBuildCursor = ui_.BuildMode && !ObjectEditing() && desiredBuildCursor_.has_value();
     // Follows what moves under a still pointer: the camera, the scene and the held object's direction.
-    if (placementAnchor_)
+    if (placementAnchor_) {
         UpdatePlacement(placementAnchor_->first);
-    else if (pointer_)
+    } else if (pointer_) {
+        // The build tools' preview is made again only when the pointer, the scene or the tool has changed.
+        if (ui_.BuildMode && !ObjectEditing()) {
+            const auto& build = ui_.Build();
+            const auto key = std::tuple{pointer_->X, pointer_->Y, sceneRevision_,
+                                        static_cast<int>(build.Kind()) * 1000 + build.Selected().value_or(0),
+                                        (ShiftHeld() ? 1 : 0) + (DeleteHeld() ? 2 : 0) + (wallStroke_ ? 4 : 0)};
+            if (builtPreviewFor_ == key) return;
+            builtPreviewFor_ = key;
+        } else {
+            builtPreviewFor_.reset();
+        }
         UpdatePlacement(*pointer_);
+    }
 }
 
 // What a state says about what can be edited.
@@ -315,6 +536,29 @@ void LiveController::EditingResponse(const Base::Json& message) {
             const auto* preview = result ? result->Find("preview") : nullptr;
             if (preview && preview->IsObject() && ui_.DisposePanel && ui_.DisposePanel->ObjectID == object)
                 ui_.DisposePanel->Preview = LoadDisposePreview(*preview, renderer_.SceneRoot());
+        } else if (id == pendingBuildCatalog_) {
+            pendingBuildCatalog_.clear();
+            if (result && ui_.BuildMode && renderer_.Scene()) {
+                auto& build = ui_.Build();
+                if (result->Find("category")) {
+                    auto page = BuyCatalogPage::FromJson(*result);
+                    const auto tool = build.ObjectTool();
+                    if (tool && OriginalBuildObjectToolExtensions::Category(*tool) == page.Category) {
+                        build.UpdateObjects(page, renderer_.SceneRoot());
+                        ui_.Buy().Update(std::move(page), renderer_.SceneRoot(), true);
+                    }
+                } else {
+                    build.Update(BuildCatalogPage::FromJson(*result), renderer_.SceneRoot());
+                }
+                if (pointer_) Hover(*pointer_);
+            }
+        } else if (wallScaffoldRequest_ && id == *wallScaffoldRequest_) {
+            WallScaffoldAnswered(message);
+        } else if (pendingArchitecture_.erase(id) > 0) {
+            if (Flag(message, "ok")) {
+                const auto text = BuildRefusalText(result);
+                if (!text.empty()) ShowBuildRefusal(text);
+            }
         } else if (id == pendingCatalog_) {
             pendingCatalog_.clear();
             if (result && ui_.BuyMode && renderer_.Scene()) {
@@ -363,6 +607,8 @@ void LiveController::EditingResponse(const Base::Json& message) {
 // --- the held object ---------------------------------------------------------------------------------------------
 
 bool LiveController::OverPanelControls(Base::Vector2 point) {
+    // A stroke goes on over the panel.
+    if (floorStroke_ || wallStroke_) return false;
     return ((ui_.BuyMode || ui_.BuildMode) && point.Y >= canvas_.Y - 150.0f * Scale()) ||
            ui_.Layers.Covers({point.X, point.Y});
 }
@@ -373,8 +619,8 @@ std::optional<std::pair<GroundTile, std::optional<int>>> LiveController::Resolve
     const auto category = target.PlacedObject ? target.PlacedObject->CatalogCategory : std::nullopt;
     bool portal = category == 8 || category == 9 || category == 12;
     if (!target.IsPlaced)
-        if (const auto* item = ui_.Buy().Item(target.CatalogGuid))
-            portal = item->Category == 8 || item->Category == 9 || item->Category == 12;
+        if (const auto info = CatalogItemInfo(target.CatalogGuid))
+            portal = info->second == 8 || info->second == 9 || info->second == 12;
     if (portal) {
         if (const auto wall = renderer_.WallAt(point, canvas_);
             wall && wall->Level == ViewLevel() && !wall->Edge && wall->Direction >= 0 && wall->Direction <= 3)
@@ -386,14 +632,17 @@ std::optional<std::pair<GroundTile, std::optional<int>>> LiveController::Resolve
 }
 
 void LiveController::UpdatePlacement(Base::Vector2 point) {
+    if (ui_.BuildMode && !ObjectEditing()) return UpdateBuildPreview(point);
     const auto& target = selection_.Target();
     const auto resolved = target ? ResolvePlacementTarget(point, *target) : std::nullopt;
 
     // The error of an unaffordable item stays while it is over the lot.
-    const auto* item = target && target->IsCatalog() ? ui_.Buy().Item(target->CatalogGuid) : nullptr;
+    const auto info = target && target->IsCatalog() ? CatalogItemInfo(target->CatalogGuid) : std::nullopt;
     const auto* state = ui_.Gameplay().State();
     const int budget = state ? state->Budget.value_or(0) : 0;
-    if (!item || item->Price <= budget || !resolved) ui_.CatalogPopup().ShowPlacementError(std::nullopt);
+    const bool toolRefusalShown = buildRefusalPoint_ && BuildToolsReady();
+    if (!toolRefusalShown && (!info || info->first <= budget || !resolved))
+        ui_.CatalogPopup().ShowPlacementError(std::nullopt);
 
     const auto clear = [&] {
         if (desiredPlacement_) renderer_.UpdatePlacement(nullptr);
@@ -484,8 +733,13 @@ void LiveController::RotateHeld(int steps) {
 }
 
 bool LiveController::CancelHeldEditSelection() {
-    if (!selection_.Target()) return false;
+    const auto& build = ui_.Build();
+    const bool hasBuildObject = ui_.BuildMode && build.SelectedObjectGUID();
+    const bool hasBuildPattern =
+        ui_.BuildMode && build.Selected() && build.Kind() != BuildCatalogPage::CatalogKind::Roof;
+    if (!selection_.Target() && !hasBuildObject && !hasBuildPattern) return false;
     placementAnchor_.reset();
+    if (hasBuildObject || hasBuildPattern) ui_.Build().CancelSelection();
     selection_.Cancel();
     ui_.CatalogSelected.reset();
     SyncDisposePanel();
@@ -494,12 +748,26 @@ bool LiveController::CancelHeldEditSelection() {
     desiredPlacement_.reset();
     checkedPlacement_.reset();
     snappedPlacementDirection_.reset();
+    ClearBuildCursor();
+    ClearFloorBrush();
+    if (ui_.BuildMode && pointer_) UpdateBuildPreview(*pointer_);
     return true;
 }
 
 // A press in buy or build mode: a held object can be turned by dragging; with none, one on the lot is picked up.
 void LiveController::EditingPress(Base::Vector2 point) {
-    if (!ObjectEditing() || speed_ != 0 || blockingDialog_ || OverPanelControls(point)) return;
+    if (speed_ != 0 || blockingDialog_ || OverPanelControls(point)) return;
+    if (ui_.BuildMode) {
+        const bool deleting = DeleteHeld(), shift = ShiftHeld();
+        if (deleting && DeleteBuildObject(point)) return;
+        // A held object is turned by dragging, as in buy mode (below).
+        if (!selection_.Target()) {
+            if ((shift && FillRoom(point, deleting)) || StartWallStroke(point, shift, deleting) ||
+                StartWallpaperStroke(point, deleting) || StartFloorStroke(point, deleting))
+                return;
+        }
+    }
+    if (!ObjectEditing()) return;
     if (selection_.Target()) {
         if (const auto tile = renderer_.GroundTileAt(point, canvas_)) placementAnchor_ = std::pair{point, *tile};
         return;
@@ -508,14 +776,25 @@ void LiveController::EditingPress(Base::Vector2 point) {
 }
 
 void LiveController::EditingDrag(Base::Vector2 point) {
-    if (!placementAnchor_) return;
+    if (!placementAnchor_) {
+        if (ui_.BuildMode) {
+            UpdateWallpaperStroke(point);
+            UpdateBuildPreview(point);
+        }
+        return;
+    }
     const auto& [anchor, from] = *placementAnchor_;
     if (const auto tile = renderer_.GroundTileAt(point, canvas_)) selection_.Face(tile->X - from.X, tile->Y - from.Y);
     UpdatePlacement(anchor);
 }
 
 void LiveController::EditingRelease(Base::Vector2 point) {
-    if (!placementAnchor_) return;
+    if (!placementAnchor_) {
+        FinishWallStroke(point);
+        FinishWallpaperStroke();
+        FinishFloorStroke(point);
+        return;
+    }
     const auto anchor = placementAnchor_->first;
     placementAnchor_.reset();
     EditObject(anchor);
@@ -535,9 +814,9 @@ void LiveController::EditObject(Base::Vector2 point) {
                                               {"level", held->Level},
                                               {"direction", held->Direction}});
         if (!target->IsPlaced) {
-            const auto* item = ui_.Buy().Item(target->CatalogGuid);
+            const auto info = CatalogItemInfo(target->CatalogGuid);
             const auto* state = ui_.Gameplay().State();
-            if (item && item->Price <= (state ? state->Budget.value_or(0) : 0)) {
+            if (info && info->first <= (state ? state->Budget.value_or(0) : 0)) {
                 parameters.Set("guid", target->CatalogGuid);
                 bridge_.Send("buyObject", std::move(parameters));
             } else {
@@ -557,7 +836,7 @@ void LiveController::EditObject(Base::Vector2 point) {
         const bool here = object.Level == ViewLevel() ||
                           (object.MultiTileMasterID.value_or(0) != 0 &&
                            (object.CatalogCategory == 10 || object.CatalogCategory == 12));
-        if (object.Id != *id || !here) continue;
+        if (object.Id != *id || !here || !CanEditBuildObject(object)) continue;
         selection_.ChooseObject(object);
         SyncDisposePanel(object.Movable);
         return;
@@ -598,9 +877,421 @@ void LiveController::RequestBuildCursor() {
 void LiveController::ClearBuildCursor() {
     desiredBuildCursor_.reset();
     checkedBuildCursor_.reset();
+    lastWallpaperCursorDirection_.reset();
     renderer_.BuildCursorTip.reset();
     renderer_.UpdateBuildCursor(std::nullopt);
     renderer_.UpdateWallPaintPreview(std::nullopt);
+}
+
+// --- the build tools ---------------------------------------------------------------------------------------------
+
+bool LiveController::ShiftHeld() const { return (SDL_GetModState() & SDL_KMOD_SHIFT) != 0 || ScriptShiftModifier; }
+
+bool LiveController::DeleteHeld() const {
+    return (SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_CTRL)) != 0 || ScriptDeleteModifier;
+}
+
+void LiveController::RefuseBuild() {
+    // The game's error sound is not played here; the refusals are shown as text.
+    lastBuildRefusal_ = SDL_GetTicks();
+}
+
+void LiveController::SendArchitecture(Base::Json parameters) {
+    pendingArchitecture_.insert(bridge_.Send("architecture", std::move(parameters)));
+}
+
+void LiveController::ClearFloorBrush() {
+    if (!floorBrush_) return;
+    floorBrush_.reset();
+    floorBrushDeleting_ = false;
+    floorBrushTexture_.reset();
+    renderer_.UpdateFloorBrush(std::nullopt);
+}
+
+// A click on an object that the tool at hand deals with sells it.
+bool LiveController::DeleteBuildObject(Base::Vector2 point) {
+    const auto& build = ui_.Build();
+    if (!ui_.BuildMode ||
+        !(build.ObjectTool() || build.Kind() == BuildCatalogPage::CatalogKind::WallStyle ||
+          build.Kind() == BuildCatalogPage::CatalogKind::Water) ||
+        speed_ != 0 || blockingDialog_ || OverPanelControls(point))
+        return false;
+    const auto id = renderer_.ObjectAt(point, canvas_);
+    if (!id) return false;
+    for (const auto& object : editableObjects_) {
+        if (object.Id != *id) continue;
+        const bool here = object.Level == ViewLevel() ||
+                          (object.MultiTileMasterID.value_or(0) != 0 &&
+                           (object.CatalogCategory == 10 || object.CatalogCategory == 12));
+        if (!here || !CanEditBuildObject(object)) return false;
+        if (!object.Sellable) return true;
+        bridge_.Send("sellObject", Base::Json::Object({{"objectID", object.Id}}));
+        return true;
+    }
+    return false;
+}
+
+std::optional<FloorTileHit> LiveController::FloorHit(Base::Vector2 point) {
+    if (OverPanelControls(point)) return std::nullopt;
+    return renderer_.FloorHitAt(point, canvas_);
+}
+
+// A room is filled with the pattern in one click.
+bool LiveController::FillRoom(Base::Vector2 point, bool removing) {
+    const auto& build = ui_.Build();
+    if (!BuildToolsReady() || !(removing || build.SelectedItem()) || OverPanelControls(point)) return false;
+    const auto hit = renderer_.FloorHitAt(point, canvas_);
+    const auto* chosen = build.SelectedItem();
+    const auto fill = BuildRoomFill::Create(build.Kind(), chosen ? chosen->Id : 0,
+                                            hit ? std::optional(hit->Tile) : std::nullopt,
+                                            renderer_.WallAt(point, canvas_), hit ? hit->Half : 0, removing, ViewLevel());
+    if (!fill) return false;
+    floorStroke_.reset();
+    ClearFloorBrush();
+    SendArchitecture(Base::Json::Object({{"command", fill->Command},
+                                         {"x", fill->X},
+                                         {"y", fill->Y},
+                                         {"level", fill->Level},
+                                         {"x2", 0},
+                                         {"y2", 0},
+                                         {"pattern", static_cast<int>(fill->Pattern)},
+                                         {"style", 0},
+                                         {"half", fill->Half}}));
+    return true;
+}
+
+void LiveController::UpdateBuildPreview(Base::Vector2 point) {
+    if (!wallStroke_ && !floorStroke_) DismissBuildRefusal();
+    if (ObjectEditing()) return UpdatePlacement(point);
+    switch (ui_.Build().Kind()) {
+        case BuildCatalogPage::CatalogKind::WallStyle: UpdateWallPreview(point); break;
+        case BuildCatalogPage::CatalogKind::Wall:
+            ClearFloorBrush();
+            UpdateBuildCursor(point);
+            break;
+        case BuildCatalogPage::CatalogKind::Floor:
+            ClearBuildCursor();
+            UpdateFloorPreview(point);
+            break;
+        default: ClearBuildCursor(); break;  // water, roofs and foundations are later blocks
+    }
+}
+
+// The pattern brush beside a wall, or the wall tool's cursor at a corner.
+void LiveController::UpdateBuildCursor(Base::Vector2 point) {
+    const auto& build = ui_.Build();
+    const bool deleting = DeleteHeld();
+    if (BuildToolsReady() && !OverPanelControls(point) && build.Kind() == BuildCatalogPage::CatalogKind::Wall &&
+        (deleting || build.SelectedItem())) {
+        const auto wall = [&]() -> std::optional<LotScene::WallSide> {
+            const auto found = renderer_.WallAt(point, canvas_);
+            return found && found->EdgeBit() ? found : std::nullopt;
+        }();
+        const auto hitTile = [&]() -> std::optional<GroundTile> {
+            const auto hit = FloorHit(point);
+            return hit ? std::optional(hit->Tile) : std::nullopt;
+        }();
+        renderer_.BuildCursorTip = point;
+        int tileX = 0, tileY = 0, level = 1;
+        std::optional<WallpaperBrush::Anchor> anchor;
+        if (wall) {
+            tileX = wall->X;
+            tileY = wall->Y;
+            level = wall->Level;
+            anchor = WallpaperBrush::OnWall(*wall->EdgeBit(), wall->Side.value_or(0));
+        } else if (hitTile) {
+            tileX = hitTile->X;
+            tileY = hitTile->Y;
+            level = ViewLevel();
+        } else {
+            return ClearBuildCursor();
+        }
+        const std::optional<std::uint16_t> pattern =
+            wall ? std::optional<std::uint16_t>(deleting ? std::uint16_t{0} : build.SelectedItem()->Id) : std::nullopt;
+        const auto* scene = renderer_.Scene();
+        const int orientation = scene ? static_cast<int>(scene->Camera()) : 0;
+        int direction;
+        const auto leans = anchor && scene ? WallpaperBrush::LeansLeft(*anchor, tileX, tileY, *scene) : std::nullopt;
+        if (leans) {
+            direction = WallpaperBrush::Direction(*leans, orientation);
+            lastWallpaperCursorDirection_ = direction;
+        } else {
+            direction = lastWallpaperCursorDirection_.value_or(1 << (((4 - orientation) % 4) * 2));
+        }
+        BuildCursorKey key;
+        key.Guid = 0x439u;
+        key.Graphic = 2;
+        key.X = tileX;
+        key.Y = tileY;
+        key.Level = level;
+        key.Direction = direction;
+        key.Centered = true;
+        key.Pattern = pattern;
+        key.WallDirection = wall ? wall->Direction : 0;
+        key.WallEdge = wall ? wall->EdgeBit() : std::nullopt;
+        key.WallSide = wall ? wall->Side : std::nullopt;
+        key.Fill = ShiftHeld();
+        ShowBuildCursor(key);
+        return;
+    }
+
+    renderer_.BuildCursorTip.reset();
+    // Terrain's cursor (a ring on a corner) belongs to block 14; the wall style tool shows a pen at the corner.
+    if (!BuildToolsReady() || OverPanelControls(point) ||
+        !(build.Kind() == BuildCatalogPage::CatalogKind::WallStyle && (build.SelectedItem() || deleting))) {
+        return ClearBuildCursor();
+    }
+    const auto vertex = renderer_.WallVertexAt(point, canvas_);
+    if (!vertex) return ClearBuildCursor();
+    BuildCursorKey key;
+    key.Guid = 0x439u;
+    key.Graphic = deleting ? 1 : ShiftHeld() ? 3 : 0;
+    key.X = vertex->X;
+    key.Y = vertex->Y;
+    key.Level = ViewLevel();
+    ShowBuildCursor(key);
+}
+
+// --- walls and fences ---
+
+bool LiveController::StartWallStroke(Base::Vector2 point, bool rectangle, bool deleting) {
+    const auto& build = ui_.Build();
+    const auto* chosen = build.SelectedItem();
+    if (!BuildToolsReady() || build.Kind() != BuildCatalogPage::CatalogKind::WallStyle || OverPanelControls(point)) return false;
+    const std::optional<std::uint16_t> style = deleting ? std::optional<std::uint16_t>(chosen ? chosen->Id : 1)
+                                                        : chosen ? std::optional(chosen->Id) : std::nullopt;
+    const std::optional<std::uint16_t> pattern = deleting ? std::optional<std::uint16_t>(chosen && chosen->Pattern ? *chosen->Pattern : 0)
+                                                          : chosen ? chosen->Pattern : std::nullopt;
+    if (!style || !pattern) return false;
+    const auto vertex = renderer_.WallVertexAt(point, canvas_);
+    if (!vertex) return false;
+    if (buildable_ && !buildable_->Contains(*vertex)) {
+        RefuseBuild();
+        return true;
+    }
+    WallStroke stroke;
+    stroke.Start = *vertex;
+    stroke.Style = *style;
+    stroke.Pattern = *pattern;
+    stroke.Mode = {rectangle, deleting};
+    wallStroke_ = std::move(stroke);
+    return true;
+}
+
+std::optional<WallBrushSelection> LiveController::WallLine(Base::Vector2 point) {
+    const auto& build = ui_.Build();
+    if (!BuildToolsReady() || build.Kind() != BuildCatalogPage::CatalogKind::WallStyle || !wallStroke_ ||
+        (!wallStroke_->Mode.Deleting && !(build.SelectedItem() && build.SelectedItem()->Id == wallStroke_->Style)) ||
+        OverPanelControls(point))
+        return std::nullopt;
+    auto& stroke = *wallStroke_;
+    const auto vertex = renderer_.WallVertexAt(point, canvas_);
+    if (!vertex) return std::nullopt;
+    if (buildable_ && !buildable_->Contains(*vertex)) {
+        RefuseBuild();
+        return wallBrush_;
+    }
+    const WallStrokeMode mode{ShiftHeld(), DeleteHeld()};
+    if (!(mode == stroke.Mode)) {
+        if (auto previous = WallBrushSelection::Create(stroke.Start, *vertex, stroke.Mode.Rectangle, stroke.Mode.Deleting))
+            stroke.Completed.push_back({*previous, stroke.Style, stroke.Pattern});
+        stroke.Start = *vertex;
+        stroke.Mode = mode;
+    }
+    return WallBrushSelection::Create(stroke.Start, *vertex, stroke.Mode.Rectangle, stroke.Mode.Deleting);
+}
+
+void LiveController::UpdateWallPreview(Base::Vector2 point) {
+    const auto line = WallLine(point);
+    if (!line) {
+        if (wallBrush_) {
+            wallBrush_.reset();
+            renderer_.UpdateWallBrush(std::nullopt);
+        }
+        if (!wallStroke_) UpdateBuildCursor(point);
+        return;
+    }
+    if (line == wallBrush_) return;
+    try {
+        renderer_.UpdateWallBrush(line->Deleting() ? line : std::nullopt);
+        wallBrush_ = line;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Wall brush: %s\n", error.what());
+    }
+    UpdateWallScaffold(line);
+}
+
+void LiveController::FinishWallStroke(Base::Vector2 point) {
+    if (!wallStroke_) return;
+    const auto line = WallLine(point);
+    if (!wallStroke_) return;
+    auto stroke = std::move(*wallStroke_);
+    wallStroke_.reset();
+    wallBrush_.reset();
+    renderer_.UpdateWallBrush(std::nullopt);
+
+    auto segments = std::move(stroke.Completed);
+    if (line) segments.push_back({*line, stroke.Style, stroke.Pattern});
+    FinishWallScaffold(!segments.empty());
+    if (segments.empty()) return;
+
+    std::vector<Base::Json> requests;
+    for (const auto& segment : segments) {
+        const auto [x, y, x2, y2] = segment.Selection.Arguments();
+        requests.push_back(Base::Json::Object({{"command", segment.Selection.Command()},
+                                               {"x", x},
+                                               {"y", y},
+                                               {"x2", x2},
+                                               {"y2", y2},
+                                               {"pattern", static_cast<int>(segment.Pattern)},
+                                               {"style", static_cast<int>(segment.Style)}}));
+    }
+    SendArchitecture(Base::Json::Object({{"command", "WALL_STROKE"},
+                                         {"level", ViewLevel()},
+                                         {"segments", Base::Json::Array(std::move(requests))}}));
+}
+
+// --- wallpaper ---
+
+namespace {
+
+std::tuple<int, int, int, int, int, int, int> KeyOfWall(const LotScene::WallSide& wall) {
+    return {wall.Cut.value_or(-1), wall.X, wall.Y, wall.Level, wall.Direction, wall.Edge.value_or(-1),
+            wall.Side.value_or(-1)};
+}
+
+}  // namespace
+
+bool LiveController::StartWallpaperStroke(Base::Vector2 point, bool deleting) {
+    const auto& build = ui_.Build();
+    if (!BuildToolsReady() || build.Kind() != BuildCatalogPage::CatalogKind::Wall || OverPanelControls(point))
+        return false;
+    const auto* chosen = build.SelectedItem();
+    if (!deleting && !chosen) return false;
+    const std::uint16_t pattern = deleting ? 0 : chosen->Id;
+    const auto found = renderer_.WallAt(point, canvas_);
+    const auto wall = found && found->EdgeBit() ? found : std::nullopt;
+    if (!wall && !FloorHit(point)) return false;
+
+    wallpaperStroke_ = WallpaperStroke{deleting, pattern, {}};
+    UpdateBuildCursor(point);
+    if (wall) ApplyWallpaperAtWall(*wall, deleting, pattern);
+    return true;
+}
+
+void LiveController::UpdateWallpaperStroke(Base::Vector2 point) {
+    if (!wallpaperStroke_ || OverPanelControls(point)) return;
+    UpdateBuildCursor(point);
+    const auto found = renderer_.WallAt(point, canvas_);
+    if (found && found->EdgeBit()) ApplyWallpaperAtWall(*found, wallpaperStroke_->Deleting, wallpaperStroke_->Pattern);
+}
+
+void LiveController::ApplyWallpaperAtWall(const LotScene::WallSide& wall, bool deleting, std::uint16_t pattern) {
+    const auto edge = wall.EdgeBit();
+    if (!edge) return;
+    if (wallpaperStroke_ && !wallpaperStroke_->Visited.insert(KeyOfWall(wall)).second) return;
+    if (deleting) {
+        SendArchitecture(Base::Json::Object({{"command", "PATTERN_ERASE"},
+                                             {"x", wall.X},
+                                             {"y", wall.Y},
+                                             {"level", wall.Level},
+                                             {"edge", *edge},
+                                             {"side", wall.Side.value_or(0)},
+                                             {"pattern", 0}}));
+    } else {
+        SendArchitecture(Base::Json::Object({{"command", "PATTERN_DOT"},
+                                             {"x", wall.X},
+                                             {"y", wall.Y},
+                                             {"level", wall.Level},
+                                             {"edge", *edge},
+                                             {"side", wall.Side.value_or(0)},
+                                             {"x2", wall.Direction},
+                                             {"y2", wall.Direction},
+                                             {"pattern", static_cast<int>(pattern)},
+                                             {"style", 0}}));
+    }
+}
+
+// --- floors ---
+
+bool LiveController::StartFloorStroke(Base::Vector2 point, bool deleting) {
+    const auto& build = ui_.Build();
+    const bool ready = BuildToolsReady() && !build.SelectedObjectGUID() &&
+                       build.Kind() == BuildCatalogPage::CatalogKind::Floor;
+    const auto* chosen = build.SelectedItem();
+    if (!ready || (!deleting && !chosen)) return false;
+    const auto hit = FloorHit(point);
+    if (!hit) return false;
+    if (buildable_ && !buildable_->Contains(hit->Tile)) {
+        RefuseBuild();
+        return true;
+    }
+    floorStroke_ = FloorStroke{hit->Tile, deleting ? std::uint16_t{0} : chosen->Id,
+                               chosen ? std::optional(chosen->Id) : std::nullopt, deleting};
+    floorBrush_.reset();
+    UpdateFloorPreview(point);
+    return true;
+}
+
+std::optional<std::pair<FloorBrushRectangle, FloorBrushSelection>> LiveController::FloorSelection(Base::Vector2 point) {
+    const auto& build = ui_.Build();
+    const bool shiftRoomFill = !floorStroke_ && build.Kind() == BuildCatalogPage::CatalogKind::Floor && ShiftHeld();
+    const bool modDeleting = floorStroke_ ? floorStroke_->Deleting : DeleteHeld();
+    if (!(BuildToolsReady() && !build.SelectedObjectGUID() && build.Kind() == BuildCatalogPage::CatalogKind::Floor) ||
+        (!build.SelectedItem() && !modDeleting))
+        return std::nullopt;
+    const auto hit = FloorHit(point);
+    if (!hit) return std::nullopt;
+    const auto rectangle = FloorBrushRectangle::Create(floorStroke_ ? floorStroke_->Start : hit->Tile, hit->Tile);
+    if (!rectangle) return std::nullopt;
+    const auto selection = FloorBrushSelection::Create(*rectangle, hit->Half, false, shiftRoomFill);
+    if (!selection) return std::nullopt;
+    return std::pair{*rectangle, *selection};
+}
+
+void LiveController::UpdateFloorPreview(Base::Vector2 point) {
+    const auto selected = FloorSelection(point);
+    if (!selected) return ClearFloorBrush();
+    const auto& selection = selected->second;
+    const bool deleting = floorStroke_ ? floorStroke_->Deleting : DeleteHeld();
+    const auto* chosen = ui_.Build().SelectedItem();
+    std::optional<std::string> textureFile;
+    if (!deleting && chosen) {
+        if (chosen->Preview) textureFile = chosen->Preview->File;
+        else if (chosen->Icon) textureFile = chosen->Icon->File;
+    }
+    if (floorBrush_ == selection && deleting == floorBrushDeleting_ && textureFile == floorBrushTexture_) return;
+    try {
+        renderer_.UpdateFloorBrush(selection, deleting, textureFile);
+        floorBrush_ = selection;
+        floorBrushDeleting_ = deleting;
+        floorBrushTexture_ = textureFile;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Floor brush: %s\n", error.what());
+    }
+}
+
+void LiveController::FinishFloorStroke(Base::Vector2 point) {
+    if (!floorStroke_) return;
+    const auto stroke = *floorStroke_;
+    const auto selected = FloorSelection(point);
+    floorStroke_.reset();
+    floorBrush_.reset();
+    renderer_.UpdateFloorBrush(std::nullopt);
+    const auto* chosen = ui_.Build().SelectedItem();
+    if ((!stroke.Deleting && !(chosen && chosen->Id == stroke.Selection)) || !selected) return;
+    const auto& [rectangle, selection] = *selected;
+    SendArchitecture(Base::Json::Object({{"command", "FLOOR_RECT"},
+                                         {"x", rectangle.X()},
+                                         {"y", rectangle.Y()},
+                                         {"level", ViewLevel()},
+                                         {"x2", rectangle.Width()},
+                                         {"y2", rectangle.Height()},
+                                         {"pattern", static_cast<int>(stroke.Pattern)},
+                                         {"height", 0},
+                                         {"style", static_cast<int>(selection.Style())},
+                                         {"half", selection.Half()}}));
+    UpdateFloorPreview(point);
 }
 
 // --- for scripts -------------------------------------------------------------------------------------------------
@@ -615,12 +1306,34 @@ bool LiveController::ScriptBuildCursorShown() const {
 }
 
 bool LiveController::ScriptCatalogReady() {
+    if (ui_.BuildMode) {
+        const auto& build = ui_.Build();
+        return pendingBuildCatalog_.empty() && pendingViewId_.empty() &&
+               ((build.Page() && !build.Page()->Items.empty()) || (build.ObjectPage() && !build.ObjectPage()->Items.empty()));
+    }
     const auto& page = ui_.Buy().Page();
     return ui_.BuyMode && pendingCatalog_.empty() && pendingViewId_.empty() && page && !page->Items.empty();
 }
 
 std::optional<Base::Vector2> LiveController::PointOnCatalogItem(const std::string& name) {
     const auto needle = Lower(name);
+    if (ui_.BuildMode) {
+        const CGSize canvas = MenuFrame().Logical();
+        const int capacity = OriginalBuildLayout::Capacity(canvas);
+        const auto look = [&](const auto& items) -> std::optional<Base::Vector2> {
+            const int count = std::min(static_cast<int>(items.size()), capacity);
+            for (int index = 0; index < count; index++) {
+                if (Lower(items[static_cast<std::size_t>(index)].Name).find(needle) == std::string::npos) continue;
+                const CGRect rect = OriginalBuildLayout::Thumbnail(index, canvas);
+                return Base::Vector2{static_cast<float>(rect.MidX()) * Scale(), static_cast<float>(rect.MidY()) * Scale()};
+            }
+            return std::nullopt;
+        };
+        if (needle.empty()) return std::nullopt;
+        if (const auto& page = ui_.Build().ObjectPage()) return look(page->Items);
+        if (const auto& page = ui_.Build().Page()) return look(page->Items);
+        return std::nullopt;
+    }
     const auto& page = ui_.Buy().Page();
     if (!page || needle.empty()) return std::nullopt;
     const CGSize canvas = MenuFrame().Logical();

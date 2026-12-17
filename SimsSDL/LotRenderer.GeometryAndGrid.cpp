@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <set>
 
+#include "Base/File.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/LotSurroundings.hpp"
 #include "SimsSDL/LotRenderer.hpp"
@@ -31,6 +33,52 @@ AvatarVertex ToAvatarVertex(const LotScene::MeshVertex& v) {
 }
 
 TerrainVertex Flat(Base::Vector2 position, Base::Vector4 color) { return {position, {}, color, {}}; }
+
+// The floor bitmap with its magenta keyed out and the empty edges filled from the nearest pixel, so that the
+// brush shows no seams (BleedFloorBitmap).
+Base::Bytes BleedFloorBitmap(const SimsBitmap& bitmap) {
+    Base::Bytes bytes = bitmap.Rgba();
+    const int width = bitmap.Width(), height = bitmap.Height();
+    for (std::size_t i = 0; i + 3 < bytes.size(); i += 4)
+        if (bytes[i] == 255 && bytes[i + 1] == 0 && bytes[i + 2] == 255) bytes[i + 3] = 0;
+
+    int firstOpaqueRow = -1, lastOpaqueRow = -1;
+    for (int py = 0; py < height; py++) {
+        const std::size_t rowStart = static_cast<std::size_t>(py) * static_cast<std::size_t>(width);
+        int firstX = -1, lastX = -1;
+        for (int px = 0; px < width; px++) {
+            if (bytes[(rowStart + static_cast<std::size_t>(px)) * 4 + 3] == 0) continue;
+            if (firstX < 0) firstX = px;
+            lastX = px;
+        }
+        if (firstX < 0) continue;
+        if (firstOpaqueRow < 0) firstOpaqueRow = py;
+        lastOpaqueRow = py;
+
+        const auto fill = [&](int from, int to, int source) {
+            const std::size_t at = (rowStart + static_cast<std::size_t>(source)) * 4;
+            for (int px = from; px < to; px++) {
+                const std::size_t dst = (rowStart + static_cast<std::size_t>(px)) * 4;
+                bytes[dst] = bytes[at];
+                bytes[dst + 1] = bytes[at + 1];
+                bytes[dst + 2] = bytes[at + 2];
+                bytes[dst + 3] = 255;
+            }
+        };
+        fill(0, firstX, firstX);
+        fill(lastX + 1, width, lastX);
+    }
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
+    if (firstOpaqueRow > 0)
+        for (int py = 0; py < firstOpaqueRow; py++)
+            std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(firstOpaqueRow) * rowBytes),
+                        rowBytes, bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(py) * rowBytes));
+    if (lastOpaqueRow >= 0 && lastOpaqueRow < height - 1)
+        for (int py = lastOpaqueRow + 1; py < height; py++)
+            std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(lastOpaqueRow) * rowBytes),
+                        rowBytes, bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(py) * rowBytes));
+    return SpritePixels::PremultipliedSRGB(bytes);
+}
 
 void AppendEdgeQuad(std::vector<TerrainVertex>& vertices, Base::Vector2 a, Base::Vector2 b, float halfWidth,
                     Base::Vector4 color) {
@@ -236,10 +284,61 @@ void LotRenderer::SetGhost(Ghost& ghost, std::optional<PlacementPreview::GhostDa
     ghost.Data = std::move(data);
 }
 
+void LotRenderer::SetBrushVertices(std::vector<TerrainVertex> vertices) {
+    placementBuffer_ = nullptr;
+    upperPlacementBuffer_ = nullptr;
+    placementGhost_ = {};
+    floorBrushBuffer_ = nullptr;
+    if (!vertices.empty()) GPU.BatchingUploads([&] { placementBuffer_ = GPU.MakeStorageBuffer(vertices); });
+}
+
+void LotRenderer::UpdateWallBrush(const std::optional<WallBrushSelection>& line) {
+    if (!line || !scene_) return SetBrushVertices({});
+    const Base::Vector4 color = line->Deleting() ? Base::Vector4{0.35f, 0.12f, 0.02f, 0.4f}
+                                                 : Base::Vector4{0.06f, 0.12f, 0.32f, 0.4f};
+    std::vector<TerrainVertex> vertices;
+    for (const auto& point : line->Geometry(*scene_)) vertices.push_back(Flat({point.X, point.Y}, color));
+    SetBrushVertices(std::move(vertices));
+}
+
+void LotRenderer::UpdateFloorBrush(const std::optional<FloorBrushSelection>& rectangle, bool deleting,
+                                   const std::optional<std::string>& textureFile) {
+    if (!rectangle || !scene_) return SetBrushVertices({});
+    if (!deleting && !rectangle->Water() && textureFile) {
+        const std::filesystem::path file(*textureFile);
+        const auto path = std::filesystem::path(sceneRoot_) / file;
+        if (!textureFile->empty() && file.filename() == file && std::filesystem::exists(path)) {
+            const auto textured = rectangle->TexturedGeometry(*scene_);
+            SetBrushVertices({});
+            if (textured.empty()) return;
+            std::vector<AvatarVertex> vertices;
+            for (const auto& item : textured)
+                vertices.push_back({{item.Vertex.X, item.Vertex.Y, 1.0f, 1.0f}, item.UV, {}, {0.0f, 1.0f, 0.0f, 0.0f}});
+            const auto key = path.string();
+            GPU.BatchingUploads([&] {
+                if (key != floorBrushTextureKey_ || !floorBrushTexture_) {
+                    const SimsBitmap bitmap(Base::ReadAllBytes(key));
+                    const Base::Bytes pixels = BleedFloorBitmap(bitmap);
+                    floorBrushTexture_ = GPU.UploadTextures({{bitmap.Width(), bitmap.Height(), false, &pixels}}).front();
+                    floorBrushTextureKey_ = key;
+                }
+                floorBrushBuffer_ = GPU.MakeStorageBuffer(vertices);
+            });
+            return;
+        }
+    }
+    const Base::Vector4 color = deleting ? Base::Vector4{0.35f, 0.12f, 0.02f, 0.4f}
+                                         : Base::Vector4{0.06f, 0.12f, 0.32f, 0.4f};
+    std::vector<TerrainVertex> vertices;
+    for (const auto& point : rectangle->Geometry(*scene_)) vertices.push_back(Flat({point.X, point.Y}, color));
+    SetBrushVertices(std::move(vertices));
+}
+
 void LotRenderer::UpdatePlacement(const PlacementPreview* preview) {
     placementIsValid_.reset();
     placementBuffer_ = nullptr;
     upperPlacementBuffer_ = nullptr;
+    floorBrushBuffer_ = nullptr;
     if (!preview || !scene_) {
         placementGhost_ = {};
         return;

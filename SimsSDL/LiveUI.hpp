@@ -11,6 +11,7 @@
 #include "SimsSDL/Core/OriginalUiLayouts.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/Packs.hpp"
+#include "SimsSDL/UI/OriginalBuildOverlay.hpp"
 #include "SimsSDL/UI/OriginalBuyOverlay.hpp"
 #include "SimsSDL/UI/OriginalCatalogPopup.hpp"
 #include "SimsSDL/UI/OriginalGameplayOverlay.hpp"
@@ -95,6 +96,9 @@ public:
     int ViewLevel = 1;
     OriginalGameplayOverlay& Gameplay() { return gameplay_; }
     OriginalBuyOverlay& Buy() { return buy_; }
+    const OriginalBuyOverlay& Buy() const { return buy_; }
+    OriginalBuildOverlay& Build() { return build_; }
+    const OriginalBuildOverlay& Build() const { return build_; }
     OriginalCatalogPopup& CatalogPopup() { return catalogPopup_; }
     // The catalog item in hand.
     std::optional<std::uint32_t> CatalogSelected;
@@ -143,6 +147,7 @@ private:
     std::optional<double> pausedBannerExpiresAt_;
 
     OriginalBuyOverlay buy_;
+    OriginalBuildOverlay build_;
     OriginalCatalogPopup catalogPopup_;
     // Attached to Layers, so they come last.
     OriginalGameplayOverlay gameplay_;
