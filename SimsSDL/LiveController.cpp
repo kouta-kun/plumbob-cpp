@@ -157,6 +157,16 @@ void LiveController::ReadDialog(const Base::Json& state) {
     if (!dialogs || !dialogs->IsArray()) return;
     if (dialogs->Items().empty()) {
         CloseDialog();
+        CloseOutfitPicker();
+        return;
+    }
+    // Kinds 6 and 9 ask for an outfit or a pet, on a panel of their own.
+    if (const auto kind = Whole(dialogs->Items().front(), "kind"); kind == 6 || kind == 9) {
+        CloseDialog();
+        const auto token = Text(dialogs->Items().front(), "token");
+        if (!answeredDialogs_.count(token) && !(outfit_ && outfit_->Token() == token) &&
+            pendingOutfitChoicesToken_ != token)
+            OpenOutfitPicker(token);
         return;
     }
     // The first blocking one, or else the first.
@@ -240,6 +250,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     EditingResponse(message);
     MoveInResponse(message);
     HouseholdResponse(message);
+    OutfitResponse(message);
     SaveResponse(message);
 
     // The server writes the changed scene before it answers, so by now it has been loaded.
@@ -568,6 +579,14 @@ void LiveController::Hover(Base::Vector2 point) {
     }
     ui_.Layers.Hover({point.X, point.Y});
     if (OnMap()) return HoverNeighborhood(point);
+    if (outfit_) {
+        const UIFrame frame = MenuFrame();
+        ui_.Gameplay().ClearInventoryHover();
+        const auto tip = outfit_->Tooltip(frame.Logical());
+        ui_.Gameplay().SetHoveredPeopleTip(tip ? std::optional(OriginalGameplayOverlay::TipAnchor{tip->first, tip->second})
+                                               : std::nullopt);
+        return;
+    }
     HoverPanel(point);
 }
 
@@ -585,6 +604,12 @@ void LiveController::Leave() {
 
 std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
     if (creation_) return creation_->Controls({canvas_.X, canvas_.Y}, Scale());
+    if (outfit_) {
+        auto controls = outfit_->Controls(MenuFrame().Logical());
+        for (auto& [label, rect] : controls)
+            rect = {rect.X * Scale(), rect.Y * Scale(), rect.Width * Scale(), rect.Height * Scale()};
+        return controls;
+    }
     if (OnMap()) {
         if (saves_) return saves_->Controls({canvas_.X, canvas_.Y});
         if (picker_) return picker_->Controls({canvas_.X, canvas_.Y});

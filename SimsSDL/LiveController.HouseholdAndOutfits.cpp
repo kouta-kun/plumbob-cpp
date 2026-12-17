@@ -1,9 +1,9 @@
-// LiveController.HouseholdAndOutfits.cs, the household creation part (outfits are block 23). The C# opens the creation
+// LiveController.HouseholdAndOutfits.cs, the household creation part and the outfit picker. The C# opens the creation
 // screen over a lot that the daemon or the controller has loaded (OpenNeighborhoodHouse with createHousehold, or
 // OpenHouseholdCreationInDaemon); this client has no daemon, so the controller of a lot started with
 // LiveOptions::CreateHousehold shows it. Cancelling, or finishing for the family bin, hands over to a controller of the
 // map (Next), with the family picker reopened where the C# reopens it. Left out: the daemon paths, audio, the
-// tutorial and the sims call state.
+// tutorial and the sims call state. The outfit picker answers the dialogs of kind 6 and 9; sounds are left out.
 #include <cstdio>
 #include <filesystem>
 
@@ -428,6 +428,123 @@ void LiveController::HouseholdResponse(const Base::Json& message) {
             const auto reason = Text(message, "error");
             if (!reason.empty()) std::fprintf(stderr, "Household creation: %s\n", reason.c_str());
             if (creation_) creation_->Failed(ui_.Strings.MoveInErrorMessage());
+        }
+    }
+}
+
+// --- the outfit picker -------------------------------------------------------------------------------------------
+
+void LiveController::OpenOutfitPicker(const std::string& token) {
+    DismissMenu();
+    pendingOutfitChoicesId_ = bridge_.Send("outfitChoices");
+    pendingOutfitChoicesToken_ = token;
+}
+
+void LiveController::SendOutfitAnswer(const std::string& token, int code, const std::string& text) {
+    bridge_.Send("dialogResponse", Base::Json::Object({{"token", token}, {"code", code}, {"text", text}}));
+}
+
+void LiveController::FinishOpeningOutfitPicker(const Base::Json& message, const std::string& token) {
+    const auto* result = message.Find("result");
+    std::vector<std::string> names;
+    std::vector<int> values;
+    if (result && result->IsObject())
+        if (const auto* choices = result->Find("choices"); choices && choices->IsArray())
+            for (const auto& choice : choices->Items()) {
+                const auto* name = choice.Find("name");
+                if (!name || !name->IsString()) continue;
+                names.push_back(name->GetString());
+                const auto number = Whole(choice, "value");
+                values.push_back(number && *number >= 0 ? *number : static_cast<int>(values.size()));
+            }
+    if (Flag(message, "ok") != true || names.empty()) {
+        if (const auto reason = Text(message, "error"); !reason.empty())
+            std::fprintf(stderr, "Outfit choices: %s\n", reason.c_str());
+        SendOutfitAnswer(token, 0, "-1");
+        return;
+    }
+    try {
+        outfit_ = std::make_unique<OriginalOutfitPickerOverlay>(
+            token, result && Flag(*result, "pet").value_or(false), std::move(names), content_, ui_.Font, ui_.Strings);
+        outfitPickerValues_ = std::move(values);
+        if (const auto start = Whole(*result, "start"); start && *start > 0) outfit_->Move(*start);
+        outfit_->OnAction = [this](const OriginalOutfitPickerOverlay::Action& action) { HandleOutfitPicker(action); };
+        outfit_->OnDrawn = [this](int last, const Base::Vector4& rect) {
+            const Uint64 now = SDL_GetTicks();
+            renderer_.AdvancePreviewTurntable(outfitTicks_ ? static_cast<float>(now - outfitTicks_) / 1000.0f : 0.0f,
+                                              !blockingDialog_);
+            outfitTicks_ = now;
+            renderer_.PreviewPlacement = std::make_pair(last, std::map<int, Base::Vector4>{{0, rect}});
+        };
+        ui_.Layers.Attach(UILayer::Dialog, *outfit_);
+        RequestOutfitPreview();
+        if (options_.AnswerDialogs) HandleOutfitPicker({OriginalOutfitPickerOverlay::ActionKind::Cancel, 0});
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Outfit picker: %s\n", error.what());
+        CloseOutfitPicker();
+        SendOutfitAnswer(token, 0, "-1");
+    }
+}
+
+void LiveController::RequestOutfitPreview() {
+    if (!outfit_) return;
+    pendingOutfitPreviewId_ = bridge_.Send("outfitPreview", Base::Json::Object({{"index", outfit_->Index()}}));
+}
+
+void LiveController::HandleOutfitPicker(const OriginalOutfitPickerOverlay::Action& action) {
+    if (!outfit_) return;
+    using Kind = OriginalOutfitPickerOverlay::ActionKind;
+    switch (action.Kind) {
+        case Kind::Previous:
+        case Kind::Next:
+            outfit_->Move(action.Kind == Kind::Previous ? -1 : 1);
+            RequestOutfitPreview();
+            break;
+        case Kind::Buy: {
+            const auto token = outfit_->Token();
+            answeredDialogs_.insert(token);
+            const auto index = static_cast<std::size_t>(action.Index);
+            SendOutfitAnswer(token, 1,
+                             std::to_string(index < outfitPickerValues_.size() ? outfitPickerValues_[index] : action.Index));
+            CloseOutfitPicker();
+            break;
+        }
+        case Kind::Cancel: {
+            const auto token = outfit_->Token();
+            answeredDialogs_.insert(token);
+            SendOutfitAnswer(token, 0, "-1");
+            CloseOutfitPicker();
+            break;
+        }
+    }
+}
+
+void LiveController::CloseOutfitPicker() {
+    pendingOutfitPreviewId_.clear();
+    if (!outfit_) return;
+    ui_.Layers.Detach(*outfit_);
+    outfit_.reset();
+    outfitTicks_ = 0;
+    renderer_.PreviewPlacement.reset();
+    ClearAppearancePreview();
+    ui_.Gameplay().SetHoveredPeopleTip(std::nullopt);
+}
+
+void LiveController::OutfitResponse(const Base::Json& message) {
+    if (Text(message, "type") != "response") return;
+    const auto id = Text(message, "id");
+    if (id.empty()) return;
+    if (id == pendingOutfitChoicesId_) {
+        pendingOutfitChoicesId_.clear();
+        FinishOpeningOutfitPicker(message, std::exchange(pendingOutfitChoicesToken_, std::string()));
+    } else if (id == pendingOutfitPreviewId_) {
+        pendingOutfitPreviewId_.clear();
+        if (!outfit_) return;
+        try {
+            LoadAppearancePreview(message);
+        } catch (const std::exception& error) {
+            ClearAppearancePreview();
+            std::fprintf(stderr, "Outfit preview: %s\n", error.what());
         }
     }
 }

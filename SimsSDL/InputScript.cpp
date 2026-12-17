@@ -84,6 +84,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                                     : condition_ == "popup"           ? live->ScriptCardOpen()
                                     : condition_ == "noheld"          ? !live->Selection().Target()
                                     : condition_ == "household"       ? live->ScriptHouseholdCreationShown()
+                                    : condition_ == "outfits"         ? live->ScriptOutfitPickerShown()
                                     : condition_ == "built"
                                         ? live->ScriptSceneRevision() > revisionBefore_
                                                                       : live->ScriptBuildCursorShown());
@@ -146,7 +147,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
         }
         if (command == "waitfor" &&
             (argument == "menu" || argument == "catalog" || argument == "placement" || argument == "cursor" ||
-             argument == "popup" || argument == "noheld" || argument == "built" || argument == "household")) {
+             argument == "popup" || argument == "noheld" || argument == "built" || argument == "household" || argument == "outfits")) {
             condition_ = argument;
             std::size_t at = 2;
             if (argument == "placement" && words.size() > 2 && words[2] == "valid") {
