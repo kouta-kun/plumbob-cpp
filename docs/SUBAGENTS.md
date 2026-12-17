@@ -48,10 +48,10 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 17 | Save logic | none | 7 | |
 | 18 | Save screen | 2, 17 | 8+ | |
 | 19 | Options panel | 9 | 8+ | |
-| 20 | Help, budget, credits | 2 | 8+ | |
+| 20 | Help, budget, credits | 2 | 8+ | skipped for the first pass |
 | 21 | Family picker | 15 | 8+ | |
 | 22 | Household creation | 21 | 8+ | |
 | 23 | Outfits and previews | 11, 22 | 8+ | |
-| 24 | Camera and photo album | 2 | 8+ | |
-| 25 | Cheat console, phone chooser, install locator | 2 | 8+ | |
-| 26 | Audio with an MP3 decoder (not scheduled: the first build may skip it) | none | - | |
+| 24 | Camera and photo album | 2 | 8+ | skipped for the first pass |
+| 25 | Cheat console, phone chooser, install locator | 2 | 8+ | skipped for the first pass |
+| 26 | Audio with an MP3 decoder (not scheduled: the first build may skip it) | none | - | skipped for the first pass |

@@ -17,7 +17,12 @@ Blocks done: 1-5, 7-11, 15 (9 lacks right-click centring on a portrait, panel mi
    Build buttons are not wired. C# opens a vacant lot ("Edit Lot") straight in buy mode; do that too.
 2. Blocks 17 and 18 (saving). Until then, leaving a house goes through the Options button, which asks to return
    without saving.
-3. Blocks 16 (move in, evict, bulldoze, import) and 6, 13 (walls, floors).
+3. Block 16 (move in, evict, bulldoze, import), then 21 and 22 (family picker, household creation).
+4. Blocks 6, 13, 14 (build mode).
+5. Blocks 19 and 23 (options, outfits).
+
+Skipped for the first pass (user, 2026-12-16): 20 (help, budget, credits), 24 (camera, album), 25 (cheat console,
+phone chooser, install locator, so `--game` stays required) and 26 (audio).
 
 ## Check first (never tested or only reported)
 
