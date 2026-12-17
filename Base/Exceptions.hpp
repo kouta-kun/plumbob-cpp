@@ -24,6 +24,7 @@ BASE_EXCEPTION(FormatException, Exception);
 BASE_EXCEPTION(IOException, Exception);
 BASE_EXCEPTION(EndOfStreamException, IOException);
 BASE_EXCEPTION(FileNotFoundException, IOException);
+BASE_EXCEPTION(DirectoryNotFoundException, IOException);
 BASE_EXCEPTION(InvalidDataException, Exception);
 BASE_EXCEPTION(InvalidOperationException, Exception);
 BASE_EXCEPTION(NotSupportedException, Exception);

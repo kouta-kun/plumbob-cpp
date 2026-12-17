@@ -11,6 +11,7 @@
 #include <string>
 
 #include "Base/File.hpp"
+#include "SimsSDL/Client/SaveManager.hpp"
 #include "SimsSDL/Core/PngCodec.hpp"
 #include "SimsSDL/InputScript.hpp"
 #include "SimsSDL/LiveController.hpp"
@@ -50,6 +51,7 @@ SimsSDL::LotZoom ParseZoom(const std::string& name) {
 
 Options Parse(int argc, char** argv) {
     Options options;
+    bool explicitNeighborhood = false;
     for (int i = 1; i < argc; i++) {
         const std::string name = argv[i];
         const auto value = [&]() -> std::string {
@@ -68,7 +70,10 @@ Options Parse(int argc, char** argv) {
         else if (name == "--workspace") options.Live.Workspace = value();
         else if (name == "--data-root") options.Live.DataRoot = value();
         else if (name == "--profile") options.Live.Profile = value();
-        else if (name == "--neighborhood") options.Live.Neighborhood = std::stoi(value());
+        else if (name == "--neighborhood") {
+            options.Live.Neighborhood = std::stoi(value());
+            explicitNeighborhood = true;
+        }
         else if (name == "--house") options.Live.House = std::stoi(value());
         else if (name == "--speed") options.Live.Speed = std::stoi(value());
         else if (name == "--script") options.Script = value();
@@ -83,6 +88,10 @@ Options Parse(int argc, char** argv) {
         if (options.Live.DataRoot.empty()) options.Live.DataRoot = options.Live.Workspace;
         if (!options.Scene.empty() || !options.Png.empty())
             throw Base::ArgumentException("--game does not go with --scene or --png");
+        // The neighborhood last played, unless something asks for a particular one.
+        if (!explicitNeighborhood && options.Script.empty() && options.Live.House == 0)
+            options.Live.Neighborhood = SimsSDL::SaveManager::ResolveStoredNeighborhood(
+                options.Live.DataRoot, options.Live.Profile, options.Live.Neighborhood, options.Live.Game);
     } else if (options.Scene.empty()) {
         throw Base::ArgumentException("--scene or --game is required");
     } else if (!options.Script.empty()) {
@@ -194,7 +203,7 @@ void RunWindow(const Options& options) {
     const Window window(gpu.Device(), options.Width, options.Height);
     std::unique_ptr<RenderTargets> targets;
     float chosenScale = options.Scale.value_or(0.0f);  // 0: from the window's size
-    bool running = true, dragging = false, leftDown = false;
+    bool running = true, dragging = false, leftDown = false, windowCloseRequested = false;
     Uint64 lastFrame = SDL_GetTicksNS();
     std::unique_ptr<SimsSDL::InputScript> script;
     if (!options.Script.empty()) script = std::make_unique<SimsSDL::InputScript>(options.Script);
@@ -230,7 +239,8 @@ void RunWindow(const Options& options) {
                 return;
             }
         }
-        if (key.key == SDLK_ESCAPE) running = false;
+        // With a game running Escape must not drop what has not been saved.
+        if (key.key == SDLK_ESCAPE && !live) running = false;
     };
 
     while (running) {
@@ -270,8 +280,21 @@ void RunWindow(const Options& options) {
         while (SDL_PollEvent(&event)) {
             if (script && event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) continue;
             switch (event.type) {
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                    if (live) {
+                        windowCloseRequested = true;
+                        live->ConfirmQuit();
+                    } else {
+                        running = false;
+                    }
+                    break;
+                // SDL follows the closing of the last window with this; by itself it is a signal to stop.
                 case SDL_EVENT_QUIT:
-                case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
+                    if (windowCloseRequested)
+                        windowCloseRequested = false;
+                    else
+                        running = false;
+                    break;
                 case SDL_EVENT_KEY_DOWN: onKey(event.key); break;
                 case SDL_EVENT_TEXT_INPUT:
                     if (live) live->TextInput(event.text.text);

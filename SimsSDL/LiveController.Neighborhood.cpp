@@ -1,5 +1,6 @@
 // LiveController.Neighborhood.cs: the neighborhood screen, and going between it and a house. A controller shows one of
-// the two; to change, it sets Next and the program makes a new one. Moving in, evicting, bulldozing, rezoning,
+// the two; to change, it sets Next and the program makes a new one. Leaving a house is in
+// LiveController.Saves.cpp. Moving in, evicting, bulldozing, rezoning,
 // importing, credits, web pages and travel by a Sim are not ported.
 #include <chrono>
 #include <cstdio>
@@ -38,15 +39,6 @@ std::string ExportNeighborhood(const std::string& game, const std::string& dataR
         throw;
     }
     return session;
-}
-
-// SimulationEngineSelection.ReturnNeighborhoodMode, without travel: the map a lot is on.
-int NeighborhoodModeOfLot(int house) {
-    if (house >= 21 && house <= 30) return 2;
-    if (house >= 40 && house <= 49) return 3;
-    if (house >= 81 && house <= 89) return 5;
-    if (house >= 90 && house <= 99) return 7;
-    return 1;
 }
 
 }  // namespace
@@ -132,6 +124,12 @@ void LiveController::OpenNeighborhoodHouse(int house) {
     if (house == 7) renderer_.SetZoom(LotZoom::Far);
     next_ = options_;
     next_->House = house;
+    if (neighborhood_) {
+        next_->MapMode = neighborhood_->Mode();
+        // Community lots on the home map and the Magic Town lots above 92 are only visited.
+        next_->LotSaveDisabled = neighborhood_->Mode() == 1 &&
+                                 (neighborhood_->ZoningIndex(house) != 0 || (house >= 93 && house <= 99));
+    }
 }
 
 void LiveController::ChooseBannerAction(BannerAction action) {
@@ -144,32 +142,6 @@ void LiveController::ChooseBannerAction(BannerAction action) {
         case BannerAction::Quit: ConfirmQuit(); break;
         default: std::fprintf(stderr, "That button is not ported yet.\n"); break;
     }
-}
-
-void LiveController::ConfirmQuit() {
-    PresentLocalConfirmation(ui_.Strings.QuitTitle(), ui_.Strings.QuitMessage(), ui_.Strings.YesButton(),
-                             ui_.Strings.NoButton(), std::nullopt, [this](std::uint8_t code) {
-                                 if (code == 0) quitRequested_ = true;
-                             });
-}
-
-// --- leaving a house ---------------------------------------------------------------------------------------------
-
-// The C# asks whether to save, from the options panel. Neither is ported, so the panel's options button asks this.
-void LiveController::OfferReturnToNeighborhood() {
-    const int speed = speed_;
-    if (speed > 0) SendSpeed(0);
-    PresentLocalConfirmation(
-        "Neighborhood", "Return to the neighborhood without saving? Everything that happened in this house will be lost.",
-        ui_.Strings.YesButton(), ui_.Strings.NoButton(), std::nullopt, [this, speed](std::uint8_t code) {
-            if (code != 0) {
-                if (speed > 0) SendSpeed(speed);
-                return;
-            }
-            next_ = options_;
-            next_->House = 0;
-            next_->MapMode = NeighborhoodModeOfLot(options_.House);
-        });
 }
 
 // --- dialogs of the client's own ---------------------------------------------------------------------------------

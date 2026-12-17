@@ -34,6 +34,7 @@ struct LiveOptions {
     bool AnswerDialogs = false;  // press the first button of every dialog
     bool EdgeScroll = true;
     bool AutoCenter = true;  // move to a Sim when it is selected
+    bool LotSaveDisabled = false;  // set by the map for a lot that is only visited
 };
 
 class LiveController {
@@ -67,6 +68,19 @@ public:
     void TextInput(std::string_view text) {
         if (dialogOverlay_) dialogOverlay_->TextInput(text);
     }
+    // Saving, loading and leaving (LiveController.Saves.cpp). The options panel and the save screen call these.
+    void SaveGame();  // asks, then saves the house
+    void LoadGame();  // asks, then loads the save
+    // Leaves the house for the map, after saving it if `saving` is set; stays if the save fails.
+    void ReturnToNeighborhood(bool saving, std::optional<int> mode = std::nullopt);
+    // The question the panel's Neighborhood button asks, which offers to save.
+    void OfferReturnToNeighborhood();
+    // The window is being closed: asks, offering to save a house.
+    void ConfirmQuit();
+    // Plays another neighborhood (SaveManager lists them).
+    void SwitchToNeighborhood(int target);
+    bool HasPendingSaves() const { return !pendingSaves_.empty(); }
+    bool LotSaveDisabled() const { return lotSaveDisabled_; }
     // True if the interface used the wheel.
     bool Wheel(Base::Vector2 point, int steps);
     LiveUI& Ui() { return ui_; }
@@ -167,8 +181,6 @@ private:
     void OfferVacantResidentialLot(int house);
     void OpenNeighborhoodHouse(int house);
     void ChooseBannerAction(BannerAction action);
-    void ConfirmQuit();
-    void OfferReturnToNeighborhood();
     void PresentLocal(GameDialog dialog, std::function<void(std::uint8_t)> response);
     void PresentLocalFeedback(const std::string& title, const std::string& message,
                               std::function<void()> dismissed = nullptr);
@@ -185,6 +197,12 @@ private:
         std::optional<int> WallDirection;
         friend bool operator==(const PlacementKey&, const PlacementKey&) = default;
     };
+
+    // LiveController.Saves.cpp.
+    void SendSaveRequest(std::function<void(bool)> completion = nullptr);
+    void SaveResponse(const Base::Json& message);
+    void UpdateAwayLotLocks(const Base::Json& state);
+    int NeighborhoodModeForCurrentLot() const;
 
     // LiveController.BuyBuild.cpp.
     void EnterEditingMode(bool buy);
@@ -270,6 +288,12 @@ private:
     std::map<int, SimPlace> sims_;
     std::string wallMode_ = "down";
     bool simless_ = false, blockingDialog_ = false, centreOnSelected_ = false;
+
+    std::map<std::string, std::function<void(bool)>> pendingSaves_;  // by request id
+    std::unordered_set<std::string> pendingLoads_;
+    std::optional<int> homeHouse_;
+    int lotTransitInfo_ = 0;
+    bool lotSaveDisabled_ = false;
 
     std::optional<MenuRequest> pendingMenu_;
     std::unique_ptr<OriginalPieOverlay> pie_;
