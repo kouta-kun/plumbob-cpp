@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "SimsSDL/Client/SimulationBridge.hpp"
+#include "SimsSDL/Core/BuildBrushes.hpp"
 #include "SimsSDL/Core/CatalogAndPlacementModels.hpp"
 #include "TestSupport.hpp"
 
@@ -68,8 +69,28 @@ TEST_SUITE("BuyCatalogPluginTests") {
 }
 
 TEST_SUITE("ClientCoreLayoutAndSceneTests") {
-    // The placement preview part of the C# test.
+    // The brush, buildable area and placement preview parts of the C# test.
     TEST_CASE("BuildBrushes_HouseholdCreation_And_SceneOrdering_BehaveDeterministically") {
+        const auto rect = FloorBrushRectangle::Create(2, 5, 4, 3);
+        REQUIRE(rect);
+        CHECK(rect->X() == 2);
+        CHECK(rect->Y() == 3);
+        CHECK(rect->Width() == 2);
+        CHECK(rect->Height() == 2);
+        CHECK(rect->TileCount() == 9);
+        CHECK(FloorBrushRectangle::CornerUV(0, 0) == Base::Vector2{0.5f, 0.0f});
+
+        const auto buildable = Json::Parse(
+            R"({"width":2,"height":2,"buildable":[true,false,false,true],"buildableLevel2":[false,true,true,false]})");
+        const auto area = BuildableArea::Create(buildable);
+        REQUIRE(area);
+        CHECK(area->Contains(GroundTile(0, 0)));
+        CHECK_FALSE(area->Contains(GroundTile(1, 0)));
+        const auto area2 = BuildableArea::Create(buildable, "buildableLevel2");
+        REQUIRE(area2);
+        CHECK_FALSE(area2->Contains(GroundTile(0, 0)));
+        CHECK(area2->Contains(GroundTile(1, 0)));
+
         PlacementPreview preview;
         preview.SchemaVersion = 1;
         preview.Valid = true;
@@ -85,6 +106,103 @@ TEST_SUITE("ClientCoreLayoutAndSceneTests") {
 
         // Geometry keeps only the tiles of the viewed story.
         CHECK(preview.Geometry(PlacementScene()).size() == 6);
+    }
+
+    TEST_CASE("FloorBrushSelection_RoomFill_RejectsExteriorAndWaterWhilePreservingIndoorRooms") {
+        const auto createScene = [](int level = 1, std::vector<LotScene::Mesh> meshes = {},
+                                    std::optional<std::vector<int>> rooms = std::nullopt,
+                                    std::optional<std::vector<std::uint8_t>> diagonals = std::nullopt,
+                                    std::optional<std::vector<float>> lifts = std::nullopt) {
+            constexpr int width = 8, height = 8;
+            std::vector<LotScene::TerrainVertex> verts(width * height * 6);
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                    for (int c = 0; c < 6; c++) {
+                        auto& vertex = verts[static_cast<std::size_t>((y * width + x) * 6 + c)];
+                        vertex.X = static_cast<float>(x * 100 + c);
+                        vertex.Y = static_cast<float>(y * 100 + c);
+                    }
+
+            LotScene scene;
+            scene.SchemaVersion = 1;
+            scene.House = 1;
+            scene.Width = 640;
+            scene.Height = 480;
+            scene.LotWidth = width;
+            scene.LotHeight = height;
+            scene.ViewLevel = level;
+            scene.FloorRooms = std::move(rooms);
+            scene.FloorDiagonals = std::move(diagonals);
+            scene.FloorLifts = std::move(lifts);
+            scene.Meshes = std::move(meshes);
+            scene.PlacementVertices = std::move(verts);
+            return scene;
+        };
+
+        const auto makeFloorMesh = [](int x, int y, int level, std::optional<int> room, std::uint16_t pattern = 1,
+                                      bool water = false) {
+            LotScene::Mesh mesh;
+            mesh.Level = level;
+            mesh.Room = room;
+            LotScene::FloorSurface floor;
+            floor.X = x;
+            floor.Y = y;
+            floor.Pattern = pattern;
+            floor.Half = 0;
+            if (water) floor.Water = LotScene::WaterSurface{0, 0x410, {}};
+            floor.Level = level;
+            mesh.Floor = floor;
+            return mesh;
+        };
+
+        struct RoomTile {
+            int X, Y, First, Second;
+        };
+        const auto rooms = [](int outside, std::vector<RoomTile> tiles = {}) {
+            std::vector<int> result(8 * 8 * 2, outside);
+            for (const auto& [x, y, first, second] : tiles) {
+                result[static_cast<std::size_t>((y * 8 + x) * 2)] = first;
+                result[static_cast<std::size_t>((y * 8 + x) * 2 + 1)] = second;
+            }
+            return result;
+        };
+
+        const auto bareGroundScene = createScene();
+        const auto bareTile = *FloorBrushRectangle::Create(2, 2, 2, 2);
+        const auto bareShift = *FloorBrushSelection::Create(bareTile, 0, false, true);
+        CHECK(bareShift.TexturedGeometry(bareGroundScene).empty());
+        CHECK(bareShift.Geometry(bareGroundScene).empty());
+        CHECK(FloorBrushSelection::Create(bareTile, 0, false, false)->TexturedGeometry(bareGroundScene).size() == 6);
+
+        const auto perimeterTile = *FloorBrushRectangle::Create(0, 0, 0, 0);
+        CHECK(FloorBrushSelection::Create(perimeterTile, 0, false, true)->TexturedGeometry(bareGroundScene).empty());
+
+        CHECK(bareShift.TexturedGeometry(createScene(1, {}, rooms(0))).empty());
+        CHECK(bareShift.TexturedGeometry(createScene(2, {}, rooms(0x400))).empty());
+        CHECK(bareShift.TexturedGeometry(createScene(1, {}, rooms(0xFF))).empty());
+
+        const auto poolScene = createScene(1, {makeFloorMesh(2, 2, 1, 1, 65535, true)}, rooms(0, {{2, 2, 1, 1}}));
+        CHECK(bareShift.TexturedGeometry(poolScene).empty());
+
+        constexpr int kitchen = 1, hall = 2;
+        std::vector<std::uint8_t> diagonals(64);
+        diagonals[4 * 8 + 3] = 32;
+        std::vector<float> lifts(128);
+        lifts[(4 * 8 + 3) * 2] = 30.0f;
+        const auto house = createScene(
+            1, {}, rooms(0, {{2, 2, hall, hall}, {3, 3, kitchen, kitchen}, {4, 3, kitchen, kitchen}, {3, 4, kitchen, hall}}),
+            diagonals, lifts);
+        const auto indoorShift = *FloorBrushSelection::Create(*FloorBrushRectangle::Create(3, 3, 3, 3), 0, false, true);
+        const auto kitchenFill = indoorShift.TexturedGeometry(house);
+        CHECK(kitchenFill.size() == 15);
+        CHECK(std::any_of(kitchenFill.begin(), kitchenFill.end(),
+                          [](const auto& item) { return item.Vertex.X == 300 && item.Vertex.Y == 370; }));
+        CHECK(bareShift.TexturedGeometry(house).size() == 9);
+        const auto hallHalf = *FloorBrushSelection::Create(*FloorBrushRectangle::Create(3, 4, 3, 4), 2, false, true);
+        CHECK(hallHalf.TexturedGeometry(house).size() == 9);
+
+        const auto stairwell = createScene(1, {}, rooms(0, {{2, 2, hall | 0x10000, hall | 0x10000}, {3, 2, hall, hall}}));
+        CHECK(bareShift.TexturedGeometry(stairwell).size() == 6);
     }
 }
 

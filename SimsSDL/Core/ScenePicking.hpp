@@ -1,11 +1,12 @@
 #pragma once
 
 // ScenePicking.cs: draw order, the viewport, mesh bounds and picking objects. Picking walls and foundation sides
-// comes with buy and build. GroundTilePicker is from BuildBrushes.cs.
+// comes with buy and build. GroundTile is in BuildBrushes.hpp with the GroundTilePicker.
 #include <functional>
 #include <optional>
 #include <vector>
 
+#include "SimsSDL/Core/BuildBrushes.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
 
 namespace SimsSDL {
@@ -45,10 +46,6 @@ std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDraw
 std::optional<LotScene::WallSide> PickWall(const LotScene& scene, const std::vector<SceneDrawItem>& items,
                                            Base::Vector2 point, LotZoom zoom,
                                            const std::function<const PickMask&(int texture)>& masks);
-
-struct GroundTile {
-    int X = 0, Y = 0;
-};
 
 // The tile of the current floor at a point of the scene.
 std::optional<GroundTile> PickGroundTile(const LotScene& scene, Base::Vector2 point);
