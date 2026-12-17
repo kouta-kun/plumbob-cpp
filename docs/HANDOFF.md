@@ -10,13 +10,11 @@ Blocks done: 1-13, 15-18, 21 (9 lacks right-click centring on a portrait, panel 
 
 ## Next, in order
 
-1. Block 22 (household creation), started 2026-12-17. Done: `Core/HouseholdCreation.*` (request, catalog, selection
-   cache, personality steps; tested). Left, in order: `UI/OriginalHouseholdCreationOverlay` (C# 1715 lines), the
-   controller glue (`LiveController.HouseholdAndOutfits.cs`: open on an empty lot with `createHousehold`, catalog and
-   preview requests, submit with `createHousehold`, cancel back to the map or picker), and the Sim picture in
-   `LotRenderer` (C# `AppearancePreview`; `HouseholdAppearancePreview.Load` is not ported). The server side
-   (`createHousehold`, `appearanceCatalog`, `appearancePreview`) already exists. Hook: the Add button's `Kind::CreateFamily` case in `HandleFamilyPicker`
-   (LiveController.Neighborhood.cpp), which now shows "not available yet"; the picker should reopen after cancel.
+1. Block 22 (household creation): code merged 2026-12-17 (data, overlay, controller glue, renderer Sim picture;
+   `HouseholdCreationScreen` in `LiveController.HouseholdAndOutfits.cpp` draws it) and builds, tests pass, but the
+   flow has NEVER been run: open Add in the family picker, build a family, cancel (picker should reopen), Done
+   (move in and unhoused), the Sim picture, typing, Tab/Enter, window sizes. `InputScript` has no commands for the
+   screen; the centre tile sent on submit is the canvas centre; daemon paths, music and tooltips' timing are left out.
 2. Block 14 (terrain, pools, roofs, foundations: build tools 0, 1 and 10 are greyed out in
    `UI/OriginalBuildOverlay.*`; foundation-side picking is missing).
 3. Blocks 19 and 23 (options, outfits).

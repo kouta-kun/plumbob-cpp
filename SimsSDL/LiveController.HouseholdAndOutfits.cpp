@@ -50,6 +50,33 @@ void LiveController::ApplyHouseholdState(const Base::Json& state) {
     }
 }
 
+// The creation screen as a layer: its quads, with the Sim pictures of the renderer between the background and the rest.
+class HouseholdCreationScreen : public UIOverlay {
+public:
+    HouseholdCreationScreen(OriginalHouseholdCreationOverlay& creation, LotRenderer& renderer)
+        : creation_(creation), renderer_(renderer) {}
+    ~HouseholdCreationScreen() override { renderer_.PreviewPlacement.reset(); }
+
+    void Draw(const UIFrame& frame, std::vector<UIDraw>& draws) override {
+        const CGSize canvas{frame.Canvas.X, frame.Canvas.Y};
+        const Uint64 now = SDL_GetTicks();
+        renderer_.AdvancePreviewTurntable(last_ ? static_cast<float>(now - last_) / 1000.0f : 0.0f,
+                                          !creation_.ShowsFamilyPage());
+        last_ = now;
+        Append(draws, creation_.DrawItems(canvas, 1.0f), 1.0f);
+        std::map<int, Base::Vector4> rects;
+        for (const auto& [key, rect] : creation_.PreviewRects(canvas, 1.0f)) rects[key] = ScaledRect(rect, 1.0f);
+        renderer_.PreviewPlacement = std::make_pair(0, std::move(rects));  // after the background
+    }
+    bool Covers(const UIFrame&, CGPoint) const override { return true; }
+    bool Modal() const override { return true; }
+
+private:
+    OriginalHouseholdCreationOverlay& creation_;
+    LotRenderer& renderer_;
+    Uint64 last_ = 0;
+};
+
 void LiveController::OpenHouseholdCreationOverlay(int lot) {
     if (creation_) return;
     try {
@@ -69,7 +96,8 @@ void LiveController::OpenHouseholdCreationOverlay(int lot) {
                                  });
     };
     creation_->ClearPreview = [this] { ClearAppearancePreview(0); };
-    ui_.ShowScreen(creation_.get());
+    creationScreen_ = std::make_unique<HouseholdCreationScreen>(*creation_, renderer_);
+    ui_.ShowScreen(creationScreen_.get());
     DismissMenu();
     std::fprintf(stderr, "create a family on lot %d\n", lot);
 }
@@ -190,11 +218,12 @@ void LiveController::LoadAppearancePreview(const Base::Json& message, int key) {
     const auto session = LotScene::ResolveRealPath(bridge_.Session());
     const auto url = LotScene::ResolveRealPath(session + "/cas-preview/preview.json");
     if (url.rfind(session + "/", 0) != 0) throw ContentError("The preview file escaped its session directory");
-    HouseholdPreviewStubs::Load(renderer_, url, key);  // MERGE: renderer_.LoadAppearancePreview(url, key)
+    const auto [preview, pixels] = HouseholdAppearancePreview::Load(url);
+    renderer_.UpdateAppearancePreview(preview, pixels, key);
 }
 
 void LiveController::ClearAppearancePreview(std::optional<int> key) {
-    HouseholdPreviewStubs::Clear(renderer_, key);  // MERGE: renderer_.ClearAppearancePreview(key)
+    renderer_.ClearAppearancePreview(key);
 }
 
 // --- submitting --------------------------------------------------------------------------------------------------
@@ -385,6 +414,7 @@ void LiveController::HouseholdResponse(const Base::Json& message) {
             ui_.ShowScreen(nullptr);
             ClearAppearancePreview();
             creation_.reset();
+            creationScreen_.reset();
             familyPortraits_.clear();
             pendingAppearancePreviewId_.clear();
             creationLot_.reset();

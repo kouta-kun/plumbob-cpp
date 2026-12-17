@@ -29,7 +29,7 @@
 #include "SimsSDL/UI/OriginalPieOverlay.hpp"
 #include "SimsSDL/UI/OriginalDialogOverlay.hpp"
 // MERGE: replace with "SimsSDL/UI/OriginalHouseholdCreationOverlay.hpp" and delete the stubs header.
-#include "SimsSDL/UI/HouseholdCreationStubs.hpp"
+#include "SimsSDL/UI/OriginalHouseholdCreationOverlay.hpp"
 
 namespace SimsSDL {
 
@@ -271,7 +271,7 @@ private:
     void ClearAppearancePreview(std::optional<int> key = std::nullopt);
     // Answers to appearanceCatalog, appearancePreview and createHousehold (NeighborhoodResponse in the C#).
     void HouseholdResponse(const Base::Json& message);
-    using PreviewSelection = OriginalHouseholdCreationOverlay::PreviewSelection;
+    using PreviewSelection = OriginalHouseholdCreationOverlay::AppearanceSelection;
     static std::string Signature(const PreviewSelection& selection);
 
     // LiveController.Saves.cpp.
@@ -430,6 +430,7 @@ private:
     std::optional<LiveOptions> next_;
     // Household creation. creationLot_ is set from the options until the screen has been used (opened, then finished).
     std::unique_ptr<OriginalHouseholdCreationOverlay> creation_;
+    std::unique_ptr<UIOverlay> creationScreen_;  // draws creation_ and places the Sim pictures (HouseholdCreationScreen)
     std::optional<int> creationLot_;
     bool creationUnhoused_ = false, reopenPickerOnMap_ = false;
     std::string pendingCreationId_, pendingAppearanceCatalogId_, pendingAppearancePreviewId_;
