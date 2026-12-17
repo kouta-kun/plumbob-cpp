@@ -75,6 +75,7 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
         }
     };
     chosenSpeed_ = options_.Speed;
+    lotSaveDisabled_ = options_.LotSaveDisabled;
     if (OnMap())
         LoadBaseNeighborhood(options_.MapMode);
     else
@@ -89,6 +90,8 @@ void LiveController::ApplyState(const Base::Json& state) {
         if (speed_ > 0) lastRunningSpeed_ = speed_;
     }
     if (const auto value = Flag(state, "simless")) simless_ = *value;
+    if (const auto value = Flag(state, "simlessBuildMode")) simless_ = *value;
+    UpdateAwayLotLocks(state);
     if (const auto value = Text(state, "wallMode"); !value.empty()) wallMode_ = value;
     if (const auto* dialogs = state.Find("dialogs"); dialogs && dialogs->IsArray())
         blockingDialog_ = !dialogs->Items().empty() && Flag(dialogs->Items().front(), "blocking").value_or(false);
@@ -191,6 +194,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (!pendingHeadId_.empty() && type == "response" && Text(message, "id") == pendingHeadId_) PieHeadResponse(message);
 
     EditingResponse(message);
+    SaveResponse(message);
 
     // The server writes the changed scene before it answers, so by now it has been loaded.
     if (const auto id = Text(message, "id"); !id.empty() && type == "response") {
@@ -361,6 +365,20 @@ std::optional<Base::Vector2> LiveController::PointOnSim(int id) {
     return hits[hits.size() / 2];
 }
 
+// The zoom and the interface's mode are simulation variables, and are saved with the house.
+void LiveController::SyncSimulatorView() {
+    if (sceneRevision_ == 0) return;
+    if (const int zoom = static_cast<int>(AssetZoom(renderer_.Zoom())); zoom != simulatorZoom_) {
+        bridge_.Send("zoom", Base::Json::Object({{"scale", zoom}}));
+        simulatorZoom_ = zoom;
+    }
+    const std::string mode = ui_.BuyMode ? "buy" : ui_.BuildMode ? "build" : "live";
+    if (mode != simulatorMode_) {
+        bridge_.Send("mode", Base::Json::Object({{"mode", mode}}));
+        simulatorMode_ = mode;
+    }
+}
+
 // Cuts the walls away around the room the pointer is over.
 void LiveController::UpdateCutaway() {
     if (WallMode() != "cutaway") {
@@ -418,6 +436,8 @@ bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
         case SDLK_PAGEDOWN: SelectStory(ViewLevel() - 1); return true;
         case SDLK_HOME: StepWallView(1); return true;
         case SDLK_END: StepWallView(-1); return true;
+        case SDLK_S: SaveGame(); return true;
+        case SDLK_L: LoadGame(); return true;
         case SDLK_B: BrowseBuyCatalog(); return true;
         case SDLK_F: BrowseBuildCatalog(); return true;
         case SDLK_R: RotateHeld(1); return true;
@@ -645,6 +665,7 @@ void LiveController::Tick(Base::Vector2 canvas) {
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
     UpdateEditing();
+    SyncSimulatorView();
 
     const Uint64 now = SDL_GetTicks();
     const float seconds = std::min<Uint64>(now - lastTick_, 100) / 1000.0f;
