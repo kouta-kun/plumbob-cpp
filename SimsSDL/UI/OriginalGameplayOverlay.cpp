@@ -990,7 +990,8 @@ void OriginalGameplayOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& dr
 bool OriginalGameplayOverlay::Covers(const UIFrame& frame, CGPoint point) const {
     const CGPoint local = frame.Local(point);
     const CGSize canvas = frame.Logical();
-    if (ui_.BuyMode || ui_.BuildMode) return local.Y >= canvas.Height - 150;
+    // The upper universal buttons stick out above the panel.
+    if (ui_.BuyMode || ui_.BuildMode) return local.Y >= canvas.Height - 150 || ContainsPanel(local, canvas);
     for (int i = 0; i < ShownActions(canvas.Width); i++)
         if (CurrentActionRect(i).Contains(local)) return true;
     return ContainsPanel(local, canvas, ui_.PanelMinimized);
