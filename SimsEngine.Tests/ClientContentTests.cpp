@@ -4,6 +4,7 @@
 
 #include "Base/Path.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
+#include "SimsSDL/Core/HouseholdCreation.hpp"
 #include "SimsSDL/Core/InstalledGameLanguage.hpp"
 #include "SimsSDL/UI/OriginalUIStrings.hpp"
 #include "SimsSDL/UI/UITexture.hpp"
@@ -196,5 +197,44 @@ TEST_SUITE("ClientContent") {
         CHECK_FALSE(strings.HelpTopics().empty());
         CHECK_THROWS_AS(content.Read("UIGraphics/none.bmp"), ContentError);
         CHECK_THROWS_AS(content.Read("../outside"), ContentError);
+    }
+}
+
+TEST_SUITE("HouseholdCreation") {
+    TEST_CASE("TextLimitsAndFilters") {
+        using F = HouseholdCreationRequest::TextField;
+        CHECK(HouseholdCreationRequest::CanInsert("Smith", "", F::FamilyName));
+        CHECK_FALSE(HouseholdCreationRequest::CanInsert("a.b", "", F::FamilyName));
+        CHECK_FALSE(HouseholdCreationRequest::CanInsert("ab", std::string(23, 'x'), F::FamilyName));
+        CHECK(HouseholdCreationRequest::CanInsert("a", std::string(23, 'x'), F::FamilyName));
+        CHECK_FALSE(HouseholdCreationRequest::CanInsert("a\nb", "", F::FirstName));
+        CHECK(HouseholdCreationRequest::CanInsert("a\nb", "", F::Biography));
+        CHECK_FALSE(HouseholdCreationRequest::CanInsert("", "", F::Biography));
+    }
+
+    TEST_CASE("RequestValidation") {
+        HouseholdCreationRequest request{"Smith", {{"Ann", "", "faabc", "med", {500, 500, 500, 500, 500}, {}, {}, {}}}};
+        CHECK_NOTHROW(request.Validate());
+        request.Members[0].Code = "fcabc";
+        CHECK_THROWS_AS(request.Validate(), ContentError);  // no adult
+        request.Members[0].Code = "faabc";
+        request.Members[0].Personality = {1000, 1000, 1000, 1000, 100};  // over 2500
+        CHECK_THROWS_AS(request.Validate(), ContentError);
+        request.Members[0].Personality = {500, 500, 500, 500, 500};
+        request.FamilyName = "  ";
+        CHECK_THROWS_AS(request.Validate(), ContentError);
+    }
+
+    TEST_CASE("PersonalityStepsAndCache") {
+        const std::vector<int> values{500, 500, 500, 500, 400};
+        CHECK(HouseholdPersonalityEditor::Step(values, 4, true) == std::vector<int>{500, 500, 500, 500, 500});
+        CHECK_FALSE(HouseholdPersonalityEditor::Step({500, 500, 500, 500, 500}, 0, true));
+        CHECK_FALSE(HouseholdPersonalityEditor::Step({0, 0, 0, 0, 0}, 2, false));
+        HouseholdAppearanceSelectionCache cache;
+        CHECK_FALSE(cache.Selection("m", "adult"));
+        cache.Remember({2, 3}, "m", "adult");
+        CHECK(cache.Selection("m", "adult")->Body == 3);
+        CHECK(HouseholdAppearanceSelectionCache::Sanitized(9, 4) == 3);
+        CHECK(HouseholdAppearanceSelectionCache::Sanitized(1, 0) == -1);
     }
 }
