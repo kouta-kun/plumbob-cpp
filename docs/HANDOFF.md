@@ -6,15 +6,13 @@ Start here, then `SUBAGENTS.md` (rules, blocks, dependencies) and `CLIENT-PLAN.m
 
 Playable a little: start on the neighborhood screen (`--game <dir> --workspace <dir>`, or `--house 5 --speed 1`), Sims live, camera and wall controls,
 dialogs, pie menu, speed control, panel with all its subpanels, popups and tooltips, portraits, needs, action queue, clock and funds.
-Blocks done: 1-5, 7-12, 15, 17 (9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
+Blocks done: 1-5, 7-12, 15, 17, 18 (9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
 
 ## Next, in order
 
-1. Block 18 (save screen). `Client/SaveManager` is ported; saving and loading are in `LiveController.Saves.cpp`
-   (`s` and `l` keys, and the Options button asks before leaving a house).
-2. Block 16 (move in, evict, bulldoze, import), then 21 and 22 (family picker, household creation).
-3. Blocks 6, 13, 14 (build mode). `CatalogIcon` and `FitThumbnail` in `UI/OriginalBuyOverlay.hpp` are meant for reuse.
-4. Blocks 19 and 23 (options, outfits).
+1. Block 16 (move in, evict, bulldoze, import), then 21 and 22 (family picker, household creation).
+2. Blocks 6, 13, 14 (build mode). `CatalogIcon` and `FitThumbnail` in `UI/OriginalBuyOverlay.hpp` are meant for reuse.
+3. Blocks 19 and 23 (options, outfits).
 
 Skipped for the first pass (user, 2026-12-16): 20 (help, budget, credits), 24 (camera, album), 25 (cheat console,
 phone chooser, install locator, so `--game` stays required) and 26 (audio).
@@ -24,6 +22,8 @@ phone chooser, install locator, so `--game` stays required) and 26 (audio).
 - Answering a dialog while in buy or build mode must leave the game paused (checked by reading only).
 - Saves: the window-close prompt, the visited-lot and save-failed messages, switching neighborhoods, restoring the
   last one at startup, map previews and portraits. `SaveManager`'s files were not compared with the C#'s.
+- Save screen: typing a new name, Create and Reset, Play (switching neighborhood), mouse use, other window sizes. The
+  map banner does not show a renamed town name (`SetTownName` not ported).
 - Buy mode: a vacant lot opened with "Edit Lot" from the map, rotation, F1-F3, the placement error popup's text.
 - Neighborhood: lots on the Vacation, Studio Town and Magic Town maps, `--neighborhood` 2 and up, window resize.
   C# draws HD backdrop and banner art there, so picture comparison needs the original bitmaps put back.

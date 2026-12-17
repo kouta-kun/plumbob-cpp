@@ -46,7 +46,7 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 15 | Neighborhood screen, opening a house | 2 | 6 | done; no Neighborhoods switcher, splash or lot thumbnails |
 | 16 | Move in, evict, bulldoze, import | 15 | 8+ | |
 | 17 | Save logic | none | 7 | done |
-| 18 | Save screen | 2, 17 | 8+ | |
+| 18 | Save screen | 2, 17 | 8+ | done |
 | 19 | Options panel | 9 | 8+ | |
 | 20 | Help, budget, credits | 2 | 8+ | skipped for the first pass |
 | 21 | Family picker | 15 | 8+ | |
