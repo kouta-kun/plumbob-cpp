@@ -1,6 +1,6 @@
 #pragma once
 
-// LotRenderer.cs: a lot, its surroundings, and the placement grid and ghosts over it. Not ported yet: the sprite atlas, floor brushes, appearance previews, upscaling and plugin passes.
+// LotRenderer.cs: a lot, its surroundings, and the placement grid and ghosts over it. Not ported yet: the sprite atlas, floor brushes, upscaling and plugin passes.
 #include <array>
 #include <map>
 #include <memory>
@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "SimsSDL/Core/BuildBrushes.hpp"
+#include "SimsSDL/Core/HouseholdCreation.hpp"
 #include "SimsSDL/Core/CatalogAndPlacementModels.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
 #include "SimsSDL/Core/SceneAnimation.hpp"
@@ -98,6 +99,24 @@ public:
     bool HasBuildCursor() const { return buildCursor_.Data.has_value(); }
     void UpdateWallPaintPreview(std::optional<PlacementPreview::GhostData> ghost);
     bool HasWallPaintPreview() const { return wallPaint_.Data.has_value(); }
+    // The Sim picture of the family creation screen (LotRenderer.GeometryAndGrid.cs). Several can be kept, by key; the
+    // picture of key 0 turns. Update throws ContentError on data that does not fit.
+    void UpdateAppearancePreview(const HouseholdAppearancePreview& preview, const std::vector<Base::Bytes>& pixels,
+                                 int key = 0);
+    void LoadAppearancePreview(const HouseholdAppearancePreview& preview, const std::vector<Base::Bytes>& pixels,
+                               int key = 0) {
+        UpdateAppearancePreview(preview, pixels, key);
+    }
+    // One picture, or all of them without a key.
+    void ClearAppearancePreview(std::optional<int> key = std::nullopt);
+    bool HasAppearancePreview(int key = 0) const { return previews_.contains(key); }
+    // Where each preview is drawn, in canvas pixels, and the number of the Overlay quad after which they go (the
+    // quads after it are drawn over them). Set by the screen that owns the pictures.
+    std::optional<std::pair<int, std::map<int, Base::Vector4>>> PreviewPlacement;
+    // The turntable swings the picture of key 0 by up to a quarter turn in ten seconds while active.
+    float PreviewTurntableYaw() const;
+    void AdvancePreviewTurntable(float dtSeconds, bool active);
+
     // The tiles the grid covers, from a state.
     void SetBuildableAreas(std::optional<BuildableArea> level1, std::optional<BuildableArea> level2);
 
@@ -117,7 +136,15 @@ private:
         GPUTexturePtr Texture;
         long long LastUsed = 0;
     };
+    struct PreviewMeshes {
+        std::vector<GPUTexturePtr> Textures;  // one for each mesh
+        std::vector<GPUBufferPtr> Buffers;
+        std::vector<int> VertexCounts;
+        CGRect Bounds;
+        float MaxTurntableSpan = 0;
+    };
     struct OverlayRun {
+        int Phase = 0;  // 0 under the previews, 1 over them
         SDL_GPUTexture* Texture = nullptr;
         std::uint32_t FirstInstance = 0, InstanceCount = 0;
     };
@@ -143,8 +170,15 @@ private:
 
     void EvictIdleUiTextures();
     // Fills the overlay's instance buffer and its runs; null when there is nothing to draw.
-    GPUBufferPtr PrepareOverlayBatch(SDL_GPUCommandBuffer* command);
-    void EncodeOverlayRuns(const GPUBufferPtr& batch, SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command,
+    GPUBufferPtr PrepareOverlayBatch(SDL_GPUCommandBuffer* command, std::size_t split);
+    // Draws the previews (those of PreviewPlacement that are loaded) and the quads over them.
+    void EncodePreviews(SDL_GPUCommandBuffer* command, const GPUTexture& color, const GPUTexture& depth,
+                        const GPUBufferPtr& overlayBatch);
+    void EncodePreview(const PreviewMeshes& preview, int key, Base::Vector4 rect, SDL_GPURenderPass* pass,
+                       SDL_GPUCommandBuffer* command, Base::Vector2 canvas, SDL_GPUSampleCount sampleCount);
+    std::vector<GPUBufferPtr> MakeMeshes(const std::vector<LotScene::Mesh>& meshes, float previewScale,
+                                         float maxProjectedY, float centerV, float& maxTurntableSpan);
+    void EncodeOverlayRuns(int phase, const GPUBufferPtr& batch, SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command,
                            Base::Vector2 canvas, SDL_GPUSampleCount sampleCount);
 
     LotZoom AssetZoomForScale(float scale) const;
@@ -218,6 +252,9 @@ private:
     std::size_t overlayBatchRingSlot_ = 0;
     std::vector<SpriteBatchVertex> overlayBatchScratch_;
     std::vector<OverlayRun> overlayRuns_;
+    std::map<int, PreviewMeshes> previews_;
+    bool previewTurntableActive_ = false;
+    float previewTurntableSeconds_ = 0;
 
     GPUBufferPtr placementBuffer_, upperPlacementBuffer_;
     // The floor brush's picture.

@@ -8,6 +8,9 @@
 #include "SimsSDL/Core/InstalledGameLanguage.hpp"
 #include "SimsSDL/UI/OriginalUIStrings.hpp"
 #include "SimsSDL/UI/UITexture.hpp"
+#include "SimsSimulation/BitmapCodec.hpp"
+#include "SimsSimulation/HouseholdAppearancePreview.hpp"
+#include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "TestSupport.hpp"
 
 using namespace SimsSDL;
@@ -236,5 +239,67 @@ TEST_SUITE("HouseholdCreation") {
         CHECK(cache.Selection("m", "adult")->Body == 3);
         CHECK(HouseholdAppearanceSelectionCache::Sanitized(9, 4) == 3);
         CHECK(HouseholdAppearanceSelectionCache::Sanitized(1, 0) == -1);
+    }
+
+    TEST_CASE("AppearancePreviewValidateAndLoad") {
+        using Assets = SimsSimulation::InMemorySessionAssets;
+        using Direct = SimsSimulation::HouseholdAppearancePreview::DirectAppearancePreview;
+        const std::string root = "/preview-test-session";
+        Assets::EnableRoot(root);
+        const auto bmp = std::make_shared<const Base::Bytes>(
+            SimsSimulation::BitmapCodec::Write(2, 2, Base::Bytes(16, 200)));
+
+        Direct direct;
+        direct.Textures.push_back({"textures/a.bmp", 2, 2, "bmp", bmp});
+        direct.Meshes.push_back({0, 0, 0.5f, {{0.1f, 0.1f, 0.5f, 0, 0, 0, 0, 1}, {0.9f, 0.1f, 0.5f, 1, 0, 0, 0, 1},
+                                              {0.9f, 0.9f, 0.5f, 1, 1, 0, 0, 1}}, 1});
+        direct.PreviewScale = 0.5f;
+        direct.MaxProjectedY = 100;
+        direct.CenterV = 3;
+        const auto path = root + "/cas-preview/preview.json";
+        Assets::StoreScene<Direct>(path, std::make_shared<const Direct>(direct), [] { return Base::Bytes{}; });
+
+        const auto [preview, pixels] = HouseholdAppearancePreview::Load(path);
+        CHECK(preview.Textures.size() == 1);
+        CHECK(preview.Meshes[0].Vertices.size() == 3);
+        CHECK(preview.PreviewScale == 0.5f);
+        CHECK(preview.CenterV == 3.0f);
+        REQUIRE(pixels.size() == 1);
+        CHECK(pixels[0].size() == 16);
+
+        // The same document read as JSON through the files of the session.
+        const auto json = Base::Json::Parse(
+            R"({"schemaVersion":1,"width":1,"height":1,"textures":[{"file":"textures/a.bmp","width":2,"height":2,"encoding":"bmp"}],)"
+            R"("meshes":[{"texture":0,"objectID":0,"depth":0.5,"layer":1,"vertices":[)"
+            R"({"x":0.1,"y":0.1,"z":0.5,"u":0,"v":0,"nx":0,"ny":0,"nz":1},{"x":0.9,"y":0.1,"z":0.5,"u":1,"v":0,"nx":0,"ny":0,"nz":1},)"
+            R"({"x":0.9,"y":0.9,"z":0.5,"u":1,"v":1,"nx":0,"ny":0,"nz":1}]}],"previewScale":0.5,"maxProjectedY":100,"centerV":3})");
+        Assets::StoreFile(root + "/cas-preview/textures/a.bmp", *bmp);
+        const auto text = json.ToString();
+        Assets::StoreFile(root + "/cas-preview/other.json", Base::Bytes(text.begin(), text.end()));
+        const auto [fromJson, jsonPixels] = HouseholdAppearancePreview::Load(root + "/cas-preview/other.json");
+        CHECK(fromJson.Meshes[0].Vertices[1].X == 0.9f);
+        CHECK(fromJson.MaxProjectedY == 100.0f);
+        CHECK(jsonPixels[0] == pixels[0]);
+
+        auto bad = preview;
+        CHECK_NOTHROW(bad.Validate());
+        bad.Meshes[0].Vertices[0].X = 2.0f;
+        CHECK_THROWS_AS(bad.Validate(), ContentError);
+        bad = preview;
+        bad.Meshes[0].Vertices.pop_back();
+        CHECK_THROWS_AS(bad.Validate(), ContentError);
+        bad = preview;
+        bad.Textures[0].File = "../x.bmp";
+        CHECK_THROWS_AS(bad.Validate(), ContentError);
+        bad = preview;
+        bad.Meshes[0].Layer = 2;
+        CHECK_THROWS_AS(bad.Validate(), ContentError);
+        bad = preview;
+        bad.Meshes[0].Texture = 1;
+        CHECK_THROWS_AS(bad.Validate(), ContentError);
+        bad = preview;
+        bad.SchemaVersion = 2;
+        CHECK_THROWS_AS(bad.Validate(), ContentError);
+        Assets::DisableAndClearRoot(root);
     }
 }

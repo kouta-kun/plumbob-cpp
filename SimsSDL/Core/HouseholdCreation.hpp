@@ -1,7 +1,7 @@
 #pragma once
 
-// Core/HouseholdCreation.cs: what the family creation screen collects and the server checks. Left for the screen's
-// renderer work: HouseholdAppearancePreview (the Sim picture's meshes, which needs LotScene's textures).
+// Core/HouseholdCreation.cs: what the family creation screen collects and the server checks, and the meshes of the
+// Sim picture beside it.
 #include <map>
 #include <optional>
 #include <string>
@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "Base/Json.hpp"
+#include "Base/Memory.hpp"
+#include "SimsSDL/Core/LotScene.hpp"
 
 namespace SimsSDL {
 
@@ -80,6 +82,35 @@ public:
     // The five trait values (0 to 1000 in steps of 100, 2500 in all) with one trait raised or lowered by 100; none when
     // that is not allowed or the values are not valid.
     static std::optional<std::vector<int>> Step(const std::vector<int>& values, int trait, bool increasing);
+};
+
+// The Sim picture of the family creation screen: a few textured meshes the server posed for the chosen head and outfit.
+class HouseholdAppearancePreview {
+public:
+    int SchemaVersion = 0;
+    float Width = 0, Height = 0;
+    std::vector<LotScene::Texture> Textures;
+    std::vector<LotScene::Mesh> Meshes;
+    float PreviewScale = 0, MaxProjectedY = 0, CenterV = 0;
+
+    HouseholdAppearancePreview() = default;
+    HouseholdAppearancePreview(int schemaVersion, float width, float height, std::vector<LotScene::Texture> textures,
+                               std::vector<LotScene::Mesh> meshes, float previewScale = 0, float maxProjectedY = 0,
+                               float centerV = 0)
+        : SchemaVersion(schemaVersion), Width(width), Height(height), Textures(std::move(textures)),
+          Meshes(std::move(meshes)), PreviewScale(previewScale), MaxProjectedY(maxProjectedY), CenterV(centerV) {}
+
+    // Throws ContentError.
+    void Validate() const;
+    // The answer's "file" read from memory or disk, validated, with the decoded pixels of each texture. Throws
+    // ContentError (or FileNotFoundException).
+    static std::pair<HouseholdAppearancePreview, std::vector<Base::Bytes>> Load(const std::string& path);
+    // The document the server writes (keys schemaVersion, width, height, textures, meshes, previewScale, maxProjectedY,
+    // centerV). Throws ContentError where something is missing.
+    static HouseholdAppearancePreview FromJson(const Base::Json& json);
+
+private:
+    static bool IsValidTexture(const LotScene::Texture& texture);
 };
 
 }  // namespace SimsSDL

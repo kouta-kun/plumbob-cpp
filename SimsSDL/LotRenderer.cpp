@@ -466,6 +466,27 @@ void LotRenderer::EncodeCensorRects(SDL_GPUCommandBuffer* command, const GPUText
     SDL_EndGPURenderPass(pass);
 }
 
+float LotRenderer::PreviewTurntableYaw() const {
+    constexpr float amplitude = 3.14159265358979f * 0.25f, period = 10.0f;
+    return previewTurntableActive_ ? amplitude * std::sin(6.28318530717959f * previewTurntableSeconds_ / period) : 0.0f;
+}
+
+void LotRenderer::AdvancePreviewTurntable(float dtSeconds, bool active) {
+    constexpr float period = 10.0f;
+    if (!active) {
+        previewTurntableActive_ = false;
+        previewTurntableSeconds_ = 0.0f;
+        return;
+    }
+    if (!previewTurntableActive_) {
+        previewTurntableActive_ = true;
+        previewTurntableSeconds_ = 0.0f;
+        return;
+    }
+    if (std::isfinite(dtSeconds) && dtSeconds > 0.0f)
+        previewTurntableSeconds_ = std::fmod(previewTurntableSeconds_ + dtSeconds, period);
+}
+
 void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color, const GPUTexture& depth,
                          const GPUTexture* msaaColor, const GPUTexture* msaaDepth) {
     const Base::Vector2 canvas{static_cast<float>(color.Width), static_cast<float>(color.Height)};
@@ -476,22 +497,33 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
     ApplyPendingAnimation(command);
     UpdateSurroundings(canvas, command);
     if (buildGridDirty_ && ShowsPlacement) RebuildBuildGridBuffers(command);
-    const auto overlayBatch = PrepareOverlayBatch(command);
+    bool previewing = false;
+    if (PreviewPlacement)
+        for (const auto& entry : PreviewPlacement->second) previewing = previewing || previews_.contains(entry.first);
+    const auto split = previewing ? std::min(Overlay.size(), static_cast<std::size_t>(std::max(0, PreviewPlacement->first + 1)))
+                                  : Overlay.size();
+    const auto overlayBatch = PrepareOverlayBatch(command, split);
     const bool censors = scene_ && scene_->CensorRects && !scene_->CensorRects->empty();
     const auto samples = useMsaa ? msaaColor->SampleCount : SDL_GPU_SAMPLECOUNT_1;
     auto* pass = BeginPass(command, useMsaa ? *msaaColor : color, useMsaa ? *msaaDepth : depth,
                            useMsaa ? &color : nullptr);
     try {
         EncodeLot(pass, command, canvas, samples);
-        if (!censors) EncodeOverlayRuns(overlayBatch, pass, command, canvas, samples);
+        if (!censors) EncodeOverlayRuns(0, overlayBatch, pass, command, canvas, samples);
     } catch (...) {
         SDL_EndGPURenderPass(pass);
         throw;
     }
     SDL_EndGPURenderPass(pass);
-    if (!censors) return;
+    if (!censors) {
+        if (previewing) EncodePreviews(command, color, depth, overlayBatch);
+        return;
+    }
     EncodeCensorRects(command, color, depth, useMsaa);
-    if (!overlayBatch) return;
+    if (!overlayBatch) {
+        if (previewing) EncodePreviews(command, color, depth, overlayBatch);
+        return;
+    }
 
     // The interface goes over the censor blocks.
     SDL_GPUColorTargetInfo colorTarget{};
@@ -506,8 +538,9 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
     depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     auto* overlayPass = SDL_BeginGPURenderPass(command, &colorTarget, 1, &depthTarget);
     if (!overlayPass) throw SDLError("SDL_BeginGPURenderPass");
-    EncodeOverlayRuns(overlayBatch, overlayPass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
+    EncodeOverlayRuns(0, overlayBatch, overlayPass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
     SDL_EndGPURenderPass(overlayPass);
+    if (previewing) EncodePreviews(command, color, depth, overlayBatch);
 }
 
 }  // namespace SimsSDL

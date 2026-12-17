@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <set>
 
 #include "Base/File.hpp"
@@ -251,6 +252,86 @@ std::pair<GPUBufferPtr, GPUTexturePtr> LotRenderer::DepthResetQuad() {
         depthResetTexture_ = GPU.UploadTextures({{1, 1, false, &white}}).front();
     }
     return {depthResetBuffer_, depthResetTexture_};
+}
+
+// --- the Sim picture of the family creation screen --------------------------------------------------------------------
+
+void LotRenderer::UpdateAppearancePreview(const HouseholdAppearancePreview& preview, const std::vector<Base::Bytes>& pixels,
+                                          int key) {
+    preview.Validate();
+    if (pixels.size() != preview.Textures.size())
+        throw ContentError("Household preview texture data does not match its manifest");
+
+    std::vector<Base::Bytes> prepared;
+    std::vector<GPUContext::Image> images;
+    prepared.reserve(preview.Textures.size());
+    for (std::size_t i = 0; i < preview.Textures.size(); i++) {
+        const auto& metadata = preview.Textures[i];
+        prepared.push_back(SpritePixels::PremultipliedSRGB(pixels[i]));
+        images.push_back({metadata.Width, metadata.Height, false, &prepared.back()});
+    }
+    std::vector<GPUTexturePtr> uploaded;
+    GPU.BatchingUploads([&] { uploaded = GPU.UploadTextures(images, std::vector<bool>(images.size(), true)); });
+
+    float minX = std::numeric_limits<float>::infinity(), maxX = -std::numeric_limits<float>::infinity();
+    float minY = minX, maxY = maxX;
+    bool hasVertex = false;
+    PreviewMeshes result;
+    for (const auto& mesh : preview.Meshes) {
+        result.Textures.push_back(uploaded[static_cast<std::size_t>(mesh.Texture)]);
+        result.VertexCounts.push_back(static_cast<int>(mesh.Vertices.size()));
+        for (const auto& v : mesh.Vertices) {
+            hasVertex = true;
+            if (v.X < minX) minX = v.X;
+            if (v.X > maxX) maxX = v.X;
+            if (v.Y < minY) minY = v.Y;
+            if (v.Y > maxY) maxY = v.Y;
+        }
+    }
+    result.Bounds = hasVertex ? CGRect{minX, minY, maxX - minX, maxY - minY} : CGRect{0, 0, 1, 1};
+    float maxTurntableSpan = 0;
+    GPU.BatchingUploads([&] {
+        result.Buffers =
+            MakeMeshes(preview.Meshes, preview.PreviewScale, preview.MaxProjectedY, preview.CenterV, maxTurntableSpan);
+    });
+    result.MaxTurntableSpan = std::max(static_cast<float>(result.Bounds.Width), maxTurntableSpan);
+    previews_[key] = std::move(result);
+}
+
+void LotRenderer::ClearAppearancePreview(std::optional<int> key) {
+    if (key)
+        previews_.erase(*key);
+    else
+        previews_.clear();
+}
+
+std::vector<GPUBufferPtr> LotRenderer::MakeMeshes(const std::vector<LotScene::Mesh>& meshes, float previewScale,
+                                                  float maxProjectedY, float centerV, float& maxTurntableSpan) {
+    const bool hasTurntableBasis = previewScale > 0.0f && std::isfinite(previewScale) && std::isfinite(maxProjectedY) &&
+                                   std::isfinite(centerV);
+    float maxRadius = 0.0f;
+    std::vector<GPUBufferPtr> result;
+    result.reserve(meshes.size());
+    for (const auto& mesh : meshes) {
+        std::vector<AvatarVertex> vertices(mesh.Vertices.size());
+        for (std::size_t i = 0; i < mesh.Vertices.size(); i++) {
+            const auto& v = mesh.Vertices[i];
+            Base::Vector2 padding;
+            if (hasTurntableBasis) {
+                const float pointY = maxProjectedY - (0.97f - v.Y) / previewScale;
+                const float vCoord = (((0.62f - v.Z) / 0.003f) + 0.0204124145f * (pointY - 158.0f)) / 1.32659863f;
+                const float sv = 32.0f * previewScale * (vCoord - centerV);
+                const float su = v.X - 0.5f;
+                const float radius = std::sqrt(su * su + sv * sv);
+                if (radius > maxRadius) maxRadius = radius;
+                padding = {sv, previewScale};
+            }
+            vertices[i] = {{v.X, v.Y, v.Z, 1.0f}, {v.U, v.V}, padding, {v.NX, v.NY, v.NZ, 0.0f}};
+        }
+        result.push_back(GPU.MakeStorageBuffer(vertices));
+    }
+    maxTurntableSpan = maxRadius * 2.0f;
+    return result;
 }
 
 // --- placement and ghosts ----------------------------------------------------------------------------------------

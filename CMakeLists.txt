@@ -65,6 +65,7 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/Core/Packs.cpp
   SimsSDL/Core/NeighborhoodLogic.cpp
   SimsSDL/Core/HouseholdCreation.cpp
+  SimsSDL/Core/LotScene.cpp
   SimsSDL/UI/OriginalUIStrings.cpp
   SimsSDL/UI/UITexture.cpp
   SimsSDL/UI/UIDraw.cpp
@@ -80,7 +81,7 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/Core/CatalogAndPlacementModels.cpp
   SimsSDL/LiveUI.cpp)
 add_library(sims_sdl_content STATIC ${SIMS_SDL_CONTENT_SOURCES})
-target_link_libraries(sims_sdl_content PUBLIC sims_engine)
+target_link_libraries(sims_sdl_content PUBLIC sims_simulation)
 
 # The client needs SDL3; without it the server and tests still build.
 find_package(SDL3 CONFIG QUIET)

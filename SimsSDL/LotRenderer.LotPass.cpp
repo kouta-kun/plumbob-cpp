@@ -598,20 +598,22 @@ void LotRenderer::EncodeTranslucentAvatars(SDL_GPURenderPass* pass, SDL_GPUComma
 }
 
 // The quads in order, in runs that share a texture.
-GPUBufferPtr LotRenderer::PrepareOverlayBatch(SDL_GPUCommandBuffer* command) {
+GPUBufferPtr LotRenderer::PrepareOverlayBatch(SDL_GPUCommandBuffer* command, std::size_t split) {
     overlayBatchScratch_.clear();
     overlayRuns_.clear();
-    for (const auto& item : Overlay) {
+    for (std::size_t at = 0; at < Overlay.size(); at++) {
+        const auto& item = Overlay[at];
+        const int phase = at < split ? 0 : 1;
         const auto entry = uiTextures_.find(item.Texture.get());
         if (entry == uiTextures_.end() || !entry->second.Texture) continue;
         auto* texture = entry->second.Texture->Handle;
         const auto instance = static_cast<std::uint32_t>(overlayBatchScratch_.size());
         overlayBatchScratch_.push_back(
             {item.Rect, item.UV, {item.Opacity, item.Opacity, item.Opacity, item.Opacity}, {0.0f, item.Opacity, 1.0f, 1.0f}});
-        if (!overlayRuns_.empty() && overlayRuns_.back().Texture == texture)
+        if (!overlayRuns_.empty() && overlayRuns_.back().Phase == phase && overlayRuns_.back().Texture == texture)
             overlayRuns_.back().InstanceCount++;
         else
-            overlayRuns_.push_back({texture, instance, 1});
+            overlayRuns_.push_back({phase, texture, instance, 1});
     }
     if (overlayBatchScratch_.empty()) return nullptr;
 
@@ -626,7 +628,7 @@ GPUBufferPtr LotRenderer::PrepareOverlayBatch(SDL_GPUCommandBuffer* command) {
     return buffer;
 }
 
-void LotRenderer::EncodeOverlayRuns(const GPUBufferPtr& batch, SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command,
+void LotRenderer::EncodeOverlayRuns(int phase, const GPUBufferPtr& batch, SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command,
                                     Base::Vector2 canvas, SDL_GPUSampleCount sampleCount) {
     if (!batch || overlayRuns_.empty()) return;
     const SDL_Rect scissor{0, 0, static_cast<int>(canvas.X), static_cast<int>(canvas.Y)};
@@ -636,6 +638,7 @@ void LotRenderer::EncodeOverlayRuns(const GPUBufferPtr& batch, SDL_GPURenderPass
     SDL_GPUBuffer* storage = batch->Handle;
     SDL_BindGPUVertexStorageBuffers(pass, 0, &storage, 1);
     for (const auto& run : overlayRuns_) {
+        if (run.Phase != phase) continue;
         const SDL_GPUTextureSamplerBinding binding{run.Texture, GPU.AnisoSampler};
         SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
         Quad quad({}, canvas);
@@ -643,6 +646,64 @@ void LotRenderer::EncodeOverlayRuns(const GPUBufferPtr& batch, SDL_GPURenderPass
         SDL_PushGPUVertexUniformData(command, 0, &quad, sizeof(quad));
         SDL_DrawGPUPrimitives(pass, 6 * run.InstanceCount, 1, 0, 0);
     }
+}
+
+void LotRenderer::EncodePreview(const PreviewMeshes& preview, int key, Base::Vector4 rect, SDL_GPURenderPass* pass,
+                                SDL_GPUCommandBuffer* command, Base::Vector2 canvas, SDL_GPUSampleCount sampleCount) {
+    if (rect.Z <= 0.0f || rect.W <= 0.0f) return;
+    const SDL_Rect scissor{static_cast<int>(std::max(0.0f, rect.X)), static_cast<int>(std::max(0.0f, rect.Y)),
+                           static_cast<int>(rect.Z), static_cast<int>(rect.W)};
+    SDL_SetGPUScissor(pass, &scissor);
+    SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext::Program::Avatar, GPUContext::DepthMode::Mesh, sampleCount));
+
+    Base::Vector4 drawRect;
+    float turntableYaw = 0.0f;
+    if (preview.Buffers.size() > 1) {
+        const float widthSpan = key == 0 && previewTurntableActive_ && preview.MaxTurntableSpan > 0.0f
+                                    ? preview.MaxTurntableSpan
+                                    : static_cast<float>(preview.Bounds.Width);
+        const float scale = std::min(rect.Z / std::max(widthSpan, 0.001f), rect.W);
+        drawRect = {rect.X + rect.Z * 0.5f - scale * 0.5f, rect.Y + rect.W - scale, scale, scale};
+        if (key == 0 && previewTurntableActive_) turntableYaw = PreviewTurntableYaw();
+    } else {
+        drawRect = rect;
+    }
+
+    for (std::size_t index = 0; index < preview.Buffers.size(); index++) {
+        if (!preview.Buffers[index] || !preview.Buffers[index]->Handle || !preview.Textures[index]->Handle) continue;
+        const SDL_GPUTextureSamplerBinding binding{preview.Textures[index]->Handle, GPU.AnisoSampler};
+        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        auto* handle = preview.Buffers[index]->Handle;
+        SDL_BindGPUVertexStorageBuffers(pass, 0, &handle, 1);
+        Quad transform(drawRect, canvas);
+        transform.DepthInterval = {0.0f, turntableYaw, 0.0f, 0.0f};
+        SDL_PushGPUVertexUniformData(command, 0, &transform, sizeof(Quad));
+        SDL_DrawGPUPrimitives(pass, static_cast<Uint32>(preview.VertexCounts[index]), 1, 0, 0);
+    }
+}
+
+void LotRenderer::EncodePreviews(SDL_GPUCommandBuffer* command, const GPUTexture& color, const GPUTexture& depth,
+                                 const GPUBufferPtr& overlayBatch) {
+    const Base::Vector2 canvas{static_cast<float>(color.Width), static_cast<float>(color.Height)};
+    SDL_GPUColorTargetInfo colorTarget{};
+    colorTarget.texture = color.Handle;
+    colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
+    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo depthTarget{};
+    depthTarget.texture = depth.Handle;
+    depthTarget.clear_depth = 1.0f;
+    depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+    depthTarget.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    auto* pass = SDL_BeginGPURenderPass(command, &colorTarget, 1, &depthTarget);
+    if (!pass) throw SDLError("SDL_BeginGPURenderPass");
+    for (const auto& [key, rect] : PreviewPlacement->second) {  // std::map: in key order
+        if (const auto found = previews_.find(key); found != previews_.end())
+            EncodePreview(found->second, key, rect, pass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
+    }
+    EncodeOverlayRuns(1, overlayBatch, pass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
+    SDL_EndGPURenderPass(pass);
 }
 
 }  // namespace SimsSDL
