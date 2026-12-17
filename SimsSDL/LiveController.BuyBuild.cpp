@@ -1,10 +1,12 @@
 // LiveController.BuyBuild.cs and the parts of the other LiveController files that place objects: buy and build mode,
-// the held object's preview, and the build cursor. The catalog overlays, buying, moving, selling and the brushes are
-// not ported.
+// the held object's preview, buying, moving, selling and the build cursor. The build catalog, the brushes and plugin
+// catalog tabs are not ported.
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
 
+#include "Base/File.hpp"
 #include "SimsSDL/LiveController.hpp"
 
 namespace SimsSDL {
@@ -32,33 +34,53 @@ std::string Lower(std::string text) {
     return text;
 }
 
+// The picture of the object in hand; empty if it cannot be loaded.
+UIImage LoadDisposePreview(const Base::Json& reference, const std::string& root) {
+    const std::filesystem::path file(Text(reference, "file"));
+    if (file.empty() || file.filename() != file) return {};
+    try {
+        const SimsBitmap bitmap(Base::ReadAllBytes((std::filesystem::path(root) / file).string()));
+        if (bitmap.Width() > 512 || bitmap.Height() > 512) return {};
+        return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
 }  // namespace
 
 // --- the modes ---------------------------------------------------------------------------------------------------
 
-void LiveController::EnterEditingMode(bool buy) {
-    if (blockingDialog_) return;
+void LiveController::EnterEditingMode(bool buy, bool allowDuringDialog) {
+    if ((!allowDuringDialog && blockingDialog_) || awayLocked_ || emergencyLocked_) return;
     DismissMenu();
     if (!ui_.BuyMode && !ui_.BuildMode) resumeSpeed_ = speed_;
     ui_.BuildMode = !buy;
     ui_.BuyMode = buy;
     ui_.PanelMinimized = false;
+    ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
+    ui_.CatalogPopup().ShowPlacementError(std::nullopt);
+    ui_.Gameplay().SetHoveredPeopleTip(std::nullopt);
     bridge_.Send("view", Base::Json::Object({{"editing", true}}));
     // The game stands still while the lot is edited.
     bridge_.Send("speed", Base::Json::Object({{"value", 0}}));
     speed_ = 0;
 }
 
-void LiveController::ActivateBuyMode() {
-    EnterEditingMode(true);
+void LiveController::ActivateBuyMode(bool allowDuringDialog) {
+    EnterEditingMode(true, allowDuringDialog);
     if (!ui_.BuyMode) return;
-    buyPage_.reset();
-    pendingCatalog_ = bridge_.Send("catalogPage", Base::Json::Object({{"category", 0}, {"offset", 0}, {"count", 64}}));
+    CancelHeldEditSelection();
+    ui_.Buy().ClearCategory(0);
+    RequestCatalog(0);
 }
 
 void LiveController::ActivateBuildMode() {
     CancelHeldEditSelection();
-    EnterEditingMode(false);
+    EnterEditingMode(false, false);
+    if (!ui_.BuildMode) return;
+    pendingCatalog_.clear();
+    ui_.Buy().ClearPage();
 }
 
 void LiveController::LeaveEditingMode() {
@@ -69,16 +91,27 @@ void LiveController::LeaveEditingMode() {
     ui_.BuildMode = false;
     ui_.PanelMinimized = false;
     pendingCatalog_.clear();
-    buyPage_.reset();
+    ui_.Buy().ClearPage();
+    ui_.Buy().Hover(std::nullopt);
+    ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
+    ui_.CatalogPopup().ShowPlacementError(std::nullopt);
+    ui_.Gameplay().SetHoveredPeopleTip(std::nullopt);
     bridge_.Send("view", Base::Json::Object({{"editing", false}}));
     if (resumeSpeed_ > 0) SendSpeed(resumeSpeed_);
+}
+
+// A lot without a household is only there to be furnished and built on.
+void LiveController::EnsureSimlessEditingMode() {
+    if (simless_ && !ui_.BuyMode && !ui_.BuildMode && !ui_.OptionsMode && renderer_.Scene() && SceneReady() &&
+        canvas_.X > 1)
+        ActivateBuyMode(true);
 }
 
 void LiveController::BrowseBuyCatalog() {
     if (blockingDialog_) return;
     if (!ui_.BuyMode)
         ActivateBuyMode();
-    else
+    else if (!simless_)
         LeaveEditingMode();
 }
 
@@ -86,8 +119,112 @@ void LiveController::BrowseBuildCatalog() {
     if (blockingDialog_) return;
     if (!ui_.BuildMode)
         ActivateBuildMode();
-    else
+    else if (!simless_)
         LeaveEditingMode();
+}
+
+// --- the catalog -------------------------------------------------------------------------------------------------
+
+void LiveController::RequestCatalog(int offset) {
+    const auto& buy = ui_.Buy();
+    auto parameters = Base::Json::Object({{"category", buy.Category()},
+                                          {"offset", offset},
+                                          {"count", OriginalBuyLayout::Capacity(MenuFrame().Logical())}});
+    if (buy.RoomMode()) parameters.Set("room", buy.Room());
+    if (buy.FunctionSubSorting()) parameters.Set("subsort", buy.FunctionSubsort());
+    pendingCatalog_ = bridge_.Send("catalogPage", std::move(parameters));
+}
+
+void LiveController::PressModePanel(CGPoint point, CGSize canvas) {
+    if (blockingDialog_) return;
+    if (ui_.ShowsDisposePanel() && LiveUI::DisposePanelRect(canvas).Contains(point)) return SellHeldObject();
+    if (!ui_.BuyMode || (ui_.ShowsDisposePanel() && point.X >= 220)) return;
+    auto& buy = ui_.Buy();
+    const auto action = buy.ActionAt(point, canvas);
+    if (!action) return;
+
+    using Kind = OriginalBuyOverlay::Action::Kind;
+    if (action->What == Kind::Select) {
+        if (buy.Item(action->Guid)) HoldCatalogObject(action->Guid);
+        return;
+    }
+    if (action->What == Kind::Page) return RequestCatalog(action->Value);
+
+    CancelHeldEditSelection();
+    switch (action->What) {
+        case Kind::Category: buy.ClearCategory(action->Value); break;
+        case Kind::FunctionCategory: buy.ClearFunctionCategory(action->Value); break;
+        case Kind::FunctionSubsort: buy.ClearFunctionSubsort(action->Value); break;
+        case Kind::FunctionBack: buy.LeaveFunctionSubsort(); break;
+        case Kind::Room: buy.ClearRoom(action->Value); break;
+        case Kind::SubSort: buy.ClearSubSort(action->Value); break;
+        case Kind::Back: buy.LeaveSubSort(); break;
+        default: break;
+    }
+    RequestCatalog(0);
+}
+
+// The tooltip and the card of what the pointer is on in the catalog.
+void LiveController::HoverCatalog(CGPoint point, CGSize canvas, bool suppress) {
+    auto& buy = ui_.Buy();
+    const bool overDispose = ui_.ShowsDisposePanel() && LiveUI::DisposePanelRect(canvas).Contains(point);
+    const bool here = ui_.BuyMode && !suppress && !overDispose;
+    buy.Hover(here ? std::optional(point) : std::nullopt);
+    if (here)
+        if (const auto tip = buy.ToolTipAt(point, canvas))
+            ui_.Gameplay().SetHoveredPeopleTip(OriginalGameplayOverlay::TipAnchor{tip->first, tip->second});
+    const auto popup = here ? buy.PopupAt(point, canvas) : std::nullopt;
+    if (popup)
+        ui_.CatalogPopup().Hover(popup->Item, ui_.CurrentUptime(), popup->Icon, popup->AnchorMidX);
+    else
+        ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
+}
+
+void LiveController::SyncDisposePanel(std::optional<bool> markDirty) {
+    const auto& target = selection_.Target();
+    if (!target || !target->IsPlaced || !target->PlacedObject) {
+        ui_.DisposePanel.reset();
+        pendingDisposePreview_.reset();
+        return;
+    }
+    const auto& object = *target->PlacedObject;
+    const auto meta = placedMeta_.find(object.Id);
+    LiveUI::DisposePanelState next;
+    next.ObjectID = object.Id;
+    next.Sellable = object.Sellable;
+    if (meta != placedMeta_.end()) {
+        next.CatalogName = meta->second.CatalogName;
+        next.ResaleValue = meta->second.ResaleValue;
+        next.BuildModeType = meta->second.BuildModeType;
+    } else if (object.CatalogCategory) {
+        next.BuildModeType = std::max(0, *object.CatalogCategory - 7);
+    }
+    if (ui_.DisposePanel && ui_.DisposePanel->ObjectID == object.Id) next.Preview = ui_.DisposePanel->Preview;
+    const bool havePreview = static_cast<bool>(next.Preview.Texture);
+    ui_.DisposePanel = std::move(next);
+
+    const bool asked = pendingDisposePreview_ && pendingDisposePreview_->second == object.Id;
+    if (!markDirty && (havePreview || asked)) return;
+    const auto request = bridge_.Send(
+        "cursorObjectCreated", Base::Json::Object({{"objectID", object.Id}, {"dirty", markDirty.value_or(false)}}));
+    pendingDisposePreview_ = std::pair{request, object.Id};
+}
+
+void LiveController::SellHeldObject() {
+    const auto target = selection_.Target();
+    if (!ObjectEditing() || speed_ != 0 || blockingDialog_ || !target || !target->IsPlaced || !target->PlacedObject ||
+        !target->PlacedObject->Sellable)
+        return;
+    bridge_.Send("sellObject", Base::Json::Object({{"objectID", target->PlacedObject->Id}}));
+    CancelHeldEditSelection();
+}
+
+void LiveController::DeleteOrCancelHeldObject() {
+    if (!ObjectEditing() || speed_ != 0 || blockingDialog_ || !selection_.Target()) return;
+    if (selection_.Target()->IsPlaced)
+        SellHeldObject();
+    else
+        CancelHeldEditSelection();
 }
 
 bool LiveController::ObjectEditing() const {
@@ -96,6 +233,8 @@ bool LiveController::ObjectEditing() const {
 
 // Called every frame, after the messages.
 void LiveController::UpdateEditing() {
+    const auto& held = selection_.Target();
+    ui_.CatalogSelected = held && held->IsCatalog() ? std::optional(held->CatalogGuid) : std::nullopt;
     renderer_.ShowsPlacement = ui_.BuyMode || ui_.BuildMode;
     renderer_.ShowsGhost = ObjectEditing();
     renderer_.ShowsBuildCursor = ui_.BuildMode && !ObjectEditing() && desiredBuildCursor_.has_value();
@@ -108,6 +247,15 @@ void LiveController::UpdateEditing() {
 
 // What a state says about what can be edited.
 void LiveController::ApplyEditingState(const Base::Json& state) {
+    if (simless_) {
+        awayLocked_ = emergencyLocked_ = false;
+    } else {
+        if (const auto* away = state.Find("away")) awayLocked_ = away->kind() == Base::Json::Kind::True;
+        if (const auto* emergency = state.Find("emergencyBuyBuildLocked"))
+            emergencyLocked_ = emergency->kind() == Base::Json::Kind::True;
+        if ((awayLocked_ || emergencyLocked_) && (ui_.BuyMode || ui_.BuildMode)) LeaveEditingMode();
+    }
+
     auto level1 = BuildableArea::Create(state);
     auto level2 = BuildableArea::Create(state, "buildableLevel2");
     if (level1 || level2) {
@@ -120,6 +268,7 @@ void LiveController::ApplyEditingState(const Base::Json& state) {
     if (!objects || !objects->IsArray()) return;
     editableObjects_.clear();
     objectNames_.clear();
+    placedMeta_.clear();
     for (const auto& entry : objects->Items()) {
         const int id = Whole(entry, "id");
         if (id == 0 || Flag(entry, "avatar")) continue;
@@ -137,8 +286,13 @@ void LiveController::ApplyEditingState(const Base::Json& state) {
         if (master && master->kind() == Base::Json::Kind::Number) object.MultiTileMasterID = master->TryInt32();
         editableObjects_.push_back(object);
         objectNames_.emplace_back(id, Text(entry, "name"));
+        const int buildModeType =
+            Whole(entry, "buildModeType",
+                  object.CatalogCategory ? std::max(0, *object.CatalogCategory - 7) : 0);
+        placedMeta_[id] = {buildModeType, Whole(entry, "resaleValue"), Text(entry, "catalogName")};
     }
     selection_.Reconcile(editableObjects_);
+    SyncDisposePanel();
 }
 
 // Answers to what is asked for here.
@@ -149,12 +303,25 @@ void LiveController::EditingResponse(const Base::Json& message) {
     if (result && !result->IsObject()) result = nullptr;
 
     try {
-        if (id == pendingCatalog_) {
+        if (Text(message, "operation") == "moveObject") {
+            // The scene with the object in its new place comes with this message and is loaded before the next frame.
+            if (Flag(message, "ok"))
+                CancelHeldEditSelection();
+            else if (pointer_)
+                UpdatePlacement(*pointer_);
+        } else if (pendingDisposePreview_ && id == pendingDisposePreview_->first) {
+            const int object = pendingDisposePreview_->second;
+            pendingDisposePreview_.reset();
+            const auto* preview = result ? result->Find("preview") : nullptr;
+            if (preview && preview->IsObject() && ui_.DisposePanel && ui_.DisposePanel->ObjectID == object)
+                ui_.DisposePanel->Preview = LoadDisposePreview(*preview, renderer_.SceneRoot());
+        } else if (id == pendingCatalog_) {
             pendingCatalog_.clear();
-            if (result && ui_.BuyMode) {
-                auto page = BuyCatalogPage::FromJson(*result);
-                page.Validate();
-                buyPage_ = std::move(page);
+            if (result && ui_.BuyMode && renderer_.Scene()) {
+                ui_.Buy().Update(BuyCatalogPage::FromJson(*result), renderer_.SceneRoot());
+                const auto& held = selection_.Target();
+                if (held && held->IsCatalog() && !ui_.Buy().Item(held->CatalogGuid)) CancelHeldEditSelection();
+                if (pointer_) Hover(*pointer_);
             }
         } else if (pendingBuildCursor_ && id == pendingBuildCursor_->first) {
             const auto key = pendingBuildCursor_->second;
@@ -205,9 +372,9 @@ std::optional<std::pair<GroundTile, std::optional<int>>> LiveController::Resolve
     Base::Vector2 point, const BuySelection::SelectionTarget& target) {
     const auto category = target.PlacedObject ? target.PlacedObject->CatalogCategory : std::nullopt;
     bool portal = category == 8 || category == 9 || category == 12;
-    if (!target.IsPlaced && buyPage_)
-        for (const auto& item : buyPage_->Items)
-            if (item.Guid == target.CatalogGuid) portal = item.Category == 8 || item.Category == 9 || item.Category == 12;
+    if (!target.IsPlaced)
+        if (const auto* item = ui_.Buy().Item(target.CatalogGuid))
+            portal = item->Category == 8 || item->Category == 9 || item->Category == 12;
     if (portal) {
         if (const auto wall = renderer_.WallAt(point, canvas_);
             wall && wall->Level == ViewLevel() && !wall->Edge && wall->Direction >= 0 && wall->Direction <= 3)
@@ -221,6 +388,13 @@ std::optional<std::pair<GroundTile, std::optional<int>>> LiveController::Resolve
 void LiveController::UpdatePlacement(Base::Vector2 point) {
     const auto& target = selection_.Target();
     const auto resolved = target ? ResolvePlacementTarget(point, *target) : std::nullopt;
+
+    // The error of an unaffordable item stays while it is over the lot.
+    const auto* item = target && target->IsCatalog() ? ui_.Buy().Item(target->CatalogGuid) : nullptr;
+    const auto* state = ui_.Gameplay().State();
+    const int budget = state ? state->Budget.value_or(0) : 0;
+    if (!item || item->Price <= budget || !resolved) ui_.CatalogPopup().ShowPlacementError(std::nullopt);
+
     const auto clear = [&] {
         if (desiredPlacement_) renderer_.UpdatePlacement(nullptr);
         desiredPlacement_.reset();
@@ -313,6 +487,9 @@ bool LiveController::CancelHeldEditSelection() {
     if (!selection_.Target()) return false;
     placementAnchor_.reset();
     selection_.Cancel();
+    ui_.CatalogSelected.reset();
+    SyncDisposePanel();
+    ui_.CatalogPopup().ShowPlacementError(std::nullopt);
     renderer_.UpdatePlacement(nullptr);
     desiredPlacement_.reset();
     checkedPlacement_.reset();
@@ -345,9 +522,35 @@ void LiveController::EditingRelease(Base::Vector2 point) {
     UpdatePlacement(point);
 }
 
-// So far only picks up. With something held, block 12 buys or moves it at HeldPlacementAt(point).
+// Puts down what is held, buying or moving it, or picks up what is under the pointer.
 void LiveController::EditObject(Base::Vector2 point) {
-    if (selection_.Target()) return;
+    if (!ObjectEditing() || speed_ != 0 || blockingDialog_ || OverPanelControls(point)) return;
+
+    if (const auto target = selection_.Target()) {
+        const auto held = HeldPlacementAt(point);
+        if (!held) return;
+        // The server counts in sixteenths of a tile and takes the middle.
+        auto parameters = Base::Json::Object({{"x", held->Tile.X * 16 + 8},
+                                              {"y", held->Tile.Y * 16 + 8},
+                                              {"level", held->Level},
+                                              {"direction", held->Direction}});
+        if (!target->IsPlaced) {
+            const auto* item = ui_.Buy().Item(target->CatalogGuid);
+            const auto* state = ui_.Gameplay().State();
+            if (item && item->Price <= (state ? state->Budget.value_or(0) : 0)) {
+                parameters.Set("guid", target->CatalogGuid);
+                bridge_.Send("buyObject", std::move(parameters));
+            } else {
+                ui_.CatalogPopup().ShowPlacementError(ui_.Strings.InsufficientFunds(),
+                                                      {point.X / Scale(), point.Y / Scale()});
+            }
+        } else if (target->PlacedObject && target->PlacedObject->Movable) {
+            parameters.Set("objectID", target->PlacedObject->Id);
+            bridge_.Send("moveObject", std::move(parameters));
+        }
+        return;
+    }
+
     const auto id = renderer_.ObjectAt(point, canvas_);
     if (!id) return;
     for (const auto& object : editableObjects_) {
@@ -356,6 +559,7 @@ void LiveController::EditObject(Base::Vector2 point) {
                            (object.CatalogCategory == 10 || object.CatalogCategory == 12));
         if (object.Id != *id || !here) continue;
         selection_.ChooseObject(object);
+        SyncDisposePanel(object.Movable);
         return;
     }
 }
@@ -410,15 +614,23 @@ bool LiveController::ScriptBuildCursorShown() const {
            checkedBuildCursor_ == desiredBuildCursor_;
 }
 
-bool LiveController::ScriptHoldCatalogItem(const std::string& name) {
+bool LiveController::ScriptCatalogReady() {
+    const auto& page = ui_.Buy().Page();
+    return ui_.BuyMode && pendingCatalog_.empty() && pendingViewId_.empty() && page && !page->Items.empty();
+}
+
+std::optional<Base::Vector2> LiveController::PointOnCatalogItem(const std::string& name) {
     const auto needle = Lower(name);
-    if (!buyPage_ || needle.empty()) return false;
-    for (const auto& item : buyPage_->Items) {
-        if (Lower(item.Name).find(needle) == std::string::npos) continue;
-        HoldCatalogObject(item.Guid);
-        return true;
+    const auto& page = ui_.Buy().Page();
+    if (!page || needle.empty()) return std::nullopt;
+    const CGSize canvas = MenuFrame().Logical();
+    const int count = std::min(static_cast<int>(page->Items.size()), OriginalBuyLayout::Capacity(canvas));
+    for (int index = 0; index < count; index++) {
+        if (Lower(page->Items[static_cast<std::size_t>(index)].Name).find(needle) == std::string::npos) continue;
+        const CGRect rect = OriginalBuyLayout::Thumbnail(index, canvas);
+        return Base::Vector2{static_cast<float>(rect.MidX()) * Scale(), static_cast<float>(rect.MidY()) * Scale()};
     }
-    return false;
+    return std::nullopt;
 }
 
 // An object by number, or those whose name has the text in it.

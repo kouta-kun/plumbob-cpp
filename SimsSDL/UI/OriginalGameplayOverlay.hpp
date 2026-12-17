@@ -69,6 +69,9 @@ public:
     // LayoutAndParts
     std::vector<UIPart> Parts(CGSize canvas, bool panelMinimized = false);
     std::vector<UIPart> TooltipParts(CGSize canvas);
+    // For buy and build mode: the back of the universal controls, and the clock, friends and funds on it.
+    UIPart UniversalBackPart(CGSize canvas) const;
+    std::vector<UIPart> UniversalStatusParts(CGSize canvas) const;
     std::vector<Control> Controls(CGSize canvas, bool panelMinimized = false);
     std::optional<int> Selection(CGPoint point, CGSize canvas) const;
     void UpdatePersonHover(CGPoint point, CGSize canvas);
@@ -199,6 +202,7 @@ private:
 
     std::optional<GameplayPanelState> state_;
     std::vector<UIPart> body_;  // from the top of the panel
+    std::vector<UIPart> status_;  // the part of body_ that buy and build mode keep
     std::vector<Queued> queued_;
     std::map<std::string, UIImage> resources_;
     std::string root_;

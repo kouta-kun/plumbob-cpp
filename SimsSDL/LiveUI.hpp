@@ -11,6 +11,8 @@
 #include "SimsSDL/Core/OriginalUiLayouts.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/Packs.hpp"
+#include "SimsSDL/UI/OriginalBuyOverlay.hpp"
+#include "SimsSDL/UI/OriginalCatalogPopup.hpp"
 #include "SimsSDL/UI/OriginalGameplayOverlay.hpp"
 #include "SimsSDL/UI/OriginalUIStrings.hpp"
 #include "SimsSDL/UI/SpeedControlOverlay.hpp"
@@ -30,8 +32,28 @@ private:
     LiveUI& ui_;
 };
 
+// The catalog's card and the placement error.
+class CatalogPopupOverlay : public UIOverlay {
+public:
+    explicit CatalogPopupOverlay(LiveUI& ui) : ui_(ui) {}
+    void Draw(const UIFrame& frame, std::vector<UIDraw>& draws) override;
+
+private:
+    LiveUI& ui_;
+};
+
 class LiveUI {
 public:
+    // The placed object in hand, shown over the right of the panel.
+    struct DisposePanelState {
+        int ObjectID = 0;
+        std::string CatalogName;
+        int ResaleValue = 0;
+        bool Sellable = false;
+        int BuildModeType = 0;
+        UIImage Preview;
+    };
+
     // Keeps a reference to the content.
     explicit LiveUI(const GameContent& content);
     LiveUI(const LiveUI&) = delete;
@@ -72,6 +94,21 @@ public:
     bool RoofsVisible = false;
     int ViewLevel = 1;
     OriginalGameplayOverlay& Gameplay() { return gameplay_; }
+    OriginalBuyOverlay& Buy() { return buy_; }
+    OriginalCatalogPopup& CatalogPopup() { return catalogPopup_; }
+    // The catalog item in hand.
+    std::optional<std::uint32_t> CatalogSelected;
+    std::optional<DisposePanelState> DisposePanel;
+    bool ShowsDisposePanel() const {
+        return (BuyMode || BuildMode) && !OptionsMode && !CameraVisible && DisposePanel.has_value();
+    }
+    static CGRect DisposePanelRect(CGSize canvas) {
+        return {220, canvas.Height - 100, std::max(0.0, canvas.Width - 220), 100};
+    }
+    // A press on the panel in buy or build mode, on the logical canvas.
+    std::function<void(CGPoint point, CGSize canvas)> ModePanelPressed;
+    // What the panel shows in place of the live one in buy or build mode.
+    void DrawEditing(const UIFrame& frame, std::vector<UIDraw>& draws);
     // Shows a screen of its own in place of the lot's interface.
     void ShowScreen(UIOverlay* screen);
 
@@ -95,6 +132,9 @@ private:
     void UpdatePausedBannerState(int speed);
 
     UIOverlay* screen_ = nullptr;
+    std::vector<std::string> disposeStrings_;  // UIText.iff 136
+    std::string disposePrompt_;
+    std::vector<UIImage> disposeLines_;
     UIImage pausedBanner_;
     int pausedBannerTextWidth_ = 0;
     double pausedBannerTimeoutSeconds_ = 3;
@@ -102,10 +142,13 @@ private:
     bool pausedBannerVisible_ = false;
     std::optional<double> pausedBannerExpiresAt_;
 
+    OriginalBuyOverlay buy_;
+    OriginalCatalogPopup catalogPopup_;
     // Attached to Layers, so they come last.
     OriginalGameplayOverlay gameplay_;
     SpeedControlOverlay speedControl_;
     PanelTooltipOverlay panelTooltips_{*this};
+    CatalogPopupOverlay catalogPopupOverlay_{*this};
 };
 
 }  // namespace SimsSDL

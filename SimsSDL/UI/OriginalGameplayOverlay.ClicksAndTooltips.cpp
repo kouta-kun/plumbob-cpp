@@ -666,6 +666,15 @@ void OriginalGameplayOverlay::Prepare(CGSize canvas) {
 bool OriginalGameplayOverlay::Press(const UIFrame& frame, CGPoint point) {
     const CGPoint local = frame.Local(point);
     const CGSize canvas = frame.Logical();
+    if (ui_.BuyMode || ui_.BuildMode) {
+        for (std::size_t i = 0; i < controls_.size(); i++) {
+            if (!ControlRect(i, canvas).Contains(local)) continue;
+            if (ui_.ControlChosen) ui_.ControlChosen(OriginalUniversalControl::All[i].Kind);
+            return false;
+        }
+        if (ui_.ModePanelPressed) ui_.ModePanelPressed(local, canvas);
+        return false;
+    }
     const bool options = ui_.OptionsMode, live = !options && !ui_.PanelMinimized;
 
     if (live && ui_.SimChosen)

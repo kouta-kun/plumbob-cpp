@@ -71,9 +71,26 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
             case Action::Story2: SelectStory(2); break;
             case Action::Roofs: ToggleRoofs(); break;
             case Action::Options: OfferReturnToNeighborhood(); break;
-            default: break;  // the modes these open are not ported
+            case Action::Live:
+                if (!simless_ && (ui_.BuyMode || ui_.BuildMode)) LeaveEditingMode();
+                break;
+            case Action::Buy:
+                // A second press changes between the function and the room buttons.
+                if (!ui_.BuyMode) {
+                    BrowseBuyCatalog();
+                } else {
+                    CancelHeldEditSelection();
+                    ui_.Buy().ToggleMode();
+                    RequestCatalog(0);
+                }
+                break;
+            case Action::Build:
+                if (!ui_.BuildMode) BrowseBuildCatalog();
+                break;
+            default: break;  // help is not ported
         }
     };
+    ui_.ModePanelPressed = [this](CGPoint point, CGSize canvas) { PressModePanel(point, canvas); };
     chosenSpeed_ = options_.Speed;
     lotSaveDisabled_ = options_.LotSaveDisabled;
     if (OnMap())
@@ -246,6 +263,11 @@ void LiveController::UpdatePanel(const Base::Json& message) {
 void LiveController::SendSpeed(int value) {
     if (simless_) return;
     if (value > 0) lastRunningSpeed_ = value;
+    // The game stands still in buy and build mode; this is the speed to go back to.
+    if (ui_.BuyMode || ui_.BuildMode) {
+        resumeSpeed_ = value;
+        return;
+    }
     speed_ = value;
     chosenSpeed_ = value;
     bridge_.Send("speed", Base::Json::Object({{"value", value}}));
@@ -439,6 +461,11 @@ bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
         case SDLK_S: SaveGame(); return true;
         case SDLK_L: LoadGame(); return true;
         case SDLK_B: BrowseBuyCatalog(); return true;
+        case SDLK_F1: ui_.ControlChosen(OriginalUniversalControl::Action::Live); return true;
+        case SDLK_F2: ui_.ControlChosen(OriginalUniversalControl::Action::Buy); return true;
+        case SDLK_F3: ui_.ControlChosen(OriginalUniversalControl::Action::Build); return true;
+        case SDLK_DELETE:
+        case SDLK_BACKSPACE: DeleteOrCancelHeldObject(); return true;
         case SDLK_F: BrowseBuildCatalog(); return true;
         case SDLK_R: RotateHeld(1); return true;
         case SDLK_ESCAPE: return CancelHeldEditSelection();
@@ -490,6 +517,8 @@ void LiveController::Leave() {
     pointer_.reset();
     ui_.Layers.Leave();
     ui_.HoveredUniversalControl.reset();
+    ui_.Buy().Hover(std::nullopt);
+    ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
     if (OnMap()) HoverNeighborhood({-1000, -1000});
     ui_.Gameplay().SetPanelTip(std::nullopt);
     ui_.Gameplay().SetHoveredNeed(std::nullopt);
@@ -506,7 +535,13 @@ std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
     }
     auto& gameplay = ui_.Gameplay();
     const CGSize canvas = MenuFrame().Logical();
-    auto controls = gameplay.Controls(canvas, ui_.PanelMinimized);
+    auto controls = ui_.BuyMode     ? ui_.Buy().Controls(canvas)
+                    : ui_.BuildMode ? std::vector<OriginalGameplayOverlay::Control>{}
+                                    : gameplay.Controls(canvas, ui_.PanelMinimized);
+    if (ui_.ShowsDisposePanel()) {
+        std::erase_if(controls, [](const auto& control) { return control.second.X >= 220; });
+        controls.emplace_back("Dispose Object", LiveUI::DisposePanelRect(canvas));
+    }
     for (std::size_t i = 0; i < OriginalUniversalControl::All.size(); i++)
         controls.emplace_back(OriginalUniversalControl::All[i].Label, gameplay.ControlRect(i, canvas));
     controls.emplace_back("Budget", OriginalGameplayOverlay::FundsRect.OffsetBy(0, canvas.Height - 150));
@@ -526,6 +561,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
     if (dialogOverlay_ && (blockingDialog_ || (!pie_ && dialogOverlay_->Covers(frame, {point.X, point.Y})))) {
         ui_.HoveredSpeedControl.reset();
         gameplay.ClearInventoryHover();
+        HoverCatalog(local, canvas, true);
         return;
     }
 
@@ -533,7 +569,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
     const bool modes = ui_.BuyMode || ui_.BuildMode || ui_.OptionsMode || ui_.CameraVisible;
     const bool hidden = suppress || modes || ui_.PanelMinimized;
     const double top = canvas.Height - 150;
-    if (suppress || ui_.PanelMinimized)
+    if (suppress || modes || ui_.PanelMinimized)
         gameplay.SetHoveredPerson(std::nullopt);
     else
         gameplay.UpdatePersonHover(local, canvas);
@@ -584,6 +620,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
         }
     }
     gameplay.SetHoveredPeopleTip(std::move(peopleTip));
+    HoverCatalog(local, canvas, suppress);
     gameplay.HoverInventory(suppress || ui_.PanelMinimized ? CGPoint{-1000, -1000} : local, canvas);
 }
 
@@ -615,6 +652,8 @@ bool LiveController::Wheel(Base::Vector2 point, int steps) {
 // The right button selects a Sim, scrolls when dragged, or centres on the tile clicked.
 void LiveController::RightDown(Base::Vector2 point) {
     ui_.Gameplay().DismissTooltips();
+    // On the panel it puts back what is held.
+    if ((ui_.BuyMode || ui_.BuildMode) && !blockingDialog_ && OverPanelControls(point)) CancelHeldEditSelection();
     if (ui_.Layers.RightPress({point.X, point.Y}) || blockingDialog_ || OnMap() || localDialog_) return;
     rightOrigin_ = point;
     rightCurrent_ = point;
@@ -664,6 +703,7 @@ void LiveController::Tick(Base::Vector2 canvas) {
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
+    EnsureSimlessEditingMode();
     UpdateEditing();
     SyncSimulatorView();
 

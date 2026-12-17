@@ -320,6 +320,7 @@ void OriginalGameplayOverlay::Update(GameplayPanelState next, const std::string&
         AppendHouseParts(*next.House, parts);
     }
 
+    const auto statusStart = parts.size();
     const int hour = next.Hours % 12 == 0 ? 12 : next.Hours % 12;
     const std::string minutes = (next.Minutes < 10 ? "0" : "") + std::to_string(next.Minutes);
     const auto clock = Text(std::to_string(hour) + ":" + minutes + " " +
@@ -334,6 +335,8 @@ void OriginalGameplayOverlay::Update(GameplayPanelState next, const std::string&
         const auto money = Text("\xc2\xa7" + Grouped(*next.Budget), ui_.Font, 0x29, 0xe6, 0x5e);
         parts.push_back({money, {178 - money.Size.Width, 125, money.Size.Width, money.Size.Height}});
     }
+
+    status_.assign(parts.begin() + static_cast<std::ptrdiff_t>(statusStart), parts.end());
 
     std::vector<Queued> queued;
     if (selected) {
@@ -961,7 +964,23 @@ void OriginalGameplayOverlay::AppendControls(const UIFrame& frame, std::vector<U
     }
 }
 
+UIPart OriginalGameplayOverlay::UniversalBackPart(CGSize canvas) const {
+    return {universal_, {0, canvas.Height - 150 - 33, 220, 183}};
+}
+
+std::vector<UIPart> OriginalGameplayOverlay::UniversalStatusParts(CGSize canvas) const {
+    auto parts = status_;
+    for (auto& part : parts) part.Rect = part.Rect.OffsetBy(0, canvas.Height - 150);
+    return parts;
+}
+
 void OriginalGameplayOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws) {
+    if (ui_.BuyMode || ui_.BuildMode) {
+        AppendBack(frame, draws);
+        ui_.DrawEditing(frame, draws);
+        AppendControls(frame, draws);
+        return;
+    }
     const auto parts = Parts(frame.Logical(), ui_.PanelMinimized);
     if (!ui_.PanelMinimized) AppendBack(frame, draws);
     Append(draws, parts, frame.Scale);
@@ -971,6 +990,8 @@ void OriginalGameplayOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& dr
 bool OriginalGameplayOverlay::Covers(const UIFrame& frame, CGPoint point) const {
     const CGPoint local = frame.Local(point);
     const CGSize canvas = frame.Logical();
+    // The upper universal buttons stick out above the panel.
+    if (ui_.BuyMode || ui_.BuildMode) return local.Y >= canvas.Height - 150 || ContainsPanel(local, canvas);
     for (int i = 0; i < ShownActions(canvas.Width); i++)
         if (CurrentActionRect(i).Contains(local)) return true;
     return ContainsPanel(local, canvas, ui_.PanelMinimized);

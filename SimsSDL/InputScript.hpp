@@ -41,6 +41,7 @@ private:
     int sceneDeadline_ = 0;  // non-zero while waiting for a scene
     Uint64 sceneDeadlineTime_ = 0;
     int conditionDeadline_ = 0;  // non-zero while waiting for condition_
+    long long revisionBefore_ = 0;  // at the last click, for waitfor built
     std::string condition_;
     int mapDeadline_ = 0;  // non-zero while waiting for the map or a dialog
     std::optional<std::string> failed_;

@@ -2,7 +2,7 @@
 
 // LiveController*.cs: ties the simulation to the renderer. Loads a house, applies what the server sends, and turns
 // keys and the pointer into requests. The interface gets the pointer and the keys first (LiveUI). Buy and build mode
-// place objects (LiveController.BuyBuild.cpp) but have no catalog overlays yet.
+// are in LiveController.BuyBuild.cpp; build mode has no catalog overlay yet.
 #include <SDL3/SDL.h>
 
 #include <functional>
@@ -105,7 +105,7 @@ public:
     // Buy and build mode (LiveController.BuyBuild.cpp). This is what the catalog overlays call.
     void BrowseBuyCatalog();  // enters the mode, or leaves it for live mode
     void BrowseBuildCatalog();
-    void ActivateBuyMode();
+    void ActivateBuyMode(bool allowDuringDialog = false);
     void ActivateBuildMode();
     void LeaveEditingMode();
     // What is held over the lot. Choose through HoldCatalogObject, so that the preview follows at once.
@@ -114,6 +114,9 @@ public:
     void RotateHeld(int steps);
     // Puts down what is held; false if nothing was. Call it too after a purchase or a move.
     bool CancelHeldEditSelection();
+    void SellHeldObject();
+    // The Delete key: sells a placed object, puts back a catalog one.
+    void DeleteOrCancelHeldObject();
     struct HeldPlacement {
         GroundTile Tile;
         int Level = 0, Direction = 1;
@@ -139,9 +142,12 @@ public:
     // For scripts.
     bool ScriptPlacementChecked() const;
     bool ScriptPlacementValid() const { return ScriptPlacementChecked() && renderer_.PlacementIsValid() == true; }
-    bool ScriptCatalogReady() const { return buyPage_.has_value() && pendingViewId_.empty(); }
+    bool ScriptCatalogReady();
+    bool ScriptCardOpen() { return ui_.CatalogPopup().IsFullyOpen(ui_.CurrentUptime()); }
+    long long ScriptSceneRevision() const { return sceneRevision_; }
     bool ScriptBuildCursorShown() const;
-    bool ScriptHoldCatalogItem(const std::string& name);
+    // The middle of the catalog thumbnail with that text in the item's name.
+    std::optional<Base::Vector2> PointOnCatalogItem(const std::string& name);
     std::optional<Base::Vector2> PointOnObject(const std::string& name);
 
     // The household's Sims.
@@ -205,7 +211,13 @@ private:
     int NeighborhoodModeForCurrentLot() const;
 
     // LiveController.BuyBuild.cpp.
-    void EnterEditingMode(bool buy);
+    void EnterEditingMode(bool buy, bool allowDuringDialog);
+    void EnsureSimlessEditingMode();
+    void RequestCatalog(int offset);
+    void PressModePanel(CGPoint point, CGSize canvas);
+    void HoverCatalog(CGPoint point, CGSize canvas, bool suppress);
+    // Shows what is in hand on the panel. markDirty is set when it has just been picked up.
+    void SyncDisposePanel(std::optional<bool> markDirty = std::nullopt);
     bool ObjectEditing() const;
     void UpdateEditing();
     void ApplyEditingState(const Base::Json& state);
@@ -320,7 +332,14 @@ private:
     std::optional<int> edgeRegion_;
 
     BuySelection selection_;
-    std::optional<BuyCatalogPage> buyPage_;  // the first page, until the buy overlay keeps its own
+    // What the state says about a placed object, for the panel.
+    struct PlacedObjectMeta {
+        int BuildModeType = 0, ResaleValue = 0;
+        std::string CatalogName;
+    };
+    std::map<int, PlacedObjectMeta> placedMeta_;
+    std::optional<std::pair<std::string, int>> pendingDisposePreview_;  // the request and the object
+    bool awayLocked_ = false, emergencyLocked_ = false;  // no buying or building here
     std::string pendingCatalog_;
     int resumeSpeed_ = 0;  // the speed to go back to from buy or build mode
     std::optional<std::pair<std::string, PlacementKey>> pendingPlacement_;
