@@ -8,6 +8,7 @@
 #include <set>
 
 #include "Base/File.hpp"
+#include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/LotSurroundings.hpp"
 #include "SimsSDL/LotRenderer.hpp"
@@ -413,6 +414,45 @@ void LotRenderer::UpdateFloorBrush(const std::optional<FloorBrushSelection>& rec
     std::vector<TerrainVertex> vertices;
     for (const auto& point : rectangle->Geometry(*scene_)) vertices.push_back(Flat({point.X, point.Y}, color));
     SetBrushVertices(std::move(vertices));
+}
+
+void LotRenderer::UpdateFoundationBrush(const FloorBrushRectangle& rectangle, float lift, bool refused) {
+    if (!scene_) return SetBrushVertices({});
+    const auto block = FoundationBrush::Block(*scene_, rectangle, lift);
+    std::vector<TerrainVertex> vertices;
+    for (const auto& item : block) {
+        const float shade = item.Face == FoundationBrush::Face::Top ? 1.0f
+                            : item.Face == FoundationBrush::Face::Left ? 0.72f : 0.5f;
+        const Base::Vector3 tone = (refused ? Base::Vector3{0.42f, 0.08f, 0.03f} : Base::Vector3{0.07f, 0.15f, 0.40f}) * shade;
+        vertices.push_back(Flat(item.Point, {tone.X, tone.Y, tone.Z, 0.34f}));
+    }
+    SetBrushVertices(std::move(vertices));
+}
+
+void LotRenderer::UpdateFoundationSideBrush(const std::optional<FoundationSide>& side, bool deleting) {
+    if (!side || !scene_) {
+        if (foundationSideBrush_) {
+            foundationSideBrush_.reset();
+            SetBrushVertices({});
+        }
+        return;
+    }
+    const std::tuple key{side->X, side->Y, side->Side, deleting, sceneRevision_};
+    if (foundationSideBrush_ == key) return;
+    const bool steps = side->Side >= SimsEngine::World::LotFoundation::StepsSide;
+    const Base::Vector4 wash = deleting ? Base::Vector4{0.42f, 0.08f, 0.03f, 0.4f} : Base::Vector4{0.07f, 0.15f, 0.40f, 0.4f};
+    std::vector<TerrainVertex> vertices;
+    if (scene_->Meshes)
+        for (const auto& mesh : *scene_->Meshes) {
+            if (!mesh.FoundationSide || mesh.FoundationSide->size() != 3) continue;
+            const int x = (*mesh.FoundationSide)[0], y = (*mesh.FoundationSide)[1], edge = (*mesh.FoundationSide)[2];
+            if (x != side->X || y != side->Y ||
+                (steps ? edge < SimsEngine::World::LotFoundation::StepsSide : edge != side->Side))
+                continue;
+            for (const auto& vertex : mesh.Vertices) vertices.push_back(Flat({vertex.X, vertex.Y}, wash));
+        }
+    SetBrushVertices(std::move(vertices));
+    foundationSideBrush_ = key;
 }
 
 void LotRenderer::UpdatePlacement(const PlacementPreview* preview) {

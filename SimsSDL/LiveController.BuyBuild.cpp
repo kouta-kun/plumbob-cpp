@@ -1,13 +1,15 @@
 // LiveController.BuyBuild.cs and the parts of the other LiveController files that place objects: buy and build mode,
 // the held object's preview, buying, moving, selling, the build cursor, and the build tools for walls, floors and
-// wallpaper. Terrain, pools, roofs, foundations and plugin catalog tabs are not ported.
+// wallpaper, terrain, pools, foundations and roofs (the roofs in LiveController.Roofs.cpp). Plugin catalog tabs are not ported.
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <random>
 #include <filesystem>
 #include <set>
 
 #include "Base/File.hpp"
+#include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsSDL/Core/WallpaperBrush.hpp"
 #include "SimsSDL/LiveController.hpp"
 
@@ -96,6 +98,10 @@ void LiveController::LeaveEditingMode() {
     floorStroke_.reset();
     wallpaperStroke_.reset();
     wallBrush_.reset();
+    CancelRoofStroke();
+    ClearRoofSelection();
+    CancelTerrainStroke();
+    ForgetFoundationQuote();
     FinishWallScaffold(false);
     ClearFloorBrush();
     renderer_.UpdateWallBrush(std::nullopt);
@@ -165,13 +171,18 @@ const char* BuildCatalogKindRawValue(BuildCatalogPage::CatalogKind kind) {
 }
 
 void LiveController::RequestBuildCatalog(int offset) {
-    const int count = OriginalBuildLayout::Capacity(MenuFrame().Logical());
     const auto& build = ui_.Build();
-    if (const auto tool = build.ObjectTool(); tool && OriginalBuildObjectToolExtensions::Category(*tool)) {
+    const int count = !build.ObjectTool() && build.Kind() == BuildCatalogPage::CatalogKind::Roof
+                          ? OriginalBuildOverlay::RoofCapacity(MenuFrame().Logical())
+                          : OriginalBuildLayout::Capacity(MenuFrame().Logical());
+    std::optional<int> objectCategory;
+    if (build.ObjectTool())
+        objectCategory = OriginalBuildObjectToolExtensions::Category(*build.ObjectTool());
+    else if (RoofToolShowsRoofs() && DormerChosen())
+        objectCategory = OriginalBuildObjectToolExtensions::Category(OriginalBuildObjectTool::Window);
+    if (objectCategory) {
         pendingBuildCatalog_ = bridge_.Send(
-            "catalogPage", Base::Json::Object({{"category", *OriginalBuildObjectToolExtensions::Category(*tool)},
-                                               {"offset", offset},
-                                               {"count", count}}));
+            "catalogPage", Base::Json::Object({{"category", *objectCategory}, {"offset", offset}, {"count", count}}));
     } else {
         pendingBuildCatalog_ = bridge_.Send(
             "buildCatalogPage",
@@ -190,26 +201,88 @@ void LiveController::PressBuildPanel(CGPoint point, CGSize canvas) {
         case Kind::Select:
             CancelHeldEditSelection();
             build.Choose(action->Id);
+            if (build.Kind() == BuildCatalogPage::CatalogKind::Roof)
+                bridge_.Send("roof", Base::Json::Object({{"style", static_cast<int>(action->Id)}}));
             if (pointer_) UpdateBuildPreview(*pointer_);
             break;
+        case Kind::FoundationHeight: build.FoundationHeightIndex = action->Index; break;
+        case Kind::FoundationMode:
+            build.FoundationModeIndex = action->Index;
+            floorBrush_.reset();
+            ForgetFoundationQuote();
+            ShowBuildRefusal(std::nullopt);
+            break;
+        case Kind::RoofAuto: ChooseAutoRoof(action->Index); break;
+        case Kind::RoofTrim: ChooseRoofTrim(action->Index); break;
+        case Kind::RoofDraw: ChooseRoofDrawShape(action->Index); break;
+        case Kind::RoofPitch:
+            if (RoofPieceSelected()) {
+                EditSelectedRoof("pitch", action->Pitch);
+                break;
+            }
+            build.SelectedRoofPitch = action->Pitch;
+            bridge_.Send("roof", Base::Json::Object({{"pitch", action->Pitch}}));
+            break;
+        case Kind::Terrain:
+        case Kind::TerrainMode: {
+            DismissMenu();
+            CancelHeldEditSelection();
+            build.ChangeTerrainMode(action->What == Kind::Terrain ? TerrainBrushMode::Raise : action->Mode);
+            ClearBuildCursor();
+            ClearFloorBrush();
+            if (ViewLevel() != 1 || RoofsVisible()) {
+                SelectStory(1, false);
+            } else {
+                bridge_.Send("view", Base::Json::Object({{"editing", true}, {"doorWindowTool", false}, {"wallpaperTool", false}}));
+            }
+            break;
+        }
         case Kind::SelectObject:
+            if (RoofToolShowsRoofs()) {
+                ChooseDormerWindow(action->Guid);
+                break;
+            }
             ClearBuildCursor();
             ClearFloorBrush();
             if (!HoldBuildObject(action->Guid)) break;
             bridge_.Send("cursorObjectCreated");
             break;
         case Kind::Kind: {
+            const auto catalog = action->Catalog;
+            CancelRoofStroke();
+            ClearRoofSelection();
             DismissMenu();
             CancelHeldEditSelection();
             ClearBuildCursor();
             wallpaperStroke_.reset();
             ClearFloorBrush();
-            // Roofs are not shown while building walls and floors.
-            if (RoofsVisible()) {
+            const bool leavingRoof = build.Kind() == BuildCatalogPage::CatalogKind::Roof &&
+                                     catalog != BuildCatalogPage::CatalogKind::Roof;
+            const int grounded = catalog == BuildCatalogPage::CatalogKind::Water ||
+                                         catalog == BuildCatalogPage::CatalogKind::Foundation
+                                     ? 1
+                                 : leavingRoof ? levelBeforeRoofTool_.value_or(ViewLevel())
+                                               : ViewLevel();
+            if (catalog == BuildCatalogPage::CatalogKind::Roof) {
+                // The roof tool looks at the roofs from the top storey.
+                if (build.Kind() != BuildCatalogPage::CatalogKind::Roof) levelBeforeRoofTool_ = ViewLevel();
+                pending_.Roofs = true;
+                pending_.WallMode = "up";
+                auto parameters = Base::Json::Object({{"visible", true}, {"doorWindowTool", false}});
+                const int stories = renderer_.StoryCount();
+                if (stories > 1) {
+                    pending_.Level = stories;
+                    parameters.Set("level", stories);
+                }
+                SendView("roofs", std::move(parameters));
+            } else if (grounded != ViewLevel()) {
+                build.ChangeKind(catalog);
+                SelectStory(grounded, false);
+            } else if (RoofsVisible()) {
                 pending_.Roofs = false;
                 SendView("roofs", Base::Json::Object({{"visible", false}, {"doorWindowTool", false}}));
             }
-            build.ChangeKind(action->Catalog);
+            build.ChangeKind(catalog);
             RequestBuildCatalog(0);
             break;
         }
@@ -226,10 +299,10 @@ void LiveController::PressBuildPanel(CGPoint point, CGSize canvas) {
             } else if (doorWindow) {
                 bridge_.Send("view", Base::Json::Object({{"editing", true}, {"doorWindowTool", true}}));
             } else if (tool == OriginalBuildObjectTool::Plants && ViewLevel() != 1) {
-                SelectStory(1);
+                SelectStory(1, false);
             } else if (tool == OriginalBuildObjectTool::Stairs && renderer_.Scene() &&
                        renderer_.Scene()->Stories.value_or(2) > 1 && (ViewLevel() < 2 || RoofsVisible())) {
-                SelectStory(std::max(2, ViewLevel()));
+                SelectStory(std::max(2, ViewLevel()), false);
             } else if (!category) {
                 if (RoofsVisible()) {
                     pending_.Roofs = false;
@@ -376,8 +449,8 @@ bool LiveController::ObjectEditing() const {
     if (!ui_.BuildMode) return false;
     const auto& build = ui_.Build();
     return build.ObjectTool() || build.SelectedObjectGUID() || selection_.Target() ||
-           (!build.Selected() && (build.Kind() == BuildCatalogPage::CatalogKind::WallStyle ||
-                                  build.Kind() == BuildCatalogPage::CatalogKind::Water));
+           (!build.TerrainMode() && !build.Selected() &&
+            (build.Kind() == BuildCatalogPage::CatalogKind::WallStyle || build.Kind() == BuildCatalogPage::CatalogKind::Water));
 }
 
 bool LiveController::BuildToolsReady() const {
@@ -386,7 +459,7 @@ bool LiveController::BuildToolsReady() const {
 }
 
 bool LiveController::WallpaperToolActive() const {
-    return BuildToolsReady() && ui_.Build().Kind() == BuildCatalogPage::CatalogKind::Wall;
+    return BuildToolsReady() && !ui_.Build().TerrainMode() && ui_.Build().Kind() == BuildCatalogPage::CatalogKind::Wall;
 }
 
 std::optional<GroundTile> LiveController::CutawayTileAt(Base::Vector2 point) {
@@ -451,12 +524,16 @@ void LiveController::UpdateEditing() {
     if (placementAnchor_) {
         UpdatePlacement(placementAnchor_->first);
     } else if (pointer_) {
-        // The build tools' preview is made again only when the pointer, the scene or the tool has changed.
+        // The build tools' preview is made again only when the pointer, the scene or the tool has changed. (The
+        // roof tool erases while Ctrl is held, so that is part of the key.)
         if (ui_.BuildMode && !ObjectEditing()) {
             const auto& build = ui_.Build();
-            const auto key = std::tuple{pointer_->X, pointer_->Y, sceneRevision_,
-                                        static_cast<int>(build.Kind()) * 1000 + build.Selected().value_or(0),
-                                        (ShiftHeld() ? 1 : 0) + (DeleteHeld() ? 2 : 0) + (wallStroke_ ? 4 : 0)};
+            const int tool = static_cast<int>(build.Kind()) * 1000 + build.Selected().value_or(0) +
+                             (build.TerrainMode() ? 100000 * (1 + static_cast<int>(*build.TerrainMode())) : 0);
+            const auto key = std::tuple{pointer_->X, pointer_->Y, sceneRevision_, tool,
+                                        (ShiftHeld() ? 1 : 0) + (DeleteHeld() ? 2 : 0) + (wallStroke_ ? 4 : 0) +
+                                            (roofStroke_ ? 8 : 0) + (terrainStrokeMode_ ? 16 : 0) +
+                                            32 * (build.RoofDrawShape + 8 * build.FoundationModeIndex)};
             if (builtPreviewFor_ == key) return;
             builtPreviewFor_ = key;
         } else {
@@ -522,6 +599,8 @@ void LiveController::EditingResponse(const Base::Json& message) {
     if (id.empty() || Text(message, "type") != "response") return;
     const auto* result = Flag(message, "ok") ? message.Find("result") : nullptr;
     if (result && !result->IsObject()) result = nullptr;
+    RoofAnswered(message, Flag(message, "ok"));
+    FoundationQuoteAnswered(message, Flag(message, "ok"));
 
     try {
         if (Text(message, "operation") == "moveObject") {
@@ -540,7 +619,13 @@ void LiveController::EditingResponse(const Base::Json& message) {
             pendingBuildCatalog_.clear();
             if (result && ui_.BuildMode && renderer_.Scene()) {
                 auto& build = ui_.Build();
-                if (result->Find("category")) {
+                const bool objectPage = result->Find("category") != nullptr;
+                const bool roofPanel = !build.ObjectTool() && build.Kind() == BuildCatalogPage::CatalogKind::Roof;
+                if (roofPanel && objectPage != DormerChosen()) {
+                    RequestBuildCatalog(0);
+                } else if (roofPanel && objectPage) {
+                    build.UpdateDormerWindows(BuyCatalogPage::FromJson(*result), renderer_.SceneRoot());
+                } else if (objectPage) {
                     auto page = BuyCatalogPage::FromJson(*result);
                     const auto tool = build.ObjectTool();
                     if (tool && OriginalBuildObjectToolExtensions::Category(*tool) == page.Category) {
@@ -548,7 +633,11 @@ void LiveController::EditingResponse(const Base::Json& message) {
                         ui_.Buy().Update(std::move(page), renderer_.SceneRoot(), true);
                     }
                 } else {
-                    build.Update(BuildCatalogPage::FromJson(*result), renderer_.SceneRoot());
+                    auto page = BuildCatalogPage::FromJson(*result);
+                    const auto kind = page.Kind;
+                    build.Update(std::move(page), renderer_.SceneRoot());
+                    if (kind == BuildCatalogPage::CatalogKind::Roof) build.Choose(ui_.RoofStyle);
+                    if (kind == BuildCatalogPage::CatalogKind::Water && !build.SelectedObjectGUID()) selection_.Cancel();
                 }
                 if (pointer_) Hover(*pointer_);
             }
@@ -762,7 +851,8 @@ void LiveController::EditingPress(Base::Vector2 point) {
         if (deleting && DeleteBuildObject(point)) return;
         // A held object is turned by dragging, as in buy mode (below).
         if (!selection_.Target()) {
-            if ((shift && FillRoom(point, deleting)) || StartWallStroke(point, shift, deleting) ||
+            if (((shift || RaisingHouse()) && FillRoom(point, deleting)) || StartTerrainStroke(point) ||
+                StartRoofStroke(point, deleting) || StartWallStroke(point, shift, deleting) ||
                 StartWallpaperStroke(point, deleting) || StartFloorStroke(point, deleting))
                 return;
         }
@@ -778,6 +868,7 @@ void LiveController::EditingPress(Base::Vector2 point) {
 void LiveController::EditingDrag(Base::Vector2 point) {
     if (!placementAnchor_) {
         if (ui_.BuildMode) {
+            UpdateTerrainStroke(point);
             UpdateWallpaperStroke(point);
             UpdateBuildPreview(point);
         }
@@ -790,6 +881,8 @@ void LiveController::EditingDrag(Base::Vector2 point) {
 
 void LiveController::EditingRelease(Base::Vector2 point) {
     if (!placementAnchor_) {
+        FinishTerrainStroke(point);
+        FinishRoofStroke(point);
         FinishWallStroke(point);
         FinishWallpaperStroke();
         FinishFloorStroke(point);
@@ -878,6 +971,7 @@ void LiveController::ClearBuildCursor() {
     desiredBuildCursor_.reset();
     checkedBuildCursor_.reset();
     lastWallpaperCursorDirection_.reset();
+    renderer_.UpdateFoundationSideBrush(std::nullopt, false);
     renderer_.BuildCursorTip.reset();
     renderer_.UpdateBuildCursor(std::nullopt);
     renderer_.UpdateWallPaintPreview(std::nullopt);
@@ -912,8 +1006,8 @@ void LiveController::ClearFloorBrush() {
 bool LiveController::DeleteBuildObject(Base::Vector2 point) {
     const auto& build = ui_.Build();
     if (!ui_.BuildMode ||
-        !(build.ObjectTool() || build.Kind() == BuildCatalogPage::CatalogKind::WallStyle ||
-          build.Kind() == BuildCatalogPage::CatalogKind::Water) ||
+        !(build.ObjectTool() || (!build.TerrainMode() && (build.Kind() == BuildCatalogPage::CatalogKind::WallStyle ||
+                                                          build.Kind() == BuildCatalogPage::CatalogKind::Water))) ||
         speed_ != 0 || blockingDialog_ || OverPanelControls(point))
         return false;
     const auto id = renderer_.ObjectAt(point, canvas_);
@@ -933,15 +1027,40 @@ bool LiveController::DeleteBuildObject(Base::Vector2 point) {
 
 std::optional<FloorTileHit> LiveController::FloorHit(Base::Vector2 point) {
     if (OverPanelControls(point)) return std::nullopt;
-    return renderer_.FloorHitAt(point, canvas_);
+    if (const auto hit = renderer_.FloorHitAt(point, canvas_)) return hit;
+    // The side of a foundation counts as its tile.
+    if (const auto side = renderer_.FoundationSideAt(point, canvas_)) return FloorTileHit{GroundTile(side->X, side->Y), 0};
+    return std::nullopt;
 }
 
 // A room is filled with the pattern in one click.
 bool LiveController::FillRoom(Base::Vector2 point, bool removing) {
     const auto& build = ui_.Build();
-    if (!BuildToolsReady() || !(removing || build.SelectedItem()) || OverPanelControls(point)) return false;
+    if (!BuildToolsReady() || build.TerrainMode() || !(removing || build.SelectedItem()) || OverPanelControls(point))
+        return false;
     const auto hit = renderer_.FloorHitAt(point, canvas_);
     const auto* chosen = build.SelectedItem();
+    if (build.Kind() == BuildCatalogPage::CatalogKind::Wall)
+        if (const auto side = renderer_.FoundationSideAt(point, canvas_)) {
+            PaintFoundationSide(*side, removing, chosen ? chosen->Id : SimsEngine::World::LotFoundation::DefaultPattern, true);
+            return true;
+        }
+    if (IsFoundationTool()) {
+        // One click raises the whole house.
+        if (build.FoundationSteps() || build.FoundationBasement() || ViewLevel() != 1 || !hit) return false;
+        floorStroke_.reset();
+        ClearFloorBrush();
+        SendArchitecture(Base::Json::Object(
+            {{"command", removing ? "FOUNDATION_HOUSE_ERASE" : "FOUNDATION_HOUSE"},
+             {"x", hit->Tile.X},
+             {"y", hit->Tile.Y},
+             {"height", build.FoundationHeight()},
+             {"pattern", chosen ? static_cast<int>(chosen->Id) : static_cast<int>(SimsEngine::World::LotFoundation::DefaultPattern)},
+             {"level", 1},
+             {"x2", 0},
+             {"y2", 0}}));
+        return true;
+    }
     const auto fill = BuildRoomFill::Create(build.Kind(), chosen ? chosen->Id : 0,
                                             hit ? std::optional(hit->Tile) : std::nullopt,
                                             renderer_.WallAt(point, canvas_), hit ? hit->Half : 0, removing, ViewLevel());
@@ -961,19 +1080,30 @@ bool LiveController::FillRoom(Base::Vector2 point, bool removing) {
 }
 
 void LiveController::UpdateBuildPreview(Base::Vector2 point) {
-    if (!wallStroke_ && !floorStroke_) DismissBuildRefusal();
+    if (!wallStroke_ && !floorStroke_ && !roofStroke_) DismissBuildRefusal();
     if (ObjectEditing()) return UpdatePlacement(point);
+    if (ui_.Build().TerrainMode()) {
+        if (!terrainStrokeMode_) UpdateBuildCursor(point);
+        return;
+    }
     switch (ui_.Build().Kind()) {
+        case BuildCatalogPage::CatalogKind::Foundation:
+            ClearBuildCursor();
+            UpdateFloorPreview(point);
+            break;
         case BuildCatalogPage::CatalogKind::WallStyle: UpdateWallPreview(point); break;
         case BuildCatalogPage::CatalogKind::Wall:
             ClearFloorBrush();
             UpdateBuildCursor(point);
             break;
-        case BuildCatalogPage::CatalogKind::Floor:
+        case BuildCatalogPage::CatalogKind::Roof:
+            ClearBuildCursor();
+            UpdateRoofPreview(point);
+            break;
+        default:  // floors and water
             ClearBuildCursor();
             UpdateFloorPreview(point);
             break;
-        default: ClearBuildCursor(); break;  // water, roofs and foundations are later blocks
     }
 }
 
@@ -981,16 +1111,15 @@ void LiveController::UpdateBuildPreview(Base::Vector2 point) {
 void LiveController::UpdateBuildCursor(Base::Vector2 point) {
     const auto& build = ui_.Build();
     const bool deleting = DeleteHeld();
-    if (BuildToolsReady() && !OverPanelControls(point) && build.Kind() == BuildCatalogPage::CatalogKind::Wall &&
+    const auto terrain = build.TerrainMode();
+    if (BuildToolsReady() && !OverPanelControls(point) && !terrain && build.Kind() == BuildCatalogPage::CatalogKind::Wall &&
         (deleting || build.SelectedItem())) {
-        const auto wall = [&]() -> std::optional<LotScene::WallSide> {
-            const auto found = renderer_.WallAt(point, canvas_);
-            return found && found->EdgeBit() ? found : std::nullopt;
-        }();
+        const auto [wall, slab] = WallpaperTargetAt(point);
         const auto hitTile = [&]() -> std::optional<GroundTile> {
             const auto hit = FloorHit(point);
             return hit ? std::optional(hit->Tile) : std::nullopt;
         }();
+        renderer_.UpdateFoundationSideBrush(slab, deleting);
         renderer_.BuildCursorTip = point;
         int tileX = 0, tileY = 0, level = 1;
         std::optional<WallpaperBrush::Anchor> anchor;
@@ -999,6 +1128,11 @@ void LiveController::UpdateBuildCursor(Base::Vector2 point) {
             tileY = wall->Y;
             level = wall->Level;
             anchor = WallpaperBrush::OnWall(*wall->EdgeBit(), wall->Side.value_or(0));
+        } else if (slab) {
+            tileX = slab->X;
+            tileY = slab->Y;
+            level = 1;
+            anchor = WallpaperBrush::OnFoundationSide(slab->Side);
         } else if (hitTile) {
             tileX = hitTile->X;
             tileY = hitTile->Y;
@@ -1035,17 +1169,28 @@ void LiveController::UpdateBuildCursor(Base::Vector2 point) {
         return;
     }
 
+    renderer_.UpdateFoundationSideBrush(std::nullopt, false);
     renderer_.BuildCursorTip.reset();
-    // Terrain's cursor (a ring on a corner) belongs to block 14; the wall style tool shows a pen at the corner.
+    // Terrain's cursor is a ring on a corner; the wall style tool shows a pen at the corner.
     if (!BuildToolsReady() || OverPanelControls(point) ||
-        !(build.Kind() == BuildCatalogPage::CatalogKind::WallStyle && (build.SelectedItem() || deleting))) {
+        !(terrain || (build.Kind() == BuildCatalogPage::CatalogKind::WallStyle && !IsFoundationTool() &&
+                      (build.SelectedItem() || deleting)))) {
         return ClearBuildCursor();
     }
-    const auto vertex = renderer_.WallVertexAt(point, canvas_);
+    std::optional<LotVertex> vertex;
+    if (terrain) {
+        if (FloorHit(point)) vertex = renderer_.LotVertexAt(point, canvas_);
+    } else {
+        vertex = renderer_.WallVertexAt(point, canvas_);
+    }
     if (!vertex) return ClearBuildCursor();
     BuildCursorKey key;
-    key.Guid = 0x439u;
-    key.Graphic = deleting ? 1 : ShiftHeld() ? 3 : 0;
+    key.Guid = terrain ? 0x2F39B7A6u : 0x439u;
+    if (terrain)
+        key.Graphic = *terrain == TerrainBrushMode::Raise ? 0 : *terrain == TerrainBrushMode::Lower ? 1
+                      : *terrain == TerrainBrushMode::Grass ? 2 : 3;
+    else
+        key.Graphic = deleting ? 1 : ShiftHeld() ? 3 : 0;
     key.X = vertex->X;
     key.Y = vertex->Y;
     key.Level = ViewLevel();
@@ -1162,28 +1307,56 @@ std::tuple<int, int, int, int, int, int, int> KeyOfWall(const LotScene::WallSide
 
 }  // namespace
 
+std::pair<std::optional<LotScene::WallSide>, std::optional<FoundationSide>> LiveController::WallpaperTargetAt(
+    Base::Vector2 point) {
+    if (const auto side = renderer_.FoundationSideAt(point, canvas_)) return {std::nullopt, side};
+    const auto found = renderer_.WallAt(point, canvas_);
+    return {found && found->EdgeBit() ? found : std::nullopt, std::nullopt};
+}
+
 bool LiveController::StartWallpaperStroke(Base::Vector2 point, bool deleting) {
     const auto& build = ui_.Build();
-    if (!BuildToolsReady() || build.Kind() != BuildCatalogPage::CatalogKind::Wall || OverPanelControls(point))
+    if (!BuildToolsReady() || build.TerrainMode() || build.Kind() != BuildCatalogPage::CatalogKind::Wall ||
+        OverPanelControls(point))
         return false;
     const auto* chosen = build.SelectedItem();
     if (!deleting && !chosen) return false;
     const std::uint16_t pattern = deleting ? 0 : chosen->Id;
-    const auto found = renderer_.WallAt(point, canvas_);
-    const auto wall = found && found->EdgeBit() ? found : std::nullopt;
-    if (!wall && !FloorHit(point)) return false;
+    const auto [wall, side] = WallpaperTargetAt(point);
+    if (!wall && !side && !FloorHit(point)) return false;
 
     wallpaperStroke_ = WallpaperStroke{deleting, pattern, {}};
+    paintedFoundationSides_.clear();
     UpdateBuildCursor(point);
-    if (wall) ApplyWallpaperAtWall(*wall, deleting, pattern);
+    if (side)
+        PaintFoundationSide(*side, deleting, pattern, false);
+    else if (wall)
+        ApplyWallpaperAtWall(*wall, deleting, pattern);
     return true;
 }
 
 void LiveController::UpdateWallpaperStroke(Base::Vector2 point) {
     if (!wallpaperStroke_ || OverPanelControls(point)) return;
     UpdateBuildCursor(point);
-    const auto found = renderer_.WallAt(point, canvas_);
-    if (found && found->EdgeBit()) ApplyWallpaperAtWall(*found, wallpaperStroke_->Deleting, wallpaperStroke_->Pattern);
+    const auto [wall, side] = WallpaperTargetAt(point);
+    if (side)
+        PaintFoundationSide(*side, wallpaperStroke_->Deleting, wallpaperStroke_->Pattern, false);
+    else if (wall)
+        ApplyWallpaperAtWall(*wall, wallpaperStroke_->Deleting, wallpaperStroke_->Pattern);
+}
+
+void LiveController::PaintFoundationSide(const FoundationSide& side, bool deleting, std::uint16_t pattern, bool whole) {
+    if (!whole && !paintedFoundationSides_.insert({side.X, side.Y, side.Side}).second) return;
+    SendArchitecture(Base::Json::Object(
+        {{"command", deleting ? "FOUNDATION_PAINT_ERASE" : "FOUNDATION_PAINT"},
+         {"x", side.X},
+         {"y", side.Y},
+         {"level", 1},
+         {"x2", 0},
+         {"y2", 0},
+         {"side", side.Side},
+         {"whole", whole},
+         {"pattern", deleting ? static_cast<int>(SimsEngine::World::LotFoundation::DefaultPattern) : static_cast<int>(pattern)}}));
 }
 
 void LiveController::ApplyWallpaperAtWall(const LotScene::WallSide& wall, bool deleting, std::uint16_t pattern) {
@@ -1214,16 +1387,28 @@ void LiveController::ApplyWallpaperAtWall(const LotScene::WallSide& wall, bool d
 
 // --- floors ---
 
+bool LiveController::FloorToolReady() const {
+    const auto& build = ui_.Build();
+    return BuildToolsReady() && !build.SelectedObjectGUID() && !build.TerrainMode() &&
+           (build.Kind() == BuildCatalogPage::CatalogKind::Floor || build.Kind() == BuildCatalogPage::CatalogKind::Water ||
+            IsFoundationTool());
+}
+
 bool LiveController::StartFloorStroke(Base::Vector2 point, bool deleting) {
     const auto& build = ui_.Build();
-    const bool ready = BuildToolsReady() && !build.SelectedObjectGUID() &&
-                       build.Kind() == BuildCatalogPage::CatalogKind::Floor;
+    if (IsFoundationTool() && ViewLevel() != 1 && FloorToolReady() && !OverPanelControls(point)) {
+        RefuseBuild();
+        ShowBuildRefusal(std::string("Foundations go on the ground floor."));
+        return true;
+    }
+    if (RaisingHouse()) return false;
     const auto* chosen = build.SelectedItem();
-    if (!ready || (!deleting && !chosen)) return false;
+    if (!FloorToolReady() || (!deleting && !chosen)) return false;
     const auto hit = FloorHit(point);
     if (!hit) return false;
     if (buildable_ && !buildable_->Contains(hit->Tile)) {
         RefuseBuild();
+        if (IsFoundationTool()) ShowBuildRefusal(std::string(OutsideLotRefusal));
         return true;
     }
     floorStroke_ = FloorStroke{hit->Tile, deleting ? std::uint16_t{0} : chosen->Id,
@@ -1237,26 +1422,26 @@ std::optional<std::pair<FloorBrushRectangle, FloorBrushSelection>> LiveControlle
     const auto& build = ui_.Build();
     const bool shiftRoomFill = !floorStroke_ && build.Kind() == BuildCatalogPage::CatalogKind::Floor && ShiftHeld();
     const bool modDeleting = floorStroke_ ? floorStroke_->Deleting : DeleteHeld();
-    if (!(BuildToolsReady() && !build.SelectedObjectGUID() && build.Kind() == BuildCatalogPage::CatalogKind::Floor) ||
-        (!build.SelectedItem() && !modDeleting))
-        return std::nullopt;
+    if (!FloorToolReady() || (!build.SelectedItem() && !modDeleting)) return std::nullopt;
     const auto hit = FloorHit(point);
     if (!hit) return std::nullopt;
     const auto rectangle = FloorBrushRectangle::Create(floorStroke_ ? floorStroke_->Start : hit->Tile, hit->Tile);
     if (!rectangle) return std::nullopt;
-    const auto selection = FloorBrushSelection::Create(*rectangle, hit->Half, false, shiftRoomFill);
+    const bool water = build.Kind() == BuildCatalogPage::CatalogKind::Water && !modDeleting;
+    const auto selection = FloorBrushSelection::Create(*rectangle, hit->Half, water, shiftRoomFill);
     if (!selection) return std::nullopt;
     return std::pair{*rectangle, *selection};
 }
 
 void LiveController::UpdateFloorPreview(Base::Vector2 point) {
-    const auto selected = FloorSelection(point);
+    const auto selected = (IsFoundationTool() && ViewLevel() != 1) ? std::nullopt : FloorSelection(point);
     if (!selected) return ClearFloorBrush();
     const auto& selection = selected->second;
     const bool deleting = floorStroke_ ? floorStroke_->Deleting : DeleteHeld();
+    if (IsFoundationTool()) return UpdateFoundationPreview(selected->first, selection, deleting);
     const auto* chosen = ui_.Build().SelectedItem();
     std::optional<std::string> textureFile;
-    if (!deleting && chosen) {
+    if (!deleting && ui_.Build().Kind() == BuildCatalogPage::CatalogKind::Floor && chosen) {
         if (chosen->Preview) textureFile = chosen->Preview->File;
         else if (chosen->Icon) textureFile = chosen->Icon->File;
     }
@@ -1277,21 +1462,258 @@ void LiveController::FinishFloorStroke(Base::Vector2 point) {
     const auto selected = FloorSelection(point);
     floorStroke_.reset();
     floorBrush_.reset();
+    if (IsFoundationTool()) {
+        ShowBuildRefusal(std::nullopt);
+        ForgetFoundationQuote();
+    }
     renderer_.UpdateFloorBrush(std::nullopt);
-    const auto* chosen = ui_.Build().SelectedItem();
+    const auto& build = ui_.Build();
+    const auto* chosen = build.SelectedItem();
     if ((!stroke.Deleting && !(chosen && chosen->Id == stroke.Selection)) || !selected) return;
     const auto& [rectangle, selection] = *selected;
-    SendArchitecture(Base::Json::Object({{"command", "FLOOR_RECT"},
-                                         {"x", rectangle.X()},
-                                         {"y", rectangle.Y()},
-                                         {"level", ViewLevel()},
-                                         {"x2", rectangle.Width()},
-                                         {"y2", rectangle.Height()},
-                                         {"pattern", static_cast<int>(stroke.Pattern)},
-                                         {"height", 0},
-                                         {"style", static_cast<int>(selection.Style())},
-                                         {"half", selection.Half()}}));
+    const char* command;
+    if (IsFoundationTool()) {
+        command = build.FoundationBasement()
+                      ? (stroke.Deleting ? "BASEMENT_ERASE" : "BASEMENT_RECT")
+                  : build.FoundationSteps() ? (stroke.Deleting ? "FOUNDATION_STEPS_ERASE" : "FOUNDATION_STEPS")
+                                            : (stroke.Deleting ? "FOUNDATION_ERASE" : "FOUNDATION_RECT");
+    } else if (build.Kind() == BuildCatalogPage::CatalogKind::Water && stroke.Selection == 65535) {
+        command = stroke.Deleting ? "POOL_ERASE" : "POOL_RECT";
+    } else if (build.Kind() == BuildCatalogPage::CatalogKind::Water && stroke.Selection == 65534) {
+        command = stroke.Deleting ? "WATER_ERASE" : "WATER_RECT";
+    } else {
+        command = "FLOOR_RECT";
+    }
+    SendArchitecture(Base::Json::Object(
+        {{"command", command},
+         {"x", rectangle.X()},
+         {"y", rectangle.Y()},
+         {"level", ViewLevel()},
+         {"x2", rectangle.Width()},
+         {"y2", rectangle.Height()},
+         {"pattern", IsFoundationTool() ? (chosen ? static_cast<int>(chosen->Id)
+                                                  : static_cast<int>(SimsEngine::World::LotFoundation::DefaultPattern))
+                                        : static_cast<int>(stroke.Pattern)},
+         {"height", build.FoundationHeight()},
+         {"style", static_cast<int>(selection.Style())},
+         {"half", selection.Half()}}));
     UpdateFloorPreview(point);
+}
+
+// --- terrain ---
+
+std::optional<LiveController::TerrainPoint> LiveController::TerrainStrokePoint(Base::Vector2 point, TerrainBrushMode mode) {
+    if (!BuildToolsReady() || OverPanelControls(point)) return std::nullopt;
+    switch (mode) {
+        case TerrainBrushMode::Raise:
+        case TerrainBrushMode::Lower: {
+            const auto* scene = renderer_.Scene();
+            const int w = scene ? scene->LotWidth.value_or(0) : 0, h = scene ? scene->LotHeight.value_or(0) : 0;
+            if (!FloorHit(point)) return std::nullopt;
+            const auto vertex = renderer_.LotVertexAt(point, canvas_);
+            if (!vertex || vertex->X < 0 || vertex->X >= w || vertex->Y < 0 || vertex->Y >= h) return std::nullopt;
+            return TerrainPoint{GroundTile(*vertex), !buildable_ || buildable_->Contains(*vertex)};
+        }
+        case TerrainBrushMode::Level:
+        case TerrainBrushMode::Grass: {
+            const auto tile = renderer_.GroundTileAt(point, canvas_);
+            if (!tile) return std::nullopt;
+            return TerrainPoint{*tile, !buildable_ || buildable_->Contains(*tile)};
+        }
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+std::string NewStrokeId() {
+    static std::mt19937_64 random{std::random_device{}()};
+    char text[40];
+    const auto a = random(), b = random();
+    std::snprintf(text, sizeof text, "%08X-%04X-%04X-%04X-%012llX", static_cast<unsigned>(a >> 32),
+                  static_cast<unsigned>((a >> 16) & 0xFFFF), static_cast<unsigned>(0x4000 | (a & 0x0FFF)),
+                  static_cast<unsigned>(0x8000 | ((b >> 48) & 0x3FFF)), static_cast<unsigned long long>(b & 0xFFFFFFFFFFFFULL));
+    return text;
+}
+
+}  // namespace
+
+bool LiveController::StartTerrainStroke(Base::Vector2 point) {
+    const auto& build = ui_.Build();
+    if (!build.TerrainMode()) return false;
+    const auto mode = *build.TerrainMode();
+    const auto sampled = TerrainStrokePoint(point, mode);
+    if (!sampled) return false;
+    if (!sampled->Buildable) {
+        RefuseBuild();
+        return true;
+    }
+    const auto strokeId = NewStrokeId();
+    terrainStrokeMode_ = mode;
+    terrainStrokeStartPoint_ = point;
+    terrainStrokeId_ = strokeId;
+    lastStreamedTerrainDelta_.reset();
+    terrainStrokeBaseHeight_.reset();
+    const auto* scene = renderer_.Scene();
+    if ((mode == TerrainBrushMode::Raise || mode == TerrainBrushMode::Lower) && scene && scene->LotWidth &&
+        scene->LotHeight && scene->TerrainHeights) {
+        const int width = *scene->LotWidth, height = *scene->LotHeight;
+        const auto& heights = *scene->TerrainHeights;
+        if (sampled->Point.X >= 0 && sampled->Point.X < width && sampled->Point.Y >= 0 && sampled->Point.Y < height &&
+            static_cast<int>(heights.size()) == width * height)
+            terrainStrokeBaseHeight_ = static_cast<std::uint8_t>(
+                std::clamp<int>(heights[static_cast<std::size_t>(sampled->Point.Y * width + sampled->Point.X)], 0, 255));
+    }
+    terrainGesture_ = TerrainBrushGesture();
+    terrainGesture_.Begin(sampled->Point);
+    if (mode == TerrainBrushMode::Grass)
+        FlushPendingGrassStroke(strokeId);
+    else if (mode == TerrainBrushMode::Level)
+        UpdateTerrainLevelPreview();
+    return true;
+}
+
+void LiveController::UpdateTerrainStroke(Base::Vector2 point) {
+    if (!terrainStrokeMode_ || !terrainStrokeId_) return;
+    const auto mode = *terrainStrokeMode_;
+    const auto strokeId = *terrainStrokeId_;
+    if (mode == TerrainBrushMode::Raise || mode == TerrainBrushMode::Lower) {
+        const auto* scene = renderer_.Scene();
+        const auto viewportScale = renderer_.ViewportScale(canvas_);
+        if (!terrainGesture_.Start() || !terrainStrokeBaseHeight_ || !terrainStrokeStartPoint_ || !scene ||
+            !scene->LotWidth || !scene->LotHeight || !viewportScale)
+            return;
+        try {
+            const std::int16_t rawDelta =
+                TerrainHeightDrag::Delta(terrainStrokeStartPoint_->Y, point.Y, *viewportScale, mode);
+            if (rawDelta == 0 || rawDelta == lastStreamedTerrainDelta_) return;
+            const bool ctrlHeld = (SDL_GetModState() & SDL_KMOD_CTRL) != 0 || ScriptDeleteModifier;
+            const auto request = TerrainBrushRequest::MakeLiveRaise(
+                mode, *terrainGesture_.Start(), *terrainStrokeBaseHeight_, ViewLevel(), *scene->LotWidth,
+                *scene->LotHeight, scene->Stories.value_or(LotScene::MaxSupportedStories), rawDelta, ctrlHeld);
+            lastStreamedTerrainDelta_ = rawDelta;
+            SendTerrainBatch({request}, strokeId);
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "Terrain editing: %s\n", error.what());
+        }
+        return;
+    }
+    const auto sampled = TerrainStrokePoint(point, mode);
+    if (!sampled) return;
+    if (!sampled->Buildable) return RefuseBuild();
+    terrainGesture_.Move(sampled->Point);
+    if (mode == TerrainBrushMode::Grass)
+        FlushPendingGrassStroke(strokeId);
+    else if (mode == TerrainBrushMode::Level)
+        UpdateTerrainLevelPreview();
+}
+
+void LiveController::FlushPendingGrassStroke(const std::string& strokeId) {
+    const auto* scene = renderer_.Scene();
+    if (!scene) return;
+    const auto pending = terrainGesture_.DrainPendingGrassSamples();
+    if (pending.empty()) return;
+    const bool shiftHeld = ShiftHeld(), ctrlHeld = (SDL_GetModState() & SDL_KMOD_CTRL) != 0 || ScriptDeleteModifier;
+    const std::int16_t grassStep = (shiftHeld || ctrlHeld) ? 32 : -32;
+    try {
+        const auto requests = TerrainBrushRequest::MakeStroke(TerrainBrushMode::Grass, pending.front(), std::nullopt,
+                                                              pending, ViewLevel(), *scene, std::nullopt, grassStep);
+        if (!requests.empty()) SendTerrainBatch(requests, strokeId);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Terrain editing: %s\n", error.what());
+    }
+}
+
+void LiveController::SendTerrainBatch(const std::vector<ArchitectureCommandRequest>& requests, const std::string& strokeId) {
+    std::vector<Base::Json> commands;
+    for (const auto& request : requests) commands.push_back(request.Payload());
+    bridge_.Send("architectureBatch",
+                 Base::Json::Object({{"commands", Base::Json::Array(std::move(commands))}, {"strokeId", strokeId}}));
+}
+
+void LiveController::UpdateTerrainLevelPreview() {
+    const auto start = terrainGesture_.Start();
+    const auto rectangle = start ? FloorBrushRectangle::Create(*start, terrainGesture_.End().value_or(*start)) : std::nullopt;
+    const auto selection = rectangle ? FloorBrushSelection::Create(*rectangle, 0) : std::nullopt;
+    if (!selection) return ClearTerrainLevelPreview();
+    if (selection == floorBrush_ && !floorBrushDeleting_ && !floorBrushTexture_) return;
+    try {
+        renderer_.UpdateFloorBrush(selection, false, std::nullopt);
+        floorBrush_ = selection;
+        floorBrushDeleting_ = false;
+        floorBrushTexture_.reset();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Terrain level brush: %s\n", error.what());
+    }
+}
+
+void LiveController::ClearTerrainLevelPreview() { ClearFloorBrush(); }
+
+void LiveController::CancelTerrainStroke() {
+    terrainStrokeMode_.reset();
+    terrainStrokeStartPoint_.reset();
+    terrainStrokeId_.reset();
+    terrainStrokeBaseHeight_.reset();
+    lastStreamedTerrainDelta_.reset();
+    terrainGesture_ = TerrainBrushGesture();
+}
+
+void LiveController::FinishTerrainStroke(Base::Vector2 point) {
+    if (!terrainStrokeMode_) return;
+    const auto mode = *terrainStrokeMode_;
+    const std::string strokeId = terrainStrokeId_.value_or(NewStrokeId());
+    const auto baseHeight = terrainStrokeBaseHeight_;
+    const auto previousDelta = lastStreamedTerrainDelta_;
+    const auto startPoint = terrainStrokeStartPoint_;
+    terrainStrokeMode_.reset();
+    terrainStrokeStartPoint_.reset();
+    terrainStrokeId_.reset();
+    terrainStrokeBaseHeight_.reset();
+    lastStreamedTerrainDelta_.reset();
+    const auto finish = [&] {
+        const auto* scene = renderer_.Scene();
+        const auto viewportScale = renderer_.ViewportScale(canvas_);
+        if (!scene || !viewportScale || !terrainGesture_.Start()) {
+            terrainGesture_ = TerrainBrushGesture();
+            return;
+        }
+        const GroundTile startTile = *terrainGesture_.Start();
+        const bool height = mode == TerrainBrushMode::Raise || mode == TerrainBrushMode::Lower;
+        if (!height)
+            if (const auto sampled = TerrainStrokePoint(point, mode); sampled && sampled->Buildable)
+                terrainGesture_.Move(sampled->Point);
+        try {
+            const bool shiftHeld = ShiftHeld(), ctrlHeld = (SDL_GetModState() & SDL_KMOD_CTRL) != 0 || ScriptDeleteModifier;
+            const std::int16_t grassStep = (shiftHeld || ctrlHeld) ? 32 : -32;
+            const bool smooth = height && ctrlHeld;
+            std::vector<ArchitectureCommandRequest> requests;
+            if (height && previousDelta && baseHeight && scene->LotWidth && scene->LotHeight) {
+                terrainGesture_.Cancel();
+                const std::int16_t rawDelta =
+                    TerrainHeightDrag::Delta(startPoint ? startPoint->Y : point.Y, point.Y, *viewportScale, mode);
+                if (rawDelta == *previousDelta) return;
+                requests.push_back(TerrainBrushRequest::MakeLiveRaise(
+                    mode, startTile, *baseHeight, ViewLevel(), *scene->LotWidth, *scene->LotHeight,
+                    scene->Stories.value_or(LotScene::MaxSupportedStories), rawDelta, smooth));
+            } else {
+                std::optional<std::int16_t> heightDelta;
+                if (height) {
+                    const std::int16_t rawDelta =
+                        TerrainHeightDrag::Delta(startPoint ? startPoint->Y : point.Y, point.Y, *viewportScale, mode);
+                    const int invert = shiftHeld ? -1 : 1;
+                    const auto clickDelta = static_cast<std::int16_t>((mode == TerrainBrushMode::Raise ? 1 : -1) * invert);
+                    heightDelta = rawDelta == 0 ? clickDelta : rawDelta;
+                }
+                requests = terrainGesture_.FinishStroke(mode, ViewLevel(), *scene, heightDelta, grassStep, smooth);
+            }
+            if (!requests.empty()) SendTerrainBatch(requests, strokeId);
+        } catch (const std::exception& error) {
+            terrainGesture_ = TerrainBrushGesture();
+            std::fprintf(stderr, "Terrain editing: %s\n", error.what());
+        }
+    };
+    finish();
+    if (mode == TerrainBrushMode::Level) ClearTerrainLevelPreview();
 }
 
 // --- for scripts -------------------------------------------------------------------------------------------------

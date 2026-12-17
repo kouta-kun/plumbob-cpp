@@ -2,8 +2,8 @@
 
 // LiveController*.cs: ties the simulation to the renderer. Loads a house, applies what the server sends, and turns
 // keys and the pointer into requests. The interface gets the pointer and the keys first (LiveUI). Buy and build mode
-// are in LiveController.BuyBuild.cpp (build mode so far: walls, floors, wallpaper and the objects of the build
-// catalog; terrain, pools, roofs and foundations wait).
+// are in LiveController.BuyBuild.cpp (build mode: terrain, pools, walls, floors, wallpaper, foundations, roofs, and the
+// objects of the build catalog; the roofs and the foundation quote are in LiveController.Roofs.cpp).
 #include <SDL3/SDL.h>
 
 #include <functional>
@@ -32,6 +32,11 @@
 #include "SimsSDL/UI/OriginalHouseholdCreationOverlay.hpp"
 
 namespace SimsSDL {
+
+// LiveController.BuildRefusals.cpp: what the server's reasons for refusing a foundation or a basement are told as.
+extern const char* const OutsideLotRefusal;
+std::string FoundationRefusalText(const std::string& reason);
+std::string BasementRefusalText(const std::string& reason);
 
 struct LiveOptions {
     std::string Game, Workspace, DataRoot, Profile = "player";
@@ -70,7 +75,8 @@ public:
     void Release(Base::Vector2 point);
     // The left button is held on something that follows it.
     bool PrimaryGesture() const {
-        return ui_.Layers.Captured() || placementAnchor_ || wallStroke_ || floorStroke_ || wallpaperStroke_;
+        return ui_.Layers.Captured() || placementAnchor_ || wallStroke_ || floorStroke_ || wallpaperStroke_ ||
+               terrainStrokeMode_ || roofStroke_;
     }
     // The house or the neighborhood to show instead of this; the program makes a new controller for it.
     const std::optional<LiveOptions>& Next() const { return next_; }
@@ -338,6 +344,59 @@ private:
     bool DeleteBuildObject(Base::Vector2 point);
     std::optional<FloorTileHit> FloorHit(Base::Vector2 point);
     bool FillRoom(Base::Vector2 point, bool removing);
+    bool IsFoundationTool() const { return ui_.Build().Kind() == BuildCatalogPage::CatalogKind::Foundation; }
+    bool RaisingHouse() const { return IsFoundationTool() && ui_.Build().FoundationHouse() && FloorToolReady(); }
+    bool FloorToolReady() const;
+    void PaintFoundationSide(const FoundationSide& side, bool deleting, std::uint16_t pattern, bool whole);
+    std::pair<std::optional<LotScene::WallSide>, std::optional<FoundationSide>> WallpaperTargetAt(Base::Vector2 point);
+    // Terrain (the C#'s LiveController.BuyBuild.cs).
+    struct TerrainPoint {
+        GroundTile Point;
+        bool Buildable = true;
+    };
+    std::optional<TerrainPoint> TerrainStrokePoint(Base::Vector2 point, TerrainBrushMode mode);
+    bool StartTerrainStroke(Base::Vector2 point);
+    void UpdateTerrainStroke(Base::Vector2 point);
+    void FinishTerrainStroke(Base::Vector2 point);
+    void FlushPendingGrassStroke(const std::string& strokeId);
+    void SendTerrainBatch(const std::vector<ArchitectureCommandRequest>& requests, const std::string& strokeId);
+    void UpdateTerrainLevelPreview();
+    void ClearTerrainLevelPreview();
+    void CancelTerrainStroke();
+    // Roofs and the foundation quote (LiveController.Roofs.cpp, LiveController.FoundationPreview.cs).
+    bool RoofToolReady() const;
+    bool RoofToolShowsRoofs() const;
+    bool DormerChosen() const;
+    bool RoofSelectReady() const { return RoofToolReady(); }
+    bool RoofPieceSelected() const { return ui_.Build().SelectedRoofPiece.has_value(); }
+    bool RoofEraseHeld() const { return DeleteHeld(); }
+    bool PickRoof(Base::Vector2 point);
+    void EditSelectedRoof(const char* field, Base::Json value);
+    void ClearRoofSelection();
+    void SyncRoofSelection(const Base::Json* selected);
+    std::optional<GroundTile> RoofTile(Base::Vector2 point);
+    void ChooseRoofDrawShape(int shape);
+    void ChooseDormerWindow(std::uint32_t guid);
+    void ChooseAutoRoof(int style);
+    void ChooseRoofTrim(int choice);
+    bool StartRoofStroke(Base::Vector2 point, bool deleting);
+    bool TryTurnRoof(int steps);
+    struct RoofRect {
+        int X = 0, Y = 0, Width = 0, Depth = 0;
+    };
+    std::optional<RoofRect> RoofRectangle() const;
+    std::optional<Base::Json> RoofPayload();
+    void UpdateRoofPreview(Base::Vector2 point);
+    void SendRoofPreview(std::optional<Base::Json> preview);
+    void RoofAnswered(const Base::Json& message, bool ok);
+    void FinishRoofStroke(Base::Vector2 point);
+    void ClearRoofHover();
+    void CancelRoofStroke();
+    Base::Json FoundationPayload(const FloorBrushRectangle& rectangle, const FloorBrushSelection& selection, bool deleting);
+    void UpdateFoundationPreview(const FloorBrushRectangle& rectangle, const FloorBrushSelection& selection, bool deleting);
+    void SendFoundationQuote(const std::string& key, Base::Json payload);
+    void FoundationQuoteAnswered(const Base::Json& message, bool ok);
+    void ForgetFoundationQuote();
     void UpdateBuildPreview(Base::Vector2 point);
     void UpdateBuildCursor(Base::Vector2 point);
     void RefuseBuild();
@@ -396,7 +455,7 @@ private:
     void SetWallMode(const std::string& mode);
     void ToggleRoofs();
     void StepWallView(int delta);
-    void SelectStory(int level);
+    void SelectStory(int level, std::optional<bool> doorWindowTool = std::nullopt);
     void RotateCamera(int delta);
     void SelectSim(int id, bool centre);
     void NextSim();
@@ -521,6 +580,33 @@ private:
     bool floorBrushDeleting_ = false;
     std::optional<std::string> floorBrushTexture_;
     std::optional<WallpaperStroke> wallpaperStroke_;
+    std::set<std::tuple<int, int, int>> paintedFoundationSides_;
+    // Terrain strokes.
+    std::optional<TerrainBrushMode> terrainStrokeMode_;
+    std::optional<Base::Vector2> terrainStrokeStartPoint_;
+    std::optional<std::string> terrainStrokeId_;
+    std::optional<std::uint8_t> terrainStrokeBaseHeight_;
+    std::optional<std::int16_t> lastStreamedTerrainDelta_;
+    TerrainBrushGesture terrainGesture_;
+    // Roofs.
+    std::optional<std::pair<GroundTile, bool>> roofStroke_;  // where it started, and whether it erases
+    std::optional<GroundTile> roofStrokeEnd_;
+    std::optional<int> roofFacing_, levelBeforeRoofTool_;
+    std::optional<std::string> roofPreviewKey_, roofPreviewRequest_, roofDrawRequest_;
+    std::optional<std::optional<Base::Json>> queuedRoofPreview_;  // outer: something waits; inner: null takes it away
+    int roofLevel_ = 1;
+    bool roofHoverErasing_ = false;
+    // The foundation's price and refusal, asked for as the rectangle is dragged.
+    struct FoundationQuote {
+        std::string Key;
+        int Charge = 0;
+        std::string Refusal;
+        bool Lowers = false;
+    };
+    std::optional<std::string> foundationQuoteKey_, foundationQuoteRequest_, foundationQuoteRequestKey_, foundationBrushKey_;
+    std::optional<std::pair<std::string, Base::Json>> queuedFoundationQuote_;
+    std::optional<FoundationQuote> foundationQuote_;
+    bool housePriceShown_ = false;
     std::optional<int> lastWallpaperCursorDirection_;
     Uint64 lastBuildRefusal_ = 0;
     std::set<std::string> pendingArchitecture_;  // requests whose answer may be a refusal

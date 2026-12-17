@@ -93,6 +93,7 @@ public:
     // What the lot is shown as, for the buttons.
     std::string WallMode = "down";
     bool RoofsVisible = false;
+    std::uint16_t RoofStyle = 16;  // the roof pattern the roof tool paints with
     int ViewLevel = 1;
     OriginalGameplayOverlay& Gameplay() { return gameplay_; }
     OriginalBuyOverlay& Buy() { return buy_; }

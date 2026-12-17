@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <filesystem>
 #include <unordered_map>
 #include <unordered_set>
@@ -353,7 +354,73 @@ std::optional<LotVertex> LotRenderer::LotVertexAt(Base::Vector2 point, Base::Vec
 }
 
 std::optional<LotVertex> LotRenderer::WallVertexAt(Base::Vector2 point, Base::Vector2 canvas) const {
-    return LotVertexAt(point, canvas);
+    // On the first floor the end of a foundation's edge is preferred.
+    const auto viewport = Viewport(canvas);
+    if (!viewport || point.X < 0 || point.Y < 0 || point.X >= canvas.X || point.Y >= canvas.Y) return std::nullopt;
+    const auto picker = LotVertexPicker::Create(*scene_);
+    if (!picker) return std::nullopt;
+    const Base::Vector2 location = (point - viewport->Origin) / viewport->Scale;
+    const auto side = ViewLevel() == 1 ? const_cast<LotRenderer*>(this)->FoundationSideAt(point, canvas) : std::nullopt;
+    if (!side) return picker->Vertex(location);
+    LotVertex first, second;
+    switch (side->Side & 3) {
+        case 0: first = {side->X, side->Y}; second = {side->X, side->Y + 1}; break;
+        case 1: first = {side->X, side->Y}; second = {side->X + 1, side->Y}; break;
+        case 2: first = {side->X + 1, side->Y}; second = {side->X + 1, side->Y + 1}; break;
+        default: first = {side->X, side->Y + 1}; second = {side->X + 1, side->Y + 1}; break;
+    }
+    const auto a = WallBrushLine::Point(first, *scene_), b = WallBrushLine::Point(second, *scene_);
+    return a && b && std::abs(b->X - location.X) < std::abs(a->X - location.X) ? second : first;
+}
+
+std::optional<FoundationSide> LotRenderer::FoundationSideAt(Base::Vector2 point, Base::Vector2 canvas) {
+    const auto viewport = Viewport(canvas);
+    if (ViewLevel() != 1 || !viewport || point.X < 0 || point.Y < 0 || point.X >= canvas.X || point.Y >= canvas.Y)
+        return std::nullopt;
+    return PickFoundationSide(*scene_, drawItems_, meshBounds_, (point - viewport->Origin) / viewport->Scale,
+                              EffectiveVisualZoom(), [this](int texture) -> const PickMask& { return Mask(texture); });
+}
+
+namespace {
+constexpr float RoofBaseLiftPixels = LotRenderer::StoryUnits * 40.0f;
+}
+
+std::optional<GroundTile> LotRenderer::TileAtAltitude(Base::Vector2 point, Base::Vector2 canvas,
+                                                      float unitsAboveViewFloor) const {
+    const auto viewport = Viewport(canvas);
+    if (!viewport) return std::nullopt;
+    return GroundTileAt(point + Base::Vector2{0.0f, unitsAboveViewFloor * RoofBaseLiftPixels / StoryUnits * viewport->Scale},
+                        canvas);
+}
+
+float LotRenderer::FoundationLiftAt(GroundTile tile) const {
+    if (!scene_ || !scene_->LotWidth) return 0.0f;
+    const auto lifts = FoundationBrush::Lifts(*scene_);
+    const int width = *scene_->LotWidth;
+    if (!lifts || tile.X < 0 || tile.Y < 0 || tile.X >= width ||
+        static_cast<std::size_t>(tile.Y * width + tile.X) >= lifts->size())
+        return 0.0f;
+    return (*lifts)[static_cast<std::size_t>(tile.Y * width + tile.X)];
+}
+
+std::optional<GroundTile> LotRenderer::RoofBaseTileAt(Base::Vector2 point, Base::Vector2 canvas, int storiesBelowView,
+                                                      std::optional<float> planeLift) const {
+    const auto viewport = Viewport(canvas);
+    if (!viewport) return std::nullopt;
+    const float story = RoofBaseLiftPixels * static_cast<float>(1 - storiesBelowView);
+    const auto lifts = scene_ ? FoundationBrush::Lifts(*scene_) : std::nullopt;
+    if (!planeLift || !lifts)
+        return GroundTileAt(point + Base::Vector2{0.0f, story * viewport->Scale}, canvas);
+    const float plane = *planeLift;
+    std::vector<float> distinct(lifts->begin(), lifts->end());
+    distinct.push_back(0.0f);
+    std::sort(distinct.begin(), distinct.end(), std::greater<float>());
+    distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+    for (const float lift : distinct)
+        if (const auto tile = GroundTileAt(point + Base::Vector2{0.0f, (story + plane - lift) * viewport->Scale}, canvas);
+            tile && std::abs(FoundationLiftAt(*tile) - lift) < 0.5f)
+            return tile;
+    return GroundTileAt(point + Base::Vector2{0.0f, (story + plane) * viewport->Scale}, canvas);
 }
 
 std::optional<int> LotRenderer::ObjectAt(Base::Vector2 point, Base::Vector2 canvas) {

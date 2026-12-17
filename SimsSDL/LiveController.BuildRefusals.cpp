@@ -7,7 +7,6 @@ namespace SimsSDL {
 namespace {
 
 constexpr double BuildRefusalReach = 14.0;
-constexpr const char* OutsideLotRefusal = "Nothing can be built here.";
 
 std::string Field(const Base::Json& object, std::string_view name) {
     const auto* value = object.Find(name);
@@ -18,6 +17,10 @@ std::optional<int> Whole(const Base::Json& object, std::string_view name) {
     const auto* value = object.Find(name);
     return value && value->IsNumber() ? value->TryInt32() : std::nullopt;
 }
+
+}  // namespace
+
+const char* const OutsideLotRefusal = "Nothing can be built here.";
 
 std::string FoundationRefusalText(const std::string& reason) {
     if (reason == "outside-lot" || reason == "unbuildable") return OutsideLotRefusal;
@@ -45,8 +48,6 @@ std::string BasementRefusalText(const std::string& reason) {
     if (reason == "insufficient-funds") return "You can't afford this.";
     return {};
 }
-
-}  // namespace
 
 // Empty when there is nothing to tell. `result` is an answer to "architecture", which says applied even when it
 // refused, so only what it changed and why it refused count.

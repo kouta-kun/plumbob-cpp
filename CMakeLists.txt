@@ -76,6 +76,7 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/UI/OriginalGameplayOverlay.LayoutAndParts.cpp
   SimsSDL/UI/OriginalDialogOverlay.cpp
   SimsSDL/UI/OriginalBuildOverlay.cpp
+  SimsSDL/UI/RoofShapeIconArt.cpp
   SimsSDL/UI/OriginalBuyOverlay.cpp
   SimsSDL/UI/OriginalCatalogPopup.cpp
   SimsSDL/UI/OriginalHouseholdCreationOverlay.cpp
