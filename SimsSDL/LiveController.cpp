@@ -93,6 +93,11 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
     ui_.ModePanelPressed = [this](CGPoint point, CGSize canvas) { PressModePanel(point, canvas); };
     chosenSpeed_ = options_.Speed;
     lotSaveDisabled_ = options_.LotSaveDisabled;
+    // Household creation is for this controller only; what the options carry on to the next must not have it.
+    if (options_.CreateHousehold) creationLot_ = options_.House;
+    creationUnhoused_ = options_.HouseholdUnhoused;
+    reopenPickerOnMap_ = options_.ReopenFamilyPicker;
+    options_.CreateHousehold = options_.HouseholdUnhoused = options_.ReopenFamilyPicker = false;
     if (OnMap())
         LoadBaseNeighborhood(options_.MapMode);
     else
@@ -129,6 +134,7 @@ void LiveController::ApplyState(const Base::Json& state) {
     }
     if (const auto value = Whole(state, "selectedSim")) selectedSim_ = *value;
     ApplyEditingState(state);
+    ApplyHouseholdState(state);
     ReadDialog(state);
 }
 
@@ -198,7 +204,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
             pendingMoveIn_ =
                 bridge_.Send("moveInFamily", Base::Json::Object({{"family", *options_.MoveInFamily}}));
             options_.MoveInFamily.reset();
-        } else if (options_.Speed) {
+        } else if (options_.Speed && !creationLot_) {
             bridge_.Send("speed", Base::Json::Object({{"value", *options_.Speed}}));
         }
     }
@@ -219,6 +225,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
 
     EditingResponse(message);
     MoveInResponse(message);
+    HouseholdResponse(message);
     SaveResponse(message);
 
     // The server writes the changed scene before it answers, so by now it has been loaded.
@@ -441,6 +448,7 @@ void LiveController::UpdateCutaway() {
 // --- input -------------------------------------------------------------------------------------------------------
 
 bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
+    if (creation_ && !localDialog_ && !dialogOverlay_) return HouseholdCreationKey(key, shift);
     if (ui_.Layers.KeyDown(key, shift)) return true;
     // The map takes no keys, and a dialog of the client's own takes them all.
     if (OnMap() || localDialog_) return true;
@@ -520,6 +528,10 @@ void LiveController::Pan(Base::Vector2 delta) {
 
 void LiveController::Hover(Base::Vector2 point) {
     pointer_ = point;
+    if (creation_ && !localDialog_ && !dialogOverlay_) {
+        creation_->Hover({point.X, point.Y}, {canvas_.X, canvas_.Y}, ui_.QuickTips, Scale());
+        return;
+    }
     ui_.Layers.Hover({point.X, point.Y});
     if (OnMap()) return HoverNeighborhood(point);
     HoverPanel(point);
@@ -640,6 +652,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
 
 void LiveController::Press(Base::Vector2 point) {
     ui_.Gameplay().DismissTooltips();
+    if (creation_ && !localDialog_ && !dialogOverlay_) return ClickHouseholdCreation(point);
     if (OnMap() && !localDialog_ && !saves_ && !picker_) return ClickNeighborhood(point);
     if (ui_.Layers.Press({point.X, point.Y}) || localDialog_) return;
     if (ui_.BuyMode || ui_.BuildMode)
@@ -704,6 +717,7 @@ void LiveController::Tick(Base::Vector2 canvas) {
     closedDialogs_.clear();
     if (OnMap()) return TickNeighborhood();
     closedPies_.clear();
+    SyncFamilyPortraits();
     if (pie_) pie_->TickDeadzoneRotation();
     RequestPieHead();
     for (const auto& message : bridge_.Poll()) {

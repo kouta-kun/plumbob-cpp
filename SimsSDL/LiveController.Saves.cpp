@@ -153,7 +153,7 @@ void LiveController::ConfirmQuit() {
     }
     if (localDialog_ || dialogOverlay_) return;
 
-    if (!OnMap() && sceneRevision_ > 0 && !lotSaveDisabled_) {
+    if (!OnMap() && !creation_ && sceneRevision_ > 0 && !lotSaveDisabled_) {
         PresentLocalConfirmation(ui_.Strings.QuitSaveTitle(), ui_.Strings.SaveBeforeQuitMessage(),
                                  ui_.Strings.YesButton(), ui_.Strings.NoButton(), ui_.Strings.CancelButton(),
                                  [this](std::uint8_t code) {

@@ -117,6 +117,8 @@ void LiveController::TickNeighborhood() {
         neighborhood_ = std::move(overlay);
         neighborhood_->UIScale = Scale();
         rezoneMode_ = evictMode_ = false;
+        // Back from cancelling a new family that was to go in the bin.
+        if (std::exchange(reopenPickerOnMap_, false)) OpenFamilyPicker(0, neighborhood_->Families());
         const bool edited = std::exchange(editingNeighborhood_, false);
         editError_.reset();
         if (auto completion = std::exchange(editCompletion_, nullptr); edited && completion) completion();
@@ -362,13 +364,35 @@ void LiveController::HandleFamilyPicker(const OriginalFamilyPickerOverlay::Actio
     switch (action.Kind) {
         case Kind::Cancel: CloseFamilyPicker(); break;
 
-        case Kind::CreateFamily:
-            // Block 22 (household creation) goes here. In the C# the picker closes and the creation screen opens:
-            // for house 0 on the first lot that can host it with the family left without a home, otherwise on
-            // `house` if neighborhood_->CanCreateHousehold(house); cancelling it reopens the picker.
-            std::fprintf(stderr, "Creating a family is not ported yet (household creation).\n");
-            PresentLocalFeedback(ui_.Strings.SorryTitle(), "Creating a new family is not available yet.");
+        case Kind::CreateFamily: {
+            if (house == 0) {
+                // The first lot that can host it; the family is left without a home when it is done.
+                std::optional<int> host;
+                for (int lot = 1; lot <= 99 && !host; lot++)
+                    if (neighborhood_->IsVacantResidential(lot)) host = lot;
+                for (int lot = 1; lot <= 10 && !host; lot++)
+                    if (neighborhood_->HasLot(lot) && neighborhood_->ZoningIndex(lot) == 0) host = lot;
+                for (int lot = 1; lot <= 10 && !host; lot++)
+                    if (neighborhood_->HasLot(lot)) host = lot;
+                for (int lot = 90; lot <= 92 && !host; lot++)
+                    if (neighborhood_->HasLot(lot)) host = lot;
+                if (!host && neighborhood_->HasLot(1)) host = 1;
+                if (!host) {
+                    PresentLocalFeedback(ui_.Strings.SorryTitle(), ui_.Strings.MoveInErrorMessage());
+                    break;
+                }
+                CloseFamilyPicker();
+                OpenNeighborhoodHouse(*host, true, true);
+                break;
+            }
+            if (!neighborhood_->CanCreateHousehold(house)) {
+                PresentLocalFeedback(ui_.Strings.SorryTitle(), ui_.Strings.CannotAffordMessage());
+                break;
+            }
+            CloseFamilyPicker();
+            OpenNeighborhoodHouse(house, true, false);
             break;
+        }
 
         case Kind::Delete: {
             if (!action.Chosen) break;
@@ -425,11 +449,16 @@ void LiveController::MoveInResponse(const Base::Json& message) {
                          [this] { ReturnToNeighborhood(false); });
 }
 
-void LiveController::OpenNeighborhoodHouse(int house) {
+// With createHousehold the lot opens empty on the family creation screen (CreateHousehold in the options); `unhoused`
+// sends the family to the family bin and brings the picker back after cancelling.
+void LiveController::OpenNeighborhoodHouse(int house, bool createHousehold, bool unhoused) {
     if (house == 7) renderer_.SetZoom(LotZoom::Far);
     next_ = options_;
     next_->MoveInFamily.reset();
     next_->House = house;
+    next_->CreateHousehold = createHousehold;
+    next_->HouseholdUnhoused = createHousehold && unhoused;
+    next_->ReopenFamilyPicker = false;
     if (neighborhood_) {
         next_->MapMode = neighborhood_->Mode();
         // Community lots on the home map and the Magic Town lots above 92 are only visited.
