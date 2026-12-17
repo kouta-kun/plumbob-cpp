@@ -30,6 +30,7 @@
 #include "SimsSDL/UI/OriginalDialogOverlay.hpp"
 // MERGE: replace with "SimsSDL/UI/OriginalHouseholdCreationOverlay.hpp" and delete the stubs header.
 #include "SimsSDL/UI/OriginalHouseholdCreationOverlay.hpp"
+#include "SimsSDL/UI/OriginalOutfitPickerOverlay.hpp"
 
 namespace SimsSDL {
 
@@ -187,6 +188,7 @@ public:
     }
     bool ScriptPlacementValid() const { return ScriptPlacementChecked() && renderer_.PlacementIsValid() == true; }
     bool ScriptCatalogReady();
+    bool ScriptOutfitPickerShown() const { return outfit_ != nullptr; }
     bool ScriptHouseholdCreationShown() const { return creation_ && !localDialog_ && !dialogOverlay_; }
     bool ScriptCardOpen() { return ui_.CatalogPopup().IsFullyOpen(ui_.CurrentUptime()); }
     long long ScriptSceneRevision() const { return sceneRevision_; }
@@ -293,6 +295,15 @@ private:
     void HouseholdResponse(const Base::Json& message);
     using PreviewSelection = OriginalHouseholdCreationOverlay::AppearanceSelection;
     static std::string Signature(const PreviewSelection& selection);
+
+    // LiveController.HouseholdAndOutfits.cpp: the outfit picker (dialogs of kind 6 and 9).
+    void OpenOutfitPicker(const std::string& token);
+    void FinishOpeningOutfitPicker(const Base::Json& message, const std::string& token);
+    void RequestOutfitPreview();
+    void HandleOutfitPicker(const OriginalOutfitPickerOverlay::Action& action);
+    void CloseOutfitPicker();
+    void OutfitResponse(const Base::Json& message);
+    void SendOutfitAnswer(const std::string& token, int code, const std::string& text);
 
     // LiveController.Saves.cpp.
     void SendSaveRequest(std::function<void(bool)> completion = nullptr);
@@ -504,6 +515,11 @@ private:
     // Household creation. creationLot_ is set from the options until the screen has been used (opened, then finished).
     std::unique_ptr<OriginalHouseholdCreationOverlay> creation_;
     std::unique_ptr<UIOverlay> creationScreen_;  // draws creation_ and places the Sim pictures (HouseholdCreationScreen)
+    // The outfit picker, a dialog of the simulation that the client answers itself.
+    std::unique_ptr<OriginalOutfitPickerOverlay> outfit_;
+    std::string pendingOutfitChoicesId_, pendingOutfitChoicesToken_, pendingOutfitPreviewId_;
+    std::vector<int> outfitPickerValues_;
+    Uint64 outfitTicks_ = 0;
     std::optional<int> creationLot_;
     bool creationUnhoused_ = false, reopenPickerOnMap_ = false;
     std::string pendingCreationId_, pendingAppearanceCatalogId_, pendingAppearancePreviewId_;
