@@ -36,6 +36,7 @@ struct LiveOptions {
     bool EdgeScroll = true;
     bool AutoCenter = true;  // move to a Sim when it is selected
     bool LotSaveDisabled = false;  // set by the map for a lot that is only visited
+    std::optional<int> MoveInFamily;  // a family (by id) to move into the house once it has loaded
 };
 
 class LiveController {
@@ -183,6 +184,22 @@ private:
     // LiveController.Neighborhood.cpp.
     bool OnMap() const { return options_.House == 0; }
     void LoadBaseNeighborhood(int mode);
+    // ReloadNeighborhood in the C#: applies a map edit ("evict:7", "bulldoze:7", "rezone:7:1", "import:0") to the
+    // profile, then shows the changed map. `completion` runs once the new map is up; a failure shows `error`.
+    void ReloadNeighborhood(const std::string& edit, int mode,
+                            std::optional<std::pair<std::string, std::string>> error = std::nullopt,
+                            std::function<void()> completion = nullptr);
+    void BeginRezone(int house);
+    void ConfirmEvict(int house);
+    void ConfirmBulldoze(int house, int mode, bool evictFirst);
+    void OfferImport(int index);
+    void OfferLot(int house, const OriginalNeighborhoodOverlay::Family& family);
+    // The family picker is block 21. This is its hook: `house` is 0 to choose a lot afterwards. Until the picker is
+    // ported it picks the first family that can pay for the lot (the first one at all if none can) and goes on as
+    // the picker's "Move In" button would (LiveController.HouseholdAndOutfits.cs, HandleFamilyPicker).
+    void OpenFamilyPicker(int house, const std::vector<OriginalNeighborhoodOverlay::Family>& families);
+    void MoveInChosenFamily(int house, const OriginalNeighborhoodOverlay::Family& family);
+    void MoveInResponse(const Base::Json& message);
     void TickNeighborhood();
     void HandleSavesOverlay(const OriginalSavesOverlay::Action& action);
     void CloseSavesOverlay();
@@ -297,6 +314,12 @@ private:
     std::unique_ptr<OriginalDialogOverlay> localDialog_;
     std::vector<std::unique_ptr<OriginalDialogOverlay>> closedDialogs_;
     std::optional<LiveOptions> next_;
+    bool rezoneMode_ = false, evictMode_ = false;
+    std::optional<OriginalNeighborhoodOverlay::Family> familyPlacement_;  // moving in: a lot is to be chosen
+    bool editingNeighborhood_ = false;  // the export that is running applies an edit
+    std::optional<std::pair<std::string, std::string>> editError_;
+    std::function<void()> editCompletion_;
+    std::string pendingMoveIn_;  // request id
     bool quitRequested_ = false;
 
     Base::Vector2 canvas_;

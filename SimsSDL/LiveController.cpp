@@ -193,7 +193,14 @@ void LiveController::SimulationEvent(const Base::Json& message) {
         bridge_.Send("stream", Base::Json::Object({{"enabled", true}}));
         // Sims act on their own, which is the game's default.
         bridge_.Send("freeWill", Base::Json::Object({{"enabled", true}}));
-        if (options_.Speed) bridge_.Send("speed", Base::Json::Object({{"value", *options_.Speed}}));
+        if (options_.MoveInFamily) {
+            // The lot is empty and paused. The speed is set once the family is in.
+            pendingMoveIn_ =
+                bridge_.Send("moveInFamily", Base::Json::Object({{"family", *options_.MoveInFamily}}));
+            options_.MoveInFamily.reset();
+        } else if (options_.Speed) {
+            bridge_.Send("speed", Base::Json::Object({{"value", *options_.Speed}}));
+        }
     }
     const auto ok = Flag(message, "ok");
     if (ok == false && dialogOverlay_) dialogOverlay_->Submitting = false;
@@ -211,6 +218,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (!pendingHeadId_.empty() && type == "response" && Text(message, "id") == pendingHeadId_) PieHeadResponse(message);
 
     EditingResponse(message);
+    MoveInResponse(message);
     SaveResponse(message);
 
     // The server writes the changed scene before it answers, so by now it has been loaded.
