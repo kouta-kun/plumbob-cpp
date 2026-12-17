@@ -38,6 +38,8 @@ public:
     // quarter of a second.
     std::optional<SceneAnimation> TakeAnimation();
     void Close();
+    // The directory the server writes its files to (the C# Session): scene, images, cas-preview/preview.json.
+    const std::string& Session() const { return session_; }
 
 private:
     class LineSink;

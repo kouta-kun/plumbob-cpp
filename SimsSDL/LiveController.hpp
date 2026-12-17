@@ -12,6 +12,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -26,6 +28,8 @@
 #include "SimsSDL/UI/OriginalSavesOverlay.hpp"
 #include "SimsSDL/UI/OriginalPieOverlay.hpp"
 #include "SimsSDL/UI/OriginalDialogOverlay.hpp"
+// MERGE: replace with "SimsSDL/UI/OriginalHouseholdCreationOverlay.hpp" and delete the stubs header.
+#include "SimsSDL/UI/HouseholdCreationStubs.hpp"
 
 namespace SimsSDL {
 
@@ -40,6 +44,10 @@ struct LiveOptions {
     bool AutoCenter = true;  // move to a Sim when it is selected
     bool LotSaveDisabled = false;  // set by the map for a lot that is only visited
     std::optional<int> MoveInFamily;  // a family (by id) to move into the house once it has loaded
+    // Household creation (LiveController.HouseholdAndOutfits.cpp). CreateHousehold: the empty lot House opens on the
+    // creation screen. HouseholdUnhoused: the family goes to the family bin and cancelling reopens the family picker
+    // (the C#'s _householdCreationUnhoused). ReopenFamilyPicker: the map opens with the picker on it.
+    bool CreateHousehold = false, HouseholdUnhoused = false, ReopenFamilyPicker = false;
 };
 
 class LiveController {
@@ -71,9 +79,12 @@ public:
     bool OnNeighborhoodScreen() const { return neighborhood_ && !localDialog_ && !neighborhoodExport_.valid(); }
     bool DialogUp() const { return localDialog_ || (dialogOverlay_ && !dialogOverlay_->Submitting); }
     // Typed text, for a dialog that asks for some.
-    bool AcceptsText() const { return TextDialog() && TextDialog()->AcceptsTextInput(); }
+    bool AcceptsText() const { return (creation_ && !TextDialog()) || (TextDialog() && TextDialog()->AcceptsTextInput()); }
     void TextInput(std::string_view text) {
-        if (TextDialog()) TextDialog()->TextInput(text);
+        if (TextDialog())
+            TextDialog()->TextInput(text);
+        else if (creation_)
+            HouseholdCreationText(text);
     }
     // Saving, loading and leaving (LiveController.Saves.cpp). The options panel and the save screen call these.
     void SaveGame();  // asks, then saves the house
@@ -222,7 +233,7 @@ private:
     void ClickNeighborhood(Base::Vector2 point);
     void SelectNeighborhoodHouse(int house);
     void OfferVacantResidentialLot(int house);
-    void OpenNeighborhoodHouse(int house);
+    void OpenNeighborhoodHouse(int house, bool createHousehold = false, bool unhoused = false);
     void ChooseBannerAction(BannerAction action);
     void PresentLocal(GameDialog dialog, std::function<void(std::uint8_t)> response);
     void PresentLocalFeedback(const std::string& title, const std::string& message,
@@ -240,6 +251,28 @@ private:
         std::optional<int> WallDirection;
         friend bool operator==(const PlacementKey&, const PlacementKey&) = default;
     };
+
+    // LiveController.HouseholdAndOutfits.cpp: creating a family. The C# opens it over a lot of the daemon or in a
+    // controller of its own; here the controller of a lot opened with LiveOptions::CreateHousehold shows it.
+    void OpenHouseholdCreationOverlay(int lot);
+    void ApplyHouseholdState(const Base::Json& state);
+    void ConfirmCancelHouseholdCreation();
+    void CancelHouseholdCreation();
+    void RequestHouseholdAppearanceCatalog(const std::string& gender, const std::string& age, const std::string& skin);
+    void PrewarmHouseholdAppearanceCatalog();
+    void RequestHouseholdAppearancePreview(const std::string& gender, const std::string& age, const std::string& skin,
+                                           const std::string& head, const std::string& body);
+    void SubmitHouseholdCreation(const HouseholdCreationRequest& request);
+    void ClickHouseholdCreation(Base::Vector2 point);
+    bool HouseholdCreationKey(SDL_Keycode key, bool shift);
+    void HouseholdCreationText(std::string_view text);
+    void SyncFamilyPortraits();
+    void LoadAppearancePreview(const Base::Json& message, int key = 0);
+    void ClearAppearancePreview(std::optional<int> key = std::nullopt);
+    // Answers to appearanceCatalog, appearancePreview and createHousehold (NeighborhoodResponse in the C#).
+    void HouseholdResponse(const Base::Json& message);
+    using PreviewSelection = OriginalHouseholdCreationOverlay::PreviewSelection;
+    static std::string Signature(const PreviewSelection& selection);
 
     // LiveController.Saves.cpp.
     void SendSaveRequest(std::function<void(bool)> completion = nullptr);
@@ -395,6 +428,20 @@ private:
     std::unique_ptr<OriginalDialogOverlay> localDialog_;
     std::vector<std::unique_ptr<OriginalDialogOverlay>> closedDialogs_;
     std::optional<LiveOptions> next_;
+    // Household creation. creationLot_ is set from the options until the screen has been used (opened, then finished).
+    std::unique_ptr<OriginalHouseholdCreationOverlay> creation_;
+    std::optional<int> creationLot_;
+    bool creationUnhoused_ = false, reopenPickerOnMap_ = false;
+    std::string pendingCreationId_, pendingAppearanceCatalogId_, pendingAppearancePreviewId_;
+    std::string pendingAppearanceCatalogKey_;
+    bool prewarmingAppearanceCatalog_ = false;
+    std::map<std::string, HouseholdAppearanceCatalog> cachedAppearanceCatalogs_;
+    std::optional<std::tuple<std::string, std::string, std::string>> queuedAppearanceCatalog_;  // gender, age, skin
+    std::optional<std::tuple<std::string, std::string, std::string, std::string, std::string>>
+        queuedAppearancePreview_;  // gender, age, skin, head, body
+    int pendingAppearancePreviewKey_ = 0;
+    std::string pendingAppearancePreviewSignature_;
+    std::map<int, std::string> familyPortraits_;
     bool rezoneMode_ = false, evictMode_ = false;
     std::optional<OriginalNeighborhoodOverlay::Family> familyPlacement_;  // moving in: a lot is to be chosen
     bool editingNeighborhood_ = false;  // the export that is running applies an edit
