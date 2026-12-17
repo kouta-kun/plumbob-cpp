@@ -38,6 +38,11 @@ SDL_Keycode KeyNamed(std::string name) {
     if (name == "pagedown") return SDLK_PAGEDOWN;
     if (name == "left") return SDLK_LEFT;
     if (name == "right") return SDLK_RIGHT;
+    if (name == "delete") return SDLK_DELETE;
+    if (name == "backspace") return SDLK_BACKSPACE;
+    if (name == "f1") return SDLK_F1;
+    if (name == "f2") return SDLK_F2;
+    if (name == "f3") return SDLK_F3;
     return name.size() == 1 ? static_cast<SDL_Keycode>(static_cast<unsigned char>(name[0])) : SDLK_UNKNOWN;
 }
 
@@ -76,6 +81,10 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                                     : condition_ == "catalog"         ? live->ScriptCatalogReady()
                                     : condition_ == "placement"       ? live->ScriptPlacementChecked()
                                     : condition_ == "placement valid" ? live->ScriptPlacementValid()
+                                    : condition_ == "popup"           ? live->ScriptCardOpen()
+                                    : condition_ == "noheld"          ? !live->Selection().Target()
+                                    : condition_ == "built"
+                                        ? live->ScriptSceneRevision() > revisionBefore_
                                                                       : live->ScriptBuildCursorShown());
         if (holds)
             conditionDeadline_ = 0;
@@ -135,7 +144,8 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             return {};
         }
         if (command == "waitfor" &&
-            (argument == "menu" || argument == "catalog" || argument == "placement" || argument == "cursor")) {
+            (argument == "menu" || argument == "catalog" || argument == "placement" || argument == "cursor" ||
+             argument == "popup" || argument == "noheld" || argument == "built")) {
             condition_ = argument;
             std::size_t at = 2;
             if (argument == "placement" && words.size() > 2 && words[2] == "valid") {
@@ -148,9 +158,15 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
         if (live && (command == "catalogitem" || command == "clickobject")) {
             std::string needle = argument;
             for (std::size_t at = 2; at < words.size(); at++) needle += " " + words[at];
+            revisionBefore_ = live->ScriptSceneRevision();
             if (command == "catalogitem") {
-                if (!live->ScriptHoldCatalogItem(needle))
-                    return fail("line " + std::to_string(number) + ": no catalog item " + needle);
+                const auto at = live->PointOnCatalogItem(needle);
+                if (!at) return fail("line " + std::to_string(number) + ": no catalog item " + needle);
+                live->Hover(*at);
+                live->Press(*at);
+                live->Release(*at);
+                if (!live->Selection().Target())
+                    return fail("line " + std::to_string(number) + ": catalog item " + needle + " not held");
             } else {
                 const auto at = live->PointOnObject(needle);
                 if (!at) return fail("line " + std::to_string(number) + ": object " + needle + " is not on screen");
@@ -283,6 +299,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                 return {};
             }
             live->Hover(at);
+            revisionBefore_ = live->ScriptSceneRevision();
             if (command == "press") {
                 live->Press(at);
             } else if (command == "click") {

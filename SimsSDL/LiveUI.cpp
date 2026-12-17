@@ -53,6 +53,76 @@ void PanelTooltipOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws)
     if (!ui_.TooltipsHidden) Append(draws, ui_.Gameplay().TooltipParts(frame.Logical()), frame.Scale);
 }
 
+void CatalogPopupOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws) {
+    if (!ui_.BuyMode && !ui_.BuildMode) return;
+    auto& popup = ui_.CatalogPopup();
+    popup.QuickTips = ui_.QuickTips;
+    popup.InterfaceEffects = ui_.InterfaceEffects;
+    // The error stays over whatever else is up; the card does not.
+    if (!popup.HasPlacementError() && (ui_.ShowsDisposePanel() || ui_.TooltipsHidden)) return;
+    const auto* state = ui_.Gameplay().State();
+    Append(draws, popup.Parts(frame.Logical(), ui_.CurrentUptime(), state ? state->Budget : std::nullopt),
+           frame.Scale);
+}
+
+void LiveUI::DrawEditing(const UIFrame& frame, std::vector<UIDraw>& draws) {
+    const CGSize canvas = frame.Logical();
+    const bool dispose = ShowsDisposePanel();
+    const auto* state = gameplay_.State();
+    // The build catalog is not ported.
+    auto parts = BuyMode ? buy_.Parts(canvas, state ? state->Budget : std::nullopt, CatalogSelected)
+                         : std::vector<UIPart>{gameplay_.UniversalBackPart(canvas)};
+    if (dispose) std::erase_if(parts, [](const UIPart& part) { return part.Rect.X >= 220; });
+    Append(draws, parts, frame.Scale);
+    Append(draws, gameplay_.UniversalStatusParts(canvas), frame.Scale);
+    if (!dispose) return;
+
+    const auto& held = *DisposePanel;
+    const auto& preview = held.Preview;
+    if (preview.Texture && preview.Size.Width > 0 && preview.Size.Height > 0) {
+        const double fit = std::min(1.0, std::min(160.0 / preview.Size.Width, 92.0 / preview.Size.Height));
+        const double w = std::floor(preview.Size.Width * fit), h = std::floor(preview.Size.Height * fit);
+        Append(draws,
+               UIPart{preview,
+                      {220 + std::floor((168 - w) / 2.0), canvas.Height - 100 + std::floor((100 - h) / 2.0), w, h}},
+               frame.Scale);
+    }
+
+    // Delete, sell or cannot be deleted; the second three are for build mode's things.
+    const int base = held.BuildModeType == 0 ? 0 : 3;
+    const int entry = !held.Sellable ? base + 2 : held.ResaleValue == 0 ? base : base + 1;
+    constexpr const char* Fallbacks[] = {"Press \"Delete\" or click here \nto dispose of %.",
+                                         "Press \"Delete\" or click here \nto sell % for $.",
+                                         "% cannot be deleted."};
+    std::string prompt = entry < static_cast<int>(disposeStrings_.size()) &&
+                                 !disposeStrings_[static_cast<std::size_t>(entry)].empty()
+                             ? disposeStrings_[static_cast<std::size_t>(entry)]
+                             : std::string(Fallbacks[entry % 3]);
+    const auto replace = [&](char mark, const std::string& with) {
+        if (const auto at = prompt.find(mark); at != std::string::npos) prompt.replace(at, 1, with);
+    };
+    replace('%', held.CatalogName.empty() ? "<Unknown>" : held.CatalogName);
+    replace('$', OriginalUIStrings::Simoleons(held.ResaleValue));
+    if (prompt != disposePrompt_) {
+        disposePrompt_ = prompt;
+        disposeLines_.clear();
+        for (const auto& line : MediumFont.WrappedLines(prompt, 390))
+            disposeLines_.push_back(line.empty() ? UIImage{}
+                                                 : CreateImage(MediumFont.RasterizeHiDpi(line, 195, 205, 205, 3)));
+    }
+    const double lineHeight = MediumFont.LineHeight();
+    const double top = canvas.Height - 100 +
+                       std::floor((100.0 - static_cast<double>(disposeLines_.size()) * lineHeight) / 2.0);
+    for (std::size_t i = 0; i < disposeLines_.size(); i++) {
+        const auto& line = disposeLines_[i];
+        if (line.Size.Width <= 0) continue;
+        Append(draws,
+               UIPart{line,
+                      {398 - 3, top + static_cast<double>(i) * lineHeight - 3, line.Size.Width, line.Size.Height}},
+               frame.Scale);
+    }
+}
+
 LiveUI::LiveUI(const GameContent& content)
     : Content(content),
       Strings(content),
@@ -61,6 +131,8 @@ LiveUI::LiveUI(const GameContent& content)
       SplashFont(ReadFont(content, "UIGraphics/Fonts/variablesans_18.ffn", Font)),
       PauseFont(ReadPauseFont(content, Strings.PausedText(), MediumFont)),
       pausedBannerTimeoutSeconds_(Strings.PausedTimeoutSeconds()),
+      buy_(content, Font, Strings),
+      catalogPopup_(content),
       gameplay_(*this),
       speedControl_(*this) {
     try {
@@ -73,6 +145,16 @@ LiveUI::LiveUI(const GameContent& content)
     } catch (const std::exception&) {
         pausedBanner_ = {};
     }
+    for (const char* path : {"GameData/UIText.iff", "UIText.iff"}) {
+        const auto data = TryRead(content, path);
+        if (!data) continue;
+        if (const auto text = OriginalStringResource::TryParse(*data, content.Language().Code,
+                                                               std::set<std::uint16_t>{136}))
+            if (const auto found = text->Tables().find(136); found != text->Tables().end())
+                disposeStrings_ = found->second;
+        break;
+    }
+    Layers.Attach(UILayer::Popup, catalogPopupOverlay_);
     Layers.Attach(UILayer::Panel, gameplay_);
     Layers.Attach(UILayer::Controls, speedControl_);
     Layers.Attach(UILayer::Tooltip, panelTooltips_);
@@ -82,10 +164,12 @@ void LiveUI::ShowScreen(UIOverlay* screen) {
     Layers.Detach(screen_ ? *screen_ : static_cast<UIOverlay&>(gameplay_));
     Layers.Detach(speedControl_);
     Layers.Detach(panelTooltips_);
+    Layers.Detach(catalogPopupOverlay_);
     screen_ = screen;
     if (screen) {
         Layers.Attach(UILayer::World, *screen);
     } else {
+        Layers.Attach(UILayer::Popup, catalogPopupOverlay_);
         Layers.Attach(UILayer::Panel, gameplay_);
         Layers.Attach(UILayer::Controls, speedControl_);
         Layers.Attach(UILayer::Tooltip, panelTooltips_);

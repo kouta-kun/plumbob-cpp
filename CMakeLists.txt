@@ -73,6 +73,9 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/UI/OriginalGameplayOverlay.ClicksAndTooltips.cpp
   SimsSDL/UI/OriginalGameplayOverlay.LayoutAndParts.cpp
   SimsSDL/UI/OriginalDialogOverlay.cpp
+  SimsSDL/UI/OriginalBuyOverlay.cpp
+  SimsSDL/UI/OriginalCatalogPopup.cpp
+  SimsSDL/Core/CatalogAndPlacementModels.cpp
   SimsSDL/LiveUI.cpp)
 add_library(sims_sdl_content STATIC ${SIMS_SDL_CONTENT_SOURCES})
 target_link_libraries(sims_sdl_content PUBLIC sims_engine)
