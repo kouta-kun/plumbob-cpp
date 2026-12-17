@@ -6,18 +6,14 @@ Start here, then `SUBAGENTS.md` (rules, blocks, dependencies) and `CLIENT-PLAN.m
 
 Playable a little: start on the neighborhood screen (`--game <dir> --workspace <dir>`, or `--house 5 --speed 1`), Sims live, camera and wall controls,
 dialogs, pie menu, speed control, panel with all its subpanels, popups and tooltips, portraits, needs, action queue, clock and funds.
-Blocks done: 1-12, 15-18 (9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
+Blocks done: 1-13, 15-18, 21 (9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
 
 ## Next, in order
 
-1. Block 21 (family picker), then 22 (household creation). Replace the body of
-   `LiveController::OpenFamilyPicker` (LiveController.Neighborhood.cpp), which now picks the first family that can
-   afford the lot; the picker's Move In action calls `MoveInChosenFamily`.
-2. Blocks 13, 14 (build mode: walls, floors, wallpaper, terrain, roofs, foundations). The data is in
-   `Core/BuildBrushes.*`, `TerrainBrushRequest.*`, `WallpaperBrush.*`; pickers keep a pointer to their `LotScene`, so
-   rebuild after every scene change; the server's `architecture` reply says `applied: true` even when refused, so
-   check `changed > 0` and `refused`; `LotRenderer` still uses the old `PickGroundTile`, not `GroundTilePicker`.
-   `CatalogIcon` and `FitThumbnail` in `UI/OriginalBuyOverlay.hpp` are meant for reuse.
+1. Block 22 (household creation). Hook: the Add button's `Kind::CreateFamily` case in `HandleFamilyPicker`
+   (LiveController.Neighborhood.cpp), which now shows "not available yet"; the picker should reopen after cancel.
+2. Block 14 (terrain, pools, roofs, foundations: build tools 0, 1 and 10 are greyed out in
+   `UI/OriginalBuildOverlay.*`; foundation-side picking is missing).
 3. Blocks 19 and 23 (options, outfits).
 
 Skipped for the first pass (user, 2026-12-16): 20 (help, budget, credits), 24 (camera, album), 25 (cheat console,
@@ -32,6 +28,9 @@ phone chooser, install locator, so `--game` stays required) and 26 (audio).
   map banner does not show a renamed town name (`SetTownName` not ported).
 - Lot actions on the map: import (never run), rezone to Community (file unchanged in the test), the No answers,
   vacation and magic-town lots; the map's lot pictures do not update after an edit.
+- Build mode (13): doors, windows, stairs, plants, fireplaces, the hand tool, ctrl/alt delete, shift rectangle and
+  room fill, redo, refusal popups, multi-level lots. Family picker (21): Yes to Delete, more than 6 families,
+  Magic Town variant, Move In with a lot.
 - Buy mode: a vacant lot opened with "Edit Lot" from the map, rotation, F1-F3, the placement error popup's text.
 - Neighborhood: lots on the Vacation, Studio Town and Magic Town maps, `--neighborhood` 2 and up, window resize.
   C# draws HD backdrop and banner art there, so picture comparison needs the original bitmaps put back.
