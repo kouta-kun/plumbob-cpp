@@ -1,4 +1,5 @@
 #include "SimsSDL/LiveController.hpp"
+#include "SimsEngine/World/LotRoofPlan.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -110,6 +111,19 @@ void LiveController::ApplyState(const Base::Json& state) {
     if (const auto value = Whole(state, "speed")) {
         speed_ = *value;
         if (speed_ > 0) lastRunningSpeed_ = speed_;
+    }
+    if (state.Find("roofsVisible")) {  // only a whole state, not the answer to one request
+        auto& build = ui_.Build();
+        build.SelectedRoofAuto = Whole(state, "roofAuto").value_or(0);
+        build.SelectedRoofTrim = Whole(state, "roofTrim").value_or(static_cast<int>(SimsEngine::World::LotRoofPlan::DefaultTrim));
+        build.SelectedRoofTrimColor = Whole(state, "roofTrimColor").value_or(0);
+        SyncRoofSelection(state.Find("roofSelected"));
+        build.SelectedRoofPitch = Number(state, "roofPitch").value_or(0.66f);
+        const auto style = Whole(state, "roofStyleIndex") ? Whole(state, "roofStyleIndex") : Whole(state, "roofStyle");
+        if (style && *style >= 0 && *style <= 65535) {
+            ui_.RoofStyle = static_cast<std::uint16_t>(*style);
+            if (build.Kind() == BuildCatalogPage::CatalogKind::Roof) build.Choose(ui_.RoofStyle);
+        }
     }
     if (const auto value = Flag(state, "simless")) simless_ = *value;
     if (const auto value = Flag(state, "simlessBuildMode")) simless_ = *value;
