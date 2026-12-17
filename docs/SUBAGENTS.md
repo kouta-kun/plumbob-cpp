@@ -42,16 +42,16 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 11 | Placement ghost, grid, object previews | 5 | 6 | done |
 | 12 | Buy mode | 9, 11 | 7 | done |
 | 13 | Walls, floors, wallpaper | 6, 12 | 8+ | done; no foundations, roofs, terrain |
-| 14 | Terrain, pools, roofs, foundations | 13 | 8+ | |
+| 14 | Terrain, pools, roofs, foundations | 13 | 8+ | done; grass, steps, foundation erase, roof trim and dormers, basements untested |
 | 15 | Neighborhood screen, opening a house | 2 | 6 | done; no Neighborhoods switcher, splash or lot thumbnails |
 | 16 | Move in, evict, bulldoze, import | 15 | 8+ | done; family picker is a stand-in; import untested |
 | 17 | Save logic | none | 7 | done |
 | 18 | Save screen | 2, 17 | 8+ | done |
-| 19 | Options panel | 9 | 8+ | |
+| 19 | Options panel | 9 | 8+ | done; no Sound page, window events (UI scale, fullscreen) untested |
 | 20 | Help, budget, credits | 2 | 8+ | skipped for the first pass |
 | 21 | Family picker | 15 | 8+ | done; "new family" waits for 22 |
-| 22 | Household creation | 21 | 8+ | |
-| 23 | Outfits and previews | 11, 22 | 8+ | |
+| 22 | Household creation | 21 | 8+ | done and run; Edit/Delete Sim, No answers untested |
+| 23 | Outfits and previews | 11, 22 | 8+ | code merged, never seen on screen (user will test) |
 | 24 | Camera and photo album | 2 | 8+ | skipped for the first pass |
 | 25 | Cheat console, phone chooser, install locator | 2 | 8+ | skipped for the first pass |
 | 26 | Audio with an MP3 decoder (not scheduled: the first build may skip it) | none | - | skipped for the first pass |

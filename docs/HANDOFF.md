@@ -6,18 +6,13 @@ Start here, then `SUBAGENTS.md` (rules, blocks, dependencies) and `CLIENT-PLAN.m
 
 Playable a little: start on the neighborhood screen (`--game <dir> --workspace <dir>`, or `--house 5 --speed 1`), Sims live, camera and wall controls,
 dialogs, pie menu, speed control, panel with all its subpanels, popups and tooltips, portraits, needs, action queue, clock and funds.
-Blocks done: 1-13, 15-18, 21 (9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
+Blocks done: 1-19, 21-23 (23 unverified; 9 lacks right-click centring on a portrait, panel minimize and the queue fly animation).
 
 ## Next, in order
 
-1. Block 22 (household creation): code merged 2026-12-17 (data, overlay, controller glue, renderer Sim picture;
-   `HouseholdCreationScreen` in `LiveController.HouseholdAndOutfits.cpp` draws it) and builds, tests pass, but the
-   flow has NEVER been run: open Add in the family picker, build a family, cancel (picker should reopen), Done
-   (move in and unhoused), the Sim picture, typing, Tab/Enter, window sizes. `InputScript` has no commands for the
-   screen; the centre tile sent on submit is the canvas centre; daemon paths, music and tooltips' timing are left out.
-2. Block 14 (terrain, pools, roofs, foundations: build tools 0, 1 and 10 are greyed out in
-   `UI/OriginalBuildOverlay.*`; foundation-side picking is missing).
-3. Blocks 19 and 23 (options, outfits).
+All planned blocks are merged (2026-12-17): 14 (terrain, pools, roofs, foundations), 19 (options), 22 (household
+creation, run and checked) and 23 (outfit picker: builds, never seen on screen; the user tests it themselves).
+Remaining work is the check-first list below and the skipped blocks.
 
 Skipped for the first pass (user, 2026-12-16): 20 (help, budget, credits), 24 (camera, album), 25 (cheat console,
 phone chooser, install locator, so `--game` stays required) and 26 (audio).
