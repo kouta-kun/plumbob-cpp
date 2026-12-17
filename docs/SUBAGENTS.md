@@ -34,7 +34,7 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 3 | Dialog and personality data, message layout | none | 2 | done |
 | 4 | Control panel data and layouts | none | 1 | done |
 | 5 | Catalog and placement data | none | 3 | done |
-| 6 | Build brushes, terrain and wallpaper requests | none | 5 | |
+| 6 | Build brushes, terrain and wallpaper requests | none | 5 | done |
 | 7 | Dialogs on screen | 2, 3 | 3 | done |
 | 8 | Control panel drawing | 2, 4 | 4 | done |
 | 9 | Panel clicks and tooltips | 8 | 5 | done except: centring by right click on a portrait, panel minimize, queue fly animation |
@@ -44,7 +44,7 @@ coordinator merges both into `cpp-port` before the next pair starts.
 | 13 | Walls, floors, wallpaper | 6, 12 | 8+ | |
 | 14 | Terrain, pools, roofs, foundations | 13 | 8+ | |
 | 15 | Neighborhood screen, opening a house | 2 | 6 | done; no Neighborhoods switcher, splash or lot thumbnails |
-| 16 | Move in, evict, bulldoze, import | 15 | 8+ | |
+| 16 | Move in, evict, bulldoze, import | 15 | 8+ | done; family picker is a stand-in; import untested |
 | 17 | Save logic | none | 7 | done |
 | 18 | Save screen | 2, 17 | 8+ | done |
 | 19 | Options panel | 9 | 8+ | |
