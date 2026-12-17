@@ -536,6 +536,7 @@ void LiveController::Leave() {
 std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
     if (OnMap()) {
         if (saves_) return saves_->Controls({canvas_.X, canvas_.Y});
+        if (picker_) return picker_->Controls({canvas_.X, canvas_.Y});
         if (!neighborhood_) return {};
         const CGSize canvas{canvas_.X, canvas_.Y};
         auto controls = neighborhood_->BannerControls(canvas);
@@ -635,7 +636,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
 
 void LiveController::Press(Base::Vector2 point) {
     ui_.Gameplay().DismissTooltips();
-    if (OnMap() && !localDialog_ && !saves_) return ClickNeighborhood(point);
+    if (OnMap() && !localDialog_ && !saves_ && !picker_) return ClickNeighborhood(point);
     if (ui_.Layers.Press({point.X, point.Y}) || localDialog_) return;
     if (ui_.BuyMode || ui_.BuildMode)
         EditingPress(point);

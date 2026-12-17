@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <limits>
 
+#include "Base/Base64.hpp"
 #include "Base/File.hpp"
 #include "Base/Json.hpp"
 #include "Base/Path.hpp"
@@ -397,6 +398,17 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
         family.NetWorth = Whole(json, "netWorth");
         family.Friends = Whole(json, "friends");
         family.MagiCoins = OptionalWhole(json, "magiCoins");
+        for (const auto& member : Items(json, "members")) family.Members.push_back(member.TryString().value_or(""));
+        for (const auto& thumbnail : Items(json, "memberThumbnails")) {
+            std::optional<Base::Bytes> bytes;
+            if (const auto text = thumbnail.TryString()) {
+                try {
+                    bytes = Base::FromBase64(*text);
+                } catch (const std::exception&) {
+                }
+            }
+            family.MemberThumbnails.push_back(std::move(bytes));
+        }
         families_.push_back(std::move(family));
     }
     for (const auto& json : Items(manifest, "imports")) {
