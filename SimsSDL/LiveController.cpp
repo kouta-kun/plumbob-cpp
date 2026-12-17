@@ -1,4 +1,5 @@
 #include "SimsSDL/LiveController.hpp"
+#include "SimsEngine/World/LotRoofPlan.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -110,6 +111,19 @@ void LiveController::ApplyState(const Base::Json& state) {
     if (const auto value = Whole(state, "speed")) {
         speed_ = *value;
         if (speed_ > 0) lastRunningSpeed_ = speed_;
+    }
+    if (state.Find("roofsVisible")) {  // only a whole state, not the answer to one request
+        auto& build = ui_.Build();
+        build.SelectedRoofAuto = Whole(state, "roofAuto").value_or(0);
+        build.SelectedRoofTrim = Whole(state, "roofTrim").value_or(static_cast<int>(SimsEngine::World::LotRoofPlan::DefaultTrim));
+        build.SelectedRoofTrimColor = Whole(state, "roofTrimColor").value_or(0);
+        SyncRoofSelection(state.Find("roofSelected"));
+        build.SelectedRoofPitch = Number(state, "roofPitch").value_or(0.66f);
+        const auto style = Whole(state, "roofStyleIndex") ? Whole(state, "roofStyleIndex") : Whole(state, "roofStyle");
+        if (style && *style >= 0 && *style <= 65535) {
+            ui_.RoofStyle = static_cast<std::uint16_t>(*style);
+            if (build.Kind() == BuildCatalogPage::CatalogKind::Roof) build.Choose(ui_.RoofStyle);
+        }
     }
     if (const auto value = Flag(state, "simless")) simless_ = *value;
     if (const auto value = Flag(state, "simlessBuildMode")) simless_ = *value;
@@ -344,14 +358,21 @@ void LiveController::StepWallView(int delta) {
         SetWallMode(next == 0 ? "down" : next == 1 ? "cutaway" : "up");
 }
 
-void LiveController::SelectStory(int level) {
+void LiveController::SelectStory(int level, std::optional<bool> doorWindowTool) {
     const auto* scene = renderer_.Scene();
     // Basements and more than two stories are not ported.
     if (blockingDialog_ || !scene || level < 1 || level > scene->Stories.value_or(2)) return;
-    if (level == ViewLevel() && !RoofsVisible()) return;
+    // The roof tool keeps the roofs on view.
+    const bool keepRoofs = RoofToolShowsRoofs();
+    if (level == ViewLevel() && RoofsVisible() == keepRoofs && !doorWindowTool) return;
+    CancelRoofStroke();
+    if (keepRoofs) levelBeforeRoofTool_.reset();
+    ClearFloorBrush();
     pending_.Level = level;
-    pending_.Roofs = false;
-    SendView("level", Base::Json::Object({{"value", level}, {"roofs", false}, {"wallpaperTool", WallpaperToolActive()}}));
+    pending_.Roofs = keepRoofs;
+    auto parameters = Base::Json::Object({{"value", level}, {"roofs", keepRoofs}, {"wallpaperTool", WallpaperToolActive()}});
+    if (doorWindowTool) parameters.Set("doorWindowTool", *doorWindowTool);
+    SendView("level", std::move(parameters));
 }
 
 void LiveController::RotateCamera(int delta) {
@@ -485,18 +506,31 @@ bool LiveController::HandleKeyDown(SDL_Keycode key, bool shift) {
         case SDLK_F2: ui_.ControlChosen(OriginalUniversalControl::Action::Buy); return true;
         case SDLK_F3: ui_.ControlChosen(OriginalUniversalControl::Action::Build); return true;
         case SDLK_DELETE:
-        case SDLK_BACKSPACE: DeleteOrCancelHeldObject(); return true;
+        case SDLK_BACKSPACE:
+            if (RoofPieceSelected()) {
+                EditSelectedRoof("delete", true);
+                return true;
+            }
+            DeleteOrCancelHeldObject();
+            return true;
         case SDLK_F: BrowseBuildCatalog(); return true;
         case SDLK_R: RotateHeld(1); return true;
-        case SDLK_ESCAPE: return CancelHeldEditSelection();
+        case SDLK_ESCAPE:
+            if (RoofPieceSelected()) {
+                ClearRoofSelection();
+                return true;
+            }
+            return CancelHeldEditSelection();
         // With an object held these turn it, not the camera.
         case SDLK_COMMA:
         case SDLK_LESS:
+            if (TryTurnRoof(-1)) return true;
             if (ObjectEditing() && selection_.Target()) RotateHeld(-1);
             else RotateCamera(-1);
             return true;
         case SDLK_PERIOD:
         case SDLK_GREATER:
+            if (TryTurnRoof(1)) return true;
             if (ObjectEditing() && selection_.Target()) RotateHeld(1);
             else RotateCamera(1);
             return true;

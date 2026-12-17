@@ -1,7 +1,6 @@
 #pragma once
 
-// ScenePicking.cs: draw order, the viewport, mesh bounds and picking objects. Picking walls and foundation sides
-// comes with buy and build. GroundTile is in BuildBrushes.hpp with the GroundTilePicker.
+// ScenePicking.cs: draw order, the viewport, mesh bounds and picking objects. GroundTile is in BuildBrushes.hpp with the GroundTilePicker.
 #include <functional>
 #include <optional>
 #include <vector>
@@ -41,6 +40,16 @@ using PickMask = std::vector<std::uint8_t>;
 std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDrawItem>& items,
                               const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
                               const std::function<const PickMask&(int texture)>& masks);
+
+// The side of a foundation drawn at a point: tile and edge (4 and up are the steps).
+struct FoundationSide {
+    int X = 0, Y = 0, Side = 0;
+    friend bool operator==(const FoundationSide&, const FoundationSide&) = default;
+};
+std::optional<FoundationSide> PickFoundationSide(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                                                 const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point,
+                                                 LotZoom zoom,
+                                                 const std::function<const PickMask&(int texture)>& masks);
 
 // The wall drawn at a point of the scene, if any.
 std::optional<LotScene::WallSide> PickWall(const LotScene& scene, const std::vector<SceneDrawItem>& items,

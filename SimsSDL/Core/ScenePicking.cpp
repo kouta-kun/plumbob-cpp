@@ -186,12 +186,20 @@ std::optional<LotScene::WallSide> PickWall(const LotScene& scene, const std::vec
     return solid ? solid : fallback;
 }
 
-std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDrawItem>& items,
-                              const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
-                              const std::function<const PickMask&(int texture)>& masks) {
-    if (!(point.X >= 0 && point.Y >= 0 && point.X < scene.Width && point.Y < scene.Height)) return std::nullopt;
+namespace {
+
+// What is drawn on top at a point: an object, or the side of a foundation (an object of none).
+struct ObjectHit {
+    std::optional<int> Object;
+    std::optional<FoundationSide> Side;
+};
+
+ObjectHit PickTop(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                  const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
+                  const std::function<const PickMask&(int texture)>& masks) {
+    if (!(point.X >= 0 && point.Y >= 0 && point.X < scene.Width && point.Y < scene.Height)) return {};
     float storedDepth = 1.0f;
-    std::optional<int> visible;
+    ObjectHit visible;
 
     for (const auto item : items) {
         const auto index = static_cast<std::size_t>(item.Index);
@@ -223,7 +231,7 @@ std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDraw
                 continue;
             }
             const int id = sprite.Wall ? 0 : sprite.ObjectID.value_or(0);
-            visible = id == 0 ? std::nullopt : std::optional<int>(id);
+            visible = ObjectHit{id == 0 ? std::nullopt : std::optional<int>(id), std::nullopt};
         } else {
             if (!scene.Meshes || index >= scene.Meshes->size()) continue;
             const auto& mesh = (*scene.Meshes)[index];
@@ -248,11 +256,31 @@ std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDraw
                 const int texture = mesh.TextureFor(zoom);
                 if (Alpha(scene, texture, uv, mesh.Roof.has_value(), masks(texture)) < 0.01f) continue;
                 if (usesDepth) storedDepth = depth;
-                visible = mesh.FoundationSide || mesh.ObjectID == 0 ? std::nullopt : std::optional<int>(mesh.ObjectID);
+                if (mesh.FoundationSide && mesh.FoundationSide->size() == 3)
+                    visible = ObjectHit{std::nullopt, FoundationSide{(*mesh.FoundationSide)[0], (*mesh.FoundationSide)[1],
+                                                                     (*mesh.FoundationSide)[2]}};
+                else
+                    visible = ObjectHit{mesh.ObjectID == 0 ? std::nullopt : std::optional<int>(mesh.ObjectID),
+                                        std::nullopt};
             }
         }
     }
     return visible;
+}
+
+}  // namespace
+
+std::optional<int> PickObject(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                              const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point, LotZoom zoom,
+                              const std::function<const PickMask&(int texture)>& masks) {
+    return PickTop(scene, items, meshBounds, point, zoom, masks).Object;
+}
+
+std::optional<FoundationSide> PickFoundationSide(const LotScene& scene, const std::vector<SceneDrawItem>& items,
+                                                 const std::vector<Base::Vector4>& meshBounds, Base::Vector2 point,
+                                                 LotZoom zoom,
+                                                 const std::function<const PickMask&(int texture)>& masks) {
+    return PickTop(scene, items, meshBounds, point, zoom, masks).Side;
 }
 
 std::optional<GroundTile> PickGroundTile(const LotScene& scene, Base::Vector2 point) {

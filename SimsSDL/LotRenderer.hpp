@@ -69,6 +69,21 @@ public:
     std::optional<LotVertex> LotVertexAt(Base::Vector2 point, Base::Vector2 canvas) const;
     std::optional<LotVertex> WallVertexAt(Base::Vector2 point, Base::Vector2 canvas) const;
     int ViewLevel() const { return scene_ ? scene_->SelectedLevel() : 1; }
+    // The pixels of the canvas for one unit of the scene.
+    std::optional<float> ViewportScale(Base::Vector2 canvas) const {
+        const auto viewport = Viewport(canvas);
+        return viewport ? std::optional<float>(viewport->Scale) : std::nullopt;
+    }
+    int StoryCount() const { return scene_ ? scene_->Stories.value_or(2) : 2; }
+    // The side of a foundation drawn at the point (on the first floor only).
+    std::optional<FoundationSide> FoundationSideAt(Base::Vector2 point, Base::Vector2 canvas);
+    // LotRenderer.Roofs.cs: the ground tile seen when the point is taken for one raised by some units, the tile a roof
+    // is based on (the roof tool draws one story above the view), and the lift of a foundation at a tile.
+    static constexpr float StoryUnits = 2.95f;
+    std::optional<GroundTile> TileAtAltitude(Base::Vector2 point, Base::Vector2 canvas, float unitsAboveViewFloor) const;
+    float FoundationLiftAt(GroundTile tile) const;
+    std::optional<GroundTile> RoofBaseTileAt(Base::Vector2 point, Base::Vector2 canvas, int storiesBelowView = 0,
+                                             std::optional<float> planeLift = std::nullopt) const;
     std::optional<int> ObjectAt(Base::Vector2 point, Base::Vector2 canvas);
     std::optional<LotScene::WallSide> WallAt(Base::Vector2 point, Base::Vector2 canvas);
     // Where a place on the lot, in tiles, is shown.
@@ -96,6 +111,10 @@ public:
     void UpdateWallBrush(const std::optional<WallBrushSelection>& line);
     void UpdateFloorBrush(const std::optional<FloorBrushSelection>& rectangle, bool deleting = false,
                           const std::optional<std::string>& textureFile = std::nullopt);
+    // The raised block of a foundation drawn from a rectangle; refused shows it red.
+    void UpdateFoundationBrush(const FloorBrushRectangle& rectangle, float lift, bool refused);
+    // One side of a foundation (the steps are all of a tile's), washed blue or red; null takes it away.
+    void UpdateFoundationSideBrush(const std::optional<FoundationSide>& side, bool deleting);
     void UpdateBuildCursor(std::optional<PlacementPreview::GhostData> ghost);
     bool HasBuildCursor() const { return buildCursor_.Data.has_value(); }
     void UpdateWallPaintPreview(std::optional<PlacementPreview::GhostData> ghost);
@@ -234,6 +253,7 @@ private:
     std::vector<std::optional<MeshSlice>> staticMeshSlices_;
     std::optional<SceneAnimation> pendingAnimation_;
     long long sceneRevision_ = 0;
+    std::optional<std::tuple<int, int, int, bool, long long>> foundationSideBrush_;
     GPUBufferPtr terrainBuffer_, surroundingsTerrain_;
     std::vector<std::pair<LotScene::Mesh, MeshSlice>> surroundingsRoads_;
     std::vector<LotScene::Sprite> surroundingsDecorations_;
