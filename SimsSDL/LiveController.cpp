@@ -550,7 +550,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
     const bool modes = ui_.BuyMode || ui_.BuildMode || ui_.OptionsMode || ui_.CameraVisible;
     const bool hidden = suppress || modes || ui_.PanelMinimized;
     const double top = canvas.Height - 150;
-    if (suppress || ui_.PanelMinimized)
+    if (suppress || modes || ui_.PanelMinimized)
         gameplay.SetHoveredPerson(std::nullopt);
     else
         gameplay.UpdatePersonHover(local, canvas);
