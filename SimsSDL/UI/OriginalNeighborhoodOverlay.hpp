@@ -82,6 +82,9 @@ public:
         int Budget = 0;
         std::optional<int> MagiCoins;
         int Id = 0, NetWorth = 0, Friends = 0;
+        // For the family picker. The profiles are not read.
+        std::vector<std::string> Members;
+        std::vector<std::optional<Base::Bytes>> MemberThumbnails;
     };
 
     // A family the import folder offers (Manifest.Import).

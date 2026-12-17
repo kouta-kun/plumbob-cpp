@@ -2,7 +2,7 @@
 // the two; to change, it sets Next and the program makes a new one. Leaving a house is in
 // LiveController.Saves.cpp. Moving in, evicting, bulldozing, rezoning and importing are here (the C# does them as
 // map edits that reload the map; moving in then opens the lot and asks the simulation to move the family in).
-// The family picker is block 21: OpenFamilyPicker is its stand-in. Credits, web pages and travel by a Sim are not
+// The family picker is here too. Credits, web pages and travel by a Sim are not
 // ported. The save screen is opened and answered here.
 #include <chrono>
 #include <cstdio>
@@ -91,13 +91,17 @@ void LiveController::ReloadNeighborhood(const std::string& edit, int mode,
 
 void LiveController::TickNeighborhood() {
     if (neighborhood_) {
-        neighborhood_->SuppressTooltips = localDialog_ != nullptr || saves_ != nullptr;
+        neighborhood_->SuppressTooltips = localDialog_ != nullptr || saves_ != nullptr || picker_ != nullptr;
         neighborhood_->UIScale = Scale();
     }
     if (saves_) {
         saves_->UIScale = Scale();
         saves_->SuppressTooltips = localDialog_ != nullptr;
         if (const auto action = saves_->TakeAction()) HandleSavesOverlay(*action);
+    }
+    if (picker_) {
+        picker_->SuppressTooltips = localDialog_ != nullptr;
+        if (const auto action = picker_->TakeAction()) HandleFamilyPicker(*action);
     }
     if (!neighborhoodExport_.valid() ||
         neighborhoodExport_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -141,7 +145,7 @@ void LiveController::HoverNeighborhood(Base::Vector2 point) {
     if (!neighborhood_) return;
     const CGSize canvas{canvas_.X, canvas_.Y};
     neighborhood_->QuickTips = ui_.QuickTips;
-    if (localDialog_ || saves_) {
+    if (localDialog_ || saves_ || picker_) {
         neighborhood_->UpdateBannerHover({-1000, -1000}, canvas, Scale());
         return;
     }
@@ -160,7 +164,7 @@ void LiveController::ClickNeighborhood(Base::Vector2 point) {
 }
 
 void LiveController::SelectNeighborhoodHouse(int house) {
-    if (!neighborhood_ || saves_) return;
+    if (!neighborhood_ || saves_ || picker_) return;
     if (rezoneMode_) {
         rezoneMode_ = false;
         neighborhood_->SetRezoneMode(false);
@@ -328,25 +332,72 @@ void LiveController::OfferLot(int house, const OriginalNeighborhoodOverlay::Fami
                              });
 }
 
-// STAND-IN for block 21 (OriginalFamilyPickerOverlay). Replace the body with opening the picker; the picker's
-// MoveIn action calls MoveInChosenFamily.
+// The family picker (OpenFamilyPicker, CloseFamilyPicker in LiveController.Neighborhood.cs, HandleFamilyPicker in
+// LiveController.HouseholdAndOutfits.cs). `house` is 0 to pick a family before a lot. The list is copied.
 void LiveController::OpenFamilyPicker(int house, const std::vector<OriginalNeighborhoodOverlay::Family>& families) {
-    if (families.empty()) {
-        PresentLocalFeedback(ui_.Strings.SorryTitle(), "There is no family without a home to move in.");
+    if (picker_) return;
+    try {
+        picker_ = std::make_unique<OriginalFamilyPickerOverlay>(house, families, content_, ui_.Strings,
+                                                                neighborhood_ && neighborhood_->Mode() == 7,
+                                                                ui_.QuickTips);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Family picker: %s\n", error.what());
+        PresentLocalFeedback(ui_.Strings.MoveInErrorTitle(), error.what());
         return;
     }
-    const OriginalNeighborhoodOverlay::Family* chosen = &families.front();
-    if (house != 0) {
-        const int price = neighborhood_ ? neighborhood_->Price(house).value_or(0) : 0;
-        for (const auto& family : families)
-            if (family.Budget >= price) {
-                chosen = &family;
-                break;
-            }
+    ui_.Layers.Attach(UILayer::Window, *picker_);
+    if (neighborhood_) neighborhood_->UpdateBannerHover({-1000, -1000}, {canvas_.X, canvas_.Y}, Scale());
+}
+
+void LiveController::CloseFamilyPicker() {
+    if (!picker_) return;
+    ui_.Layers.Detach(*picker_);
+    picker_.reset();
+}
+
+void LiveController::HandleFamilyPicker(const OriginalFamilyPickerOverlay::Action& action) {
+    using Kind = OriginalFamilyPickerOverlay::ActionKind;
+    if (!neighborhood_ || !picker_) return;
+    const int house = picker_->House();
+    switch (action.Kind) {
+        case Kind::Cancel: CloseFamilyPicker(); break;
+
+        case Kind::CreateFamily:
+            // Block 22 (household creation) goes here. In the C# the picker closes and the creation screen opens:
+            // for house 0 on the first lot that can host it with the family left without a home, otherwise on
+            // `house` if neighborhood_->CanCreateHousehold(house); cancelling it reopens the picker.
+            std::fprintf(stderr, "Creating a family is not ported yet (household creation).\n");
+            PresentLocalFeedback(ui_.Strings.SorryTitle(), "Creating a new family is not available yet.");
+            break;
+
+        case Kind::Delete: {
+            if (!action.Chosen) break;
+            const auto family = *action.Chosen;
+            const int mode = neighborhood_->Mode();
+            const auto message = OriginalUIStrings::Format(
+                ui_.Strings.PickFamily(7, "Are you sure you want to delete the \"%s\" family?"), {family.Name});
+            PresentLocalConfirmation(ui_.Strings.PickFamily(6, "Delete Family?"), message, ui_.Strings.YesButton(),
+                                     ui_.Strings.NoButton(), std::nullopt,
+                                     [this, family, mode, house](std::uint8_t code) {
+                                         if (code != 0) return;
+                                         CloseFamilyPicker();
+                                         ReloadNeighborhood("delete:" + std::to_string(family.Id), mode, std::nullopt,
+                                                            [this, house] {
+                                                                if (neighborhood_)
+                                                                    OpenFamilyPicker(house, neighborhood_->Families());
+                                                            });
+                                     });
+            break;
+        }
+
+        case Kind::MoveIn: {
+            if (!action.Chosen) break;
+            const auto family = *action.Chosen;
+            if (house == 0) CloseFamilyPicker();
+            MoveInChosenFamily(house, family);
+            break;
+        }
     }
-    std::fprintf(stderr, "Family picker is not ported: choosing the \"%s\" family (%d).\n", chosen->Name.c_str(),
-                 chosen->Id);
-    MoveInChosenFamily(house, *chosen);
 }
 
 void LiveController::MoveInChosenFamily(int house, const OriginalNeighborhoodOverlay::Family& family) {
@@ -433,7 +484,7 @@ void LiveController::ChooseBannerAction(BannerAction action) {
 // --- the save screen ---------------------------------------------------------------------------------------------
 
 void LiveController::OpenSavesOverlay() {
-    if (!OnMap() || saves_) return;
+    if (!OnMap() || saves_ || picker_) return;
     try {
         saves_ = std::make_unique<OriginalSavesOverlay>(content_, options_.Game, options_.DataRoot, options_.Profile,
                                                         options_.Neighborhood, ui_.QuickTips);

@@ -22,6 +22,7 @@
 #include "SimsSDL/LiveUI.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
+#include "SimsSDL/UI/OriginalFamilyPickerOverlay.hpp"
 #include "SimsSDL/UI/OriginalSavesOverlay.hpp"
 #include "SimsSDL/UI/OriginalPieOverlay.hpp"
 #include "SimsSDL/UI/OriginalDialogOverlay.hpp"
@@ -207,6 +208,8 @@ private:
     // ported it picks the first family that can pay for the lot (the first one at all if none can) and goes on as
     // the picker's "Move In" button would (LiveController.HouseholdAndOutfits.cs, HandleFamilyPicker).
     void OpenFamilyPicker(int house, const std::vector<OriginalNeighborhoodOverlay::Family>& families);
+    void CloseFamilyPicker();
+    void HandleFamilyPicker(const OriginalFamilyPickerOverlay::Action& action);
     void MoveInChosenFamily(int house, const OriginalNeighborhoodOverlay::Family& family);
     void MoveInResponse(const Base::Json& message);
     void TickNeighborhood();
@@ -387,6 +390,7 @@ private:
 
     std::unique_ptr<OriginalNeighborhoodOverlay> neighborhood_;
     std::unique_ptr<OriginalSavesOverlay> saves_;
+    std::unique_ptr<OriginalFamilyPickerOverlay> picker_;
     std::future<std::string> neighborhoodExport_;  // the session directory it wrote
     std::unique_ptr<OriginalDialogOverlay> localDialog_;
     std::vector<std::unique_ptr<OriginalDialogOverlay>> closedDialogs_;
