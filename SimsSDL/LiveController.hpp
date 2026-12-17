@@ -150,6 +150,10 @@ public:
     // For scripts: what holding Ctrl or Alt (deleting) and Shift would do.
     bool ScriptDeleteModifier = false, ScriptShiftModifier = false;
     bool ScriptPlacementChecked() const;
+    // An object or a build pattern is chosen.
+    bool ScriptHolding() const {
+        return selection_.Target() || (ui_.BuildMode && (ui_.Build().Selected() || ui_.Build().SelectedObjectGUID()));
+    }
     bool ScriptPlacementValid() const { return ScriptPlacementChecked() && renderer_.PlacementIsValid() == true; }
     bool ScriptCatalogReady();
     bool ScriptCardOpen() { return ui_.CatalogPopup().IsFullyOpen(ui_.CurrentUptime()); }

@@ -165,7 +165,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                 live->Hover(*at);
                 live->Press(*at);
                 live->Release(*at);
-                if (!live->Selection().Target())
+                if (!live->ScriptHolding())
                     return fail("line " + std::to_string(number) + ": catalog item " + needle + " not held");
             } else {
                 const auto at = live->PointOnObject(needle);
@@ -178,6 +178,19 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             }
             waitFrames_ = 1;
             return {};
+        }
+        // hold ctrl|shift|alt ... | none: the keys that the build tools read.
+        if (live && command == "hold") {
+            bool ctrl = false, alt = false, shift = false;
+            for (std::size_t at = 1; at < words.size(); at++) {
+                if (words[at] == "ctrl") ctrl = true;
+                else if (words[at] == "alt") alt = true;
+                else if (words[at] == "shift") shift = true;
+                else if (words[at] != "none") return fail("line " + std::to_string(number) + ": hold needs ctrl, shift, alt or none");
+            }
+            live->ScriptDeleteModifier = ctrl || alt;
+            live->ScriptShiftModifier = shift;
+            continue;
         }
         if (live && command == "buildcursor") {
             if (words.size() < 3) return fail("line " + std::to_string(number) + ": buildcursor needs x y");
@@ -278,7 +291,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
         }
         if (command == "pan" || command == "move" || command == "click" || command == "rightclick" || command == "moveground" ||
             command == "centerground" || command == "rightdrag" || command == "drag" ||
-            command == "press" || command == "dragmove") {
+            command == "press" || command == "dragmove" || command == "release") {
             const auto x = number_(1), y = number_(2);
             if (!x || !y) return bad("needs two numbers");
             if (command == "pan") {
@@ -296,6 +309,10 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
             }
             if (command == "dragmove") {  // with the left button still held after press
                 live->Drag(at);
+                return {};
+            }
+            if (command == "release") {
+                live->Release(at);
                 return {};
             }
             live->Hover(at);
