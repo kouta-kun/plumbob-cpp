@@ -1,16 +1,21 @@
 // LiveController.Neighborhood.cs: the neighborhood screen, and going between it and a house. A controller shows one of
 // the two; to change, it sets Next and the program makes a new one. Leaving a house is in
-// LiveController.Saves.cpp. Moving in, evicting, bulldozing, rezoning,
-// importing, credits, web pages and travel by a Sim are not ported. The save screen is opened and answered here.
+// LiveController.Saves.cpp. Moving in, evicting, bulldozing, rezoning and importing are here (the C# does them as
+// map edits that reload the map; moving in then opens the lot and asks the simulation to move the family in).
+// The family picker is block 21: OpenFamilyPicker is its stand-in. Credits, web pages and travel by a Sim are not
+// ported. The save screen is opened and answered here.
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 
 #include "Base/Exceptions.hpp"
 #include "Base/File.hpp"
+#include "Base/Number.hpp"
 #include "Base/Path.hpp"
 #include "SimsSDL/Client/SaveManager.hpp"
 #include "SimsSDL/LiveController.hpp"
+#include "SimsSimulation/NeighborhoodEdits.hpp"
 #include "SimsSimulation/NeighborhoodExport.hpp"
 #include "SimsSimulation/Neighborhoods.hpp"
 #include "SimsSimulation/ProfileBootstrap.hpp"
@@ -19,10 +24,23 @@ namespace SimsSDL {
 
 namespace {
 
+std::string Text(const Base::Json& message, const char* name) {
+    const auto* value = message.Find(name);
+    return value && value->IsString() ? value->GetString() : std::string();
+}
+
+std::optional<bool> Flag(const Base::Json& object, const char* name) {
+    const auto* value = object.Find(name);
+    if (!value) return std::nullopt;
+    if (value->kind() == Base::Json::Kind::True) return true;
+    if (value->kind() == Base::Json::Kind::False) return false;
+    return std::nullopt;
+}
+
 // Client/NeighborhoodExport.cs without its cache: writes the map's manifest and art into a new session directory and
 // returns it. Runs on its own thread.
 std::string ExportNeighborhood(const std::string& game, const std::string& dataRoot, const std::string& profileId,
-                               int neighborhood, int mode, std::uint8_t language) {
+                               int neighborhood, int mode, std::uint8_t language, const std::string& edit) {
     SimsSimulation::ProfileBootstrap::ValidateProfileId(profileId);
     const auto profile = dataRoot + "/runtime/profiles/" + profileId;
     const auto session = dataRoot + "/runtime/sessions/neighborhood-" + Base::NewGuidN();
@@ -33,6 +51,11 @@ std::string ExportNeighborhood(const std::string& game, const std::string& dataR
         if (!Base::FileExists(SimsSimulation::Neighborhoods::UserData(profile) + "/Neighborhood.iff"))
             throw Base::InvalidOperationException("Neighborhood " + std::to_string(neighborhood) +
                                                   " is not installed in this profile");
+        // "evict:7;bulldoze:7" is two edits, one after the other.
+        for (const auto& view : Base::Split(edit, ';')) {
+            const std::string part(view);
+            if (!part.empty()) SimsSimulation::NeighborhoodEdits::Apply(part, game, profile, language, mode);
+        }
         SimsSimulation::NeighborhoodExport::Export(session, mode, profile, language, game);
     } catch (...) {
         std::error_code ignored;
@@ -46,9 +69,24 @@ std::string ExportNeighborhood(const std::string& game, const std::string& dataR
 
 void LiveController::LoadBaseNeighborhood(int mode) {
     if (neighborhoodExport_.valid()) return;
+    rezoneMode_ = evictMode_ = false;
+    familyPlacement_.reset();
     neighborhoodExport_ = std::async(std::launch::async, ExportNeighborhood, options_.Game, options_.DataRoot,
                                      options_.Profile, options_.Neighborhood, mode,
-                                     static_cast<std::uint8_t>(content_.Language().Code));
+                                     static_cast<std::uint8_t>(content_.Language().Code), std::string());
+}
+
+void LiveController::ReloadNeighborhood(const std::string& edit, int mode,
+                                        std::optional<std::pair<std::string, std::string>> error,
+                                        std::function<void()> completion) {
+    if (neighborhoodExport_.valid()) return;
+    editingNeighborhood_ = true;
+    editError_ = std::move(error);
+    editCompletion_ = std::move(completion);
+    evictMode_ = false;
+    neighborhoodExport_ = std::async(std::launch::async, ExportNeighborhood, options_.Game, options_.DataRoot,
+                                     options_.Profile, options_.Neighborhood, mode,
+                                     static_cast<std::uint8_t>(content_.Language().Code), edit);
 }
 
 void LiveController::TickNeighborhood() {
@@ -74,10 +112,22 @@ void LiveController::TickNeighborhood() {
         ui_.ShowScreen(overlay.get());
         neighborhood_ = std::move(overlay);
         neighborhood_->UIScale = Scale();
+        rezoneMode_ = evictMode_ = false;
+        const bool edited = std::exchange(editingNeighborhood_, false);
+        editError_.reset();
+        if (auto completion = std::exchange(editCompletion_, nullptr); edited && completion) completion();
     } catch (const std::exception& error) {
         std::error_code ignored;
         if (!session.empty()) std::filesystem::remove_all(session, ignored);
         std::fprintf(stderr, "Neighborhood: %s\n", error.what());
+        if (std::exchange(editingNeighborhood_, false)) {
+            // An edit that failed: the map on screen stays.
+            const auto shown = std::exchange(editError_, std::nullopt);
+            editCompletion_ = nullptr;
+            PresentLocalFeedback(shown ? shown->first : ui_.Strings.MoveInErrorTitle(),
+                                 shown ? shown->second : ui_.Strings.EvictFailedMessage());
+            return;
+        }
         // Without a map there is nothing to go on with.
         const bool first = !neighborhood_;
         if (first) failed_ = error.what();
@@ -110,6 +160,27 @@ void LiveController::ClickNeighborhood(Base::Vector2 point) {
 }
 
 void LiveController::SelectNeighborhoodHouse(int house) {
+    if (!neighborhood_ || saves_) return;
+    if (rezoneMode_) {
+        rezoneMode_ = false;
+        neighborhood_->SetRezoneMode(false);
+        BeginRezone(house);
+        return;
+    }
+    if (evictMode_) {
+        evictMode_ = false;
+        neighborhood_->SetEvictMode(false);
+        ConfirmEvict(house);
+        return;
+    }
+    if (familyPlacement_) {
+        if (!neighborhood_->IsVacantResidential(house)) return;
+        const auto family = *familyPlacement_;
+        familyPlacement_.reset();
+        neighborhood_->SetMovingInFamily(std::nullopt);
+        OfferLot(house, family);
+        return;
+    }
     if (neighborhood_->IsVacantResidential(house)) {
         OfferVacantResidentialLot(house);
         return;
@@ -121,14 +192,192 @@ void LiveController::OfferVacantResidentialLot(int house) {
     PresentLocalConfirmation(ui_.Strings.VacantLotTitle(),
                              "Would you like to select a family to move in, or edit this lot?", "Select Family",
                              "Edit Lot", ui_.Strings.CancelButton(), [this, house](std::uint8_t code) {
-                                 if (code == 0) std::fprintf(stderr, "Moving a family in is not ported yet.\n");
+                                 if (code == 0 && neighborhood_) OpenFamilyPicker(house, neighborhood_->Families());
                                  if (code == 1) OpenNeighborhoodHouse(house);
                              });
+}
+
+void LiveController::BeginRezone(int house) {
+    if (!neighborhood_ || !neighborhood_->HasLot(house)) return;
+    const int mode = neighborhood_->Mode();
+    const auto yes = ui_.Strings.YesButton(), no = ui_.Strings.NoButton();
+    if (neighborhood_->IsOnVacation(house)) {
+        PresentLocalFeedback(ui_.Strings.VacationEvictTitle(), ui_.Strings.VacationEvictMessage());
+    } else if (const auto family = neighborhood_->Occupant(house)) {
+        const auto message = OriginalUIStrings::Format(
+            ui_.Strings.RezoneEvictMessage(), {family->Name, OriginalUIStrings::Simoleons(family->NetWorth)});
+        PresentLocalConfirmation(ui_.Strings.RezoneEvictTitle(), message, yes, no, std::nullopt,
+                                 [this, house, mode](std::uint8_t code) {
+                                     if (code != 0) return;
+                                     ReloadNeighborhood("evict:" + std::to_string(house), mode, std::nullopt,
+                                                        [this, house] { BeginRezone(house); });
+                                 });
+    } else if (!neighborhood_->IsBulldozed(house)) {
+        PresentLocalConfirmation(ui_.Strings.RezoneBulldozeTitle(), ui_.Strings.RezoneBulldozeMessage(), yes, no,
+                                 std::nullopt, [this, house, mode](std::uint8_t code) {
+                                     if (code != 0) return;
+                                     ReloadNeighborhood("bulldoze:" + std::to_string(house), mode, std::nullopt,
+                                                        [this, house] { BeginRezone(house); });
+                                 });
+    } else {
+        const int zoning = neighborhood_->ZoningIndex(house);
+        const auto message = OriginalUIStrings::Format(ui_.Strings.RezoneMessage(), {ui_.Strings.ZoningType(zoning)});
+        PresentLocalConfirmation(ui_.Strings.RezoneTitle(), message, ui_.Strings.ZoningType(0),
+                                 ui_.Strings.ZoningType(1), ui_.Strings.CancelButton(),
+                                 [this, house, mode, zoning](std::uint8_t code) {
+                                     if ((code != 0 && code != 1) || code == zoning) return;
+                                     ReloadNeighborhood("rezone:" + std::to_string(house) + ":" +
+                                                            std::to_string(code),
+                                                        mode);
+                                 });
+    }
+}
+
+void LiveController::ConfirmEvict(int house) {
+    const int mode = neighborhood_->Mode();
+    if (neighborhood_->IsOnVacation(house)) {
+        PresentLocalFeedback(ui_.Strings.VacationEvictTitle(), ui_.Strings.VacationEvictMessage());
+        return;
+    }
+    const bool hasHouse = !neighborhood_->IsBulldozed(house);
+    const auto family = neighborhood_->Occupant(house);
+    if (!family) {
+        if (hasHouse) {
+            ConfirmBulldoze(house, mode, false);
+            return;
+        }
+        PresentLocalFeedback(ui_.Strings.NothingToBulldozeTitle(), ui_.Strings.NothingToBulldozeMessage());
+        return;
+    }
+    const auto message = OriginalUIStrings::Format(
+        ui_.Strings.EvictMessage(), {family->Name, OriginalUIStrings::Simoleons(family->NetWorth)});
+    PresentLocalConfirmation(ui_.Strings.EvictTitle(), message, ui_.Strings.YesButton(), ui_.Strings.NoButton(),
+                             std::nullopt, [this, house, mode, hasHouse](std::uint8_t code) {
+                                 if (code != 0) return;
+                                 if (hasHouse)
+                                     ConfirmBulldoze(house, mode, true);
+                                 else
+                                     ReloadNeighborhood("evict:" + std::to_string(house), mode);
+                             });
+}
+
+void LiveController::ConfirmBulldoze(int house, int mode, bool evictFirst) {
+    PresentLocalConfirmation(ui_.Strings.BulldozeTitle(), ui_.Strings.BulldozeMessage(), ui_.Strings.YesButton(),
+                             ui_.Strings.NoButton(), std::nullopt,
+                             [this, house, mode, evictFirst](std::uint8_t code) {
+                                 const auto number = std::to_string(house);
+                                 if (code == 0) {
+                                     if (evictFirst)
+                                         // Both edits in one reload.
+                                         ReloadNeighborhood("evict:" + number + ";bulldoze:" + number, mode);
+                                     else
+                                         ReloadNeighborhood("bulldoze:" + number, mode);
+                                 } else if (evictFirst) {
+                                     // Declining the bulldozer still evicts.
+                                     ReloadNeighborhood("evict:" + number, mode);
+                                 }
+                             });
+}
+
+void LiveController::OfferImport(int index) {
+    if (!neighborhood_ || index < 0 || index >= static_cast<int>(neighborhood_->Imports().size())) return;
+    const auto& family = neighborhood_->Imports()[index];
+    // The first 32 UTF-16 units; a pair is not split.
+    const auto truncate = [](const std::string& text) {
+        std::size_t units = 0, end = 0;
+        while (end < text.size()) {
+            const auto lead = static_cast<unsigned char>(text[end]);
+            const std::size_t length = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+            const std::size_t width = length == 4 ? 2 : 1;
+            if (units + width > 32) break;
+            units += width;
+            end += length;
+        }
+        return text.substr(0, end);
+    };
+    std::string members;
+    for (std::size_t i = 0; i < family.Members.size() && i < 8; i++)
+        members += (i ? ", " : "") + truncate(family.Members[i]);
+    const auto message = truncate(family.FamilyName) + (members.empty() ? std::string() : "\n" + members);
+    const int mode = neighborhood_->Mode();
+    PresentLocalConfirmation(ui_.Strings.ImportFamilyTitle(), message, ui_.Strings.YesButton(),
+                             ui_.Strings.NoButton(), std::nullopt, [this, index, mode](std::uint8_t code) {
+                                 if (code == 0)
+                                     ReloadNeighborhood("import:" + std::to_string(index), mode,
+                                                        std::make_pair(std::string("Error"),
+                                                                       std::string("Couldn't import the family")));
+                                 else
+                                     OfferImport(index + 1);
+                             });
+}
+
+// The family picker's "Move In" with a lot chosen (OfferLot in LiveController.HouseholdAndOutfits.cs).
+void LiveController::OfferLot(int house, const OriginalNeighborhoodOverlay::Family& family) {
+    const int price = neighborhood_->Price(house).value_or(std::numeric_limits<int>::max());
+    const int requiredMagiCoins = house >= 90 && house <= 92 ? (house == 91 ? 150 : 100) : 0;
+    if (family.Budget < price || family.MagiCoins.value_or(0) < requiredMagiCoins) {
+        PresentLocalFeedback(ui_.Strings.SorryTitle(), ui_.Strings.CannotAffordMessage());
+        return;
+    }
+    PresentLocalConfirmation(ui_.Strings.PurchaseHouseTitle(), ui_.Strings.PurchaseHouseMessage(),
+                             ui_.Strings.YesButton(), ui_.Strings.NoButton(), std::nullopt,
+                             [this, house, family](std::uint8_t code) {
+                                 if (code != 0) return;
+                                 OpenNeighborhoodHouse(house);
+                                 if (next_) next_->MoveInFamily = family.Id;
+                             });
+}
+
+// STAND-IN for block 21 (OriginalFamilyPickerOverlay). Replace the body with opening the picker; the picker's
+// MoveIn action calls MoveInChosenFamily.
+void LiveController::OpenFamilyPicker(int house, const std::vector<OriginalNeighborhoodOverlay::Family>& families) {
+    if (families.empty()) {
+        PresentLocalFeedback(ui_.Strings.SorryTitle(), "There is no family without a home to move in.");
+        return;
+    }
+    const OriginalNeighborhoodOverlay::Family* chosen = &families.front();
+    if (house != 0) {
+        const int price = neighborhood_ ? neighborhood_->Price(house).value_or(0) : 0;
+        for (const auto& family : families)
+            if (family.Budget >= price) {
+                chosen = &family;
+                break;
+            }
+    }
+    std::fprintf(stderr, "Family picker is not ported: choosing the \"%s\" family (%d).\n", chosen->Name.c_str(),
+                 chosen->Id);
+    MoveInChosenFamily(house, *chosen);
+}
+
+void LiveController::MoveInChosenFamily(int house, const OriginalNeighborhoodOverlay::Family& family) {
+    if (house == 0) {
+        // Lots are then chosen on the map; the popups show what each costs this family.
+        familyPlacement_ = family;
+        if (neighborhood_) neighborhood_->SetMovingInFamily(family);
+        std::fprintf(stderr, "Choose a lot for the %s family.\n", family.Name.c_str());
+        return;
+    }
+    OfferLot(house, family);
+}
+
+// Sent when the house has loaded; the lot is empty and paused then.
+void LiveController::MoveInResponse(const Base::Json& message) {
+    if (pendingMoveIn_.empty() || Text(message, "type") != "response" || Text(message, "id") != pendingMoveIn_) return;
+    pendingMoveIn_.clear();
+    if (Flag(message, "ok").value_or(false)) {
+        centreOnSelected_ = options_.AutoCenter;
+        if (options_.Speed) bridge_.Send("speed", Base::Json::Object({{"value", *options_.Speed}}));
+        return;
+    }
+    std::fprintf(stderr, "Move in: %s\n", Text(message, "error").c_str());
+    PresentLocalFeedback(ui_.Strings.MoveInErrorTitle(), ui_.Strings.MoveInErrorMessage(),
+                         [this] { ReturnToNeighborhood(false); });
 }
 
 void LiveController::OpenNeighborhoodHouse(int house) {
     if (house == 7) renderer_.SetZoom(LotZoom::Far);
     next_ = options_;
+    next_->MoveInFamily.reset();
     next_->House = house;
     if (neighborhood_) {
         next_->MapMode = neighborhood_->Mode();
@@ -147,6 +396,36 @@ void LiveController::ChooseBannerAction(BannerAction action) {
         case BannerAction::MagicTown: LoadBaseNeighborhood(*BannerActions::MapMode(action)); break;
         case BannerAction::Quit: ConfirmQuit(); break;
         case BannerAction::Neighborhoods: OpenSavesOverlay(); break;
+        case BannerAction::Rezone:
+            familyPlacement_.reset();
+            neighborhood_->SetMovingInFamily(std::nullopt);
+            rezoneMode_ = !rezoneMode_;
+            if (rezoneMode_) {
+                evictMode_ = false;
+                neighborhood_->SetEvictMode(false);
+            }
+            neighborhood_->SetRezoneMode(rezoneMode_);
+            break;
+        case BannerAction::Bulldoze:
+            familyPlacement_.reset();
+            neighborhood_->SetMovingInFamily(std::nullopt);
+            evictMode_ = !evictMode_;
+            if (evictMode_) {
+                rezoneMode_ = false;
+                neighborhood_->SetRezoneMode(false);
+            }
+            neighborhood_->SetEvictMode(evictMode_);
+            break;
+        case BannerAction::ImportFamily: OfferImport(0); break;
+        case BannerAction::SelectFamily:
+            if (neighborhood_->Mode() != 1 && neighborhood_->Mode() != 7) break;
+            familyPlacement_.reset();
+            rezoneMode_ = evictMode_ = false;
+            neighborhood_->SetRezoneMode(false);
+            neighborhood_->SetEvictMode(false);
+            neighborhood_->SetMovingInFamily(std::nullopt);
+            OpenFamilyPicker(0, neighborhood_->Families());
+            break;
         default: std::fprintf(stderr, "That button is not ported yet.\n"); break;
     }
 }

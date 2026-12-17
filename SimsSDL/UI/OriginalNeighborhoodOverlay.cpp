@@ -389,6 +389,26 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     frameDuration_ = frameDuration / 60.0;
     music_ = String(manifest, "music").value_or("");
     importEnabled_ = Flag(manifest, "importEnabled").value_or(false);
+    for (const auto& json : Items(manifest, "families")) {
+        Family family;
+        family.Id = Whole(json, "id");
+        family.Name = String(json, "name").value_or("");
+        family.Budget = Whole(json, "budget");
+        family.NetWorth = Whole(json, "netWorth");
+        family.Friends = Whole(json, "friends");
+        family.MagiCoins = OptionalWhole(json, "magiCoins");
+        families_.push_back(std::move(family));
+    }
+    for (const auto& json : Items(manifest, "imports")) {
+        if (imports_.size() >= 256) break;
+        Import import;
+        import.File = String(json, "file").value_or("");
+        import.FamilyName = String(json, "familyName").value_or("");
+        import.House = Whole(json, "house");
+        for (const auto& member : Items(json, "members"))
+            if (const auto text = member.TryString()) import.Members.push_back(*text);
+        imports_.push_back(std::move(import));
+    }
 
     vacationMark_ = TryBannerImage(content, mode_ == 3 ? "UIGraphics/VIsland/no_vacancy.bmp"
                                                        : "UIGraphics/VIsland/vacationlogosmall.bmp");
@@ -636,6 +656,16 @@ bool OriginalNeighborhoodOverlay::CanCreateHousehold(int house) const {
 bool OriginalNeighborhoodOverlay::IsOnVacation(int house) const {
     const auto* entry = FindEntry(house);
     return entry && entry->OnVacation;
+}
+
+std::optional<OriginalNeighborhoodOverlay::Family> OriginalNeighborhoodOverlay::Occupant(int house) const {
+    const auto* entry = FindEntry(house);
+    if (!entry || !entry->Occupied || !entry->Residential) return std::nullopt;
+    Family family;
+    family.Name = entry->FamilyName.value_or("");
+    family.NetWorth = entry->FamilyNetWorth.value_or(0);
+    family.Friends = entry->FamilyFriends.value_or(0);
+    return family;
 }
 
 void OriginalNeighborhoodOverlay::SetEvictMode(bool value) {

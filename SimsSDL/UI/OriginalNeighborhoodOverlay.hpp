@@ -81,6 +81,14 @@ public:
         std::string Name;
         int Budget = 0;
         std::optional<int> MagiCoins;
+        int Id = 0, NetWorth = 0, Friends = 0;
+    };
+
+    // A family the import folder offers (Manifest.Import).
+    struct Import {
+        std::string File, FamilyName;
+        int House = 0;
+        std::vector<std::string> Members;
     };
 
     // Reads the manifest and the images it names, so the session directory can go afterwards. Throws ContentError.
@@ -88,6 +96,11 @@ public:
                                 const std::string& sessionPath, const SimsBitmapFont& font);
 
     int Mode() const { return mode_; }
+    // The families that are not on a lot, and the ones that can be imported (at most 256).
+    const std::vector<Family>& Families() const { return families_; }
+    const std::vector<Import>& Imports() const { return imports_; }
+    // The family on a lot, or none. Only the name, net worth and friends are filled in.
+    std::optional<Family> Occupant(int house) const;
     const std::string& Music() const { return music_; }
     std::optional<int> HoveredHouse() const { return hoveredHouse_; }
     std::optional<BannerAction> HoveredBanner() const { return hoveredBanner_; }
@@ -180,6 +193,8 @@ private:
     std::map<BannerAction, std::string> bannerTooltips_;
     std::map<BannerAction, bool> installedBannerActions_;
     bool importEnabled_ = false;
+    std::vector<Family> families_;
+    std::vector<Import> imports_;
     std::optional<int> hoveredHouse_;
     std::optional<BannerAction> hoveredBanner_, hoveredTipAction_;
     std::optional<RolloverCard> rolloverCache_;
