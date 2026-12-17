@@ -64,6 +64,7 @@ public:
     // Points are in pixels of a canvas of the given size.
     std::optional<FloorTileHit> FloorHitAt(Base::Vector2 point, Base::Vector2 canvas) const;
     std::optional<GroundTile> GroundTileAt(Base::Vector2 point, Base::Vector2 canvas) const;
+    std::optional<SceneViewport> SceneViewportAt(Base::Vector2 canvas) const { return Viewport(canvas); }  // C#: SceneViewport
     // The corner of the tiles nearest the point; the wall one prefers the end of a foundation edge (not ported).
     std::optional<LotVertex> LotVertexAt(Base::Vector2 point, Base::Vector2 canvas) const;
     std::optional<LotVertex> WallVertexAt(Base::Vector2 point, Base::Vector2 canvas) const;

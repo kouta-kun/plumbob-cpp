@@ -168,6 +168,7 @@ public:
     }
     bool ScriptPlacementValid() const { return ScriptPlacementChecked() && renderer_.PlacementIsValid() == true; }
     bool ScriptCatalogReady();
+    bool ScriptHouseholdCreationShown() const { return creation_ && !localDialog_ && !dialogOverlay_; }
     bool ScriptCardOpen() { return ui_.CatalogPopup().IsFullyOpen(ui_.CurrentUptime()); }
     long long ScriptSceneRevision() const { return sceneRevision_; }
     bool ScriptBuildCursorShown() const;

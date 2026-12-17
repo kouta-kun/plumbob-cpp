@@ -550,6 +550,7 @@ void LiveController::Leave() {
 }
 
 std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
+    if (creation_) return creation_->Controls({canvas_.X, canvas_.Y}, Scale());
     if (OnMap()) {
         if (saves_) return saves_->Controls({canvas_.X, canvas_.Y});
         if (picker_) return picker_->Controls({canvas_.X, canvas_.Y});

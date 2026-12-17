@@ -83,6 +83,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                                     : condition_ == "placement valid" ? live->ScriptPlacementValid()
                                     : condition_ == "popup"           ? live->ScriptCardOpen()
                                     : condition_ == "noheld"          ? !live->Selection().Target()
+                                    : condition_ == "household"       ? live->ScriptHouseholdCreationShown()
                                     : condition_ == "built"
                                         ? live->ScriptSceneRevision() > revisionBefore_
                                                                       : live->ScriptBuildCursorShown());
@@ -145,7 +146,7 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
         }
         if (command == "waitfor" &&
             (argument == "menu" || argument == "catalog" || argument == "placement" || argument == "cursor" ||
-             argument == "popup" || argument == "noheld" || argument == "built")) {
+             argument == "popup" || argument == "noheld" || argument == "built" || argument == "household")) {
             condition_ = argument;
             std::size_t at = 2;
             if (argument == "placement" && words.size() > 2 && words[2] == "valid") {
@@ -229,6 +230,14 @@ InputScript::Result InputScript::Step(LiveController* live, LotRenderer& rendere
                 live->Press(at);
                 live->Release(at);
             }
+            waitFrames_ = 1;
+            return {};
+        }
+        // type sends text as typed characters (the household creation fields).
+        if (live && command == "type") {
+            std::string text = argument;
+            for (std::size_t at = 2; at < words.size(); at++) text += " " + words[at];
+            live->TextInput(text);
             waitFrames_ = 1;
             return {};
         }

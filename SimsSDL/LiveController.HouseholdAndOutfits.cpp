@@ -254,7 +254,9 @@ void LiveController::SubmitHouseholdCreation(const HouseholdCreationRequest& req
                 payload.Set("members", Base::Json::Array(std::move(members)));
                 payload.Set("moveIn", !creationUnhoused_);
                 if (!creationUnhoused_ && creationLot_ && *creationLot_ > 0) payload.Set("house", *creationLot_);
-                if (const auto center = renderer_.GroundTileAt({canvas_.X / 2, canvas_.Y / 2}, canvas_)) {
+                const auto viewport = renderer_.SceneViewportAt(canvas_);
+                if (const auto center = viewport ? renderer_.GroundTileAt({viewport->Size.X / 2, viewport->Size.Y / 2}, canvas_)
+                                                 : std::nullopt) {
                     payload.Set("centerX", center->X);
                     payload.Set("centerY", center->Y);
                 }
