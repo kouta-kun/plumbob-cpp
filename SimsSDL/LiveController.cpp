@@ -298,10 +298,10 @@ int LiveController::ViewLevel() const {
 void LiveController::SetWallMode(const std::string& mode) {
     pending_.WallMode = mode;
     pending_.Roofs = false;
-    auto parameters = Base::Json::Object({{"mode", mode}});
+    auto parameters = Base::Json::Object({{"mode", mode}, {"wallpaperTool", WallpaperToolActive()}});
     cutawayKey_.clear();
     if (mode == "cutaway" && pointer_) {
-        if (const auto tile = renderer_.GroundTileAt(*pointer_, canvas_)) {
+        if (const auto tile = CutawayTileAt(*pointer_)) {
             parameters.Set("x", tile->X);
             parameters.Set("y", tile->Y);
             parameters.Set("zoom", static_cast<int>(AssetZoom(renderer_.Zoom())));
@@ -344,7 +344,7 @@ void LiveController::SelectStory(int level) {
     if (level == ViewLevel() && !RoofsVisible()) return;
     pending_.Level = level;
     pending_.Roofs = false;
-    SendView("level", Base::Json::Object({{"value", level}, {"roofs", false}}));
+    SendView("level", Base::Json::Object({{"value", level}, {"roofs", false}, {"wallpaperTool", WallpaperToolActive()}}));
 }
 
 void LiveController::RotateCamera(int delta) {
@@ -416,21 +416,25 @@ void LiveController::UpdateCutaway() {
         cutawayId_.clear();
         return;
     }
-    if (rightOrigin_ || renderer_.IsZoomInterpolating() || !pendingViewId_.empty()) return;
+    const bool wallpaperTool = WallpaperToolActive();
+    if (rightOrigin_ || renderer_.IsZoomInterpolating() || !pendingViewId_.empty() ||
+        (wallpaperTool && (!pointer_ || OverPanelControls(*pointer_) || wallpaperStroke_)))
+        return;
     const Uint64 now = SDL_GetTicks();
     if (!cutawayId_.empty() && now - cutawaySent_ < 250) return;
 
     std::optional<GroundTile> tile;
-    if (pointer_ && !blockingDialog_) tile = renderer_.GroundTileAt(*pointer_, canvas_);
+    if (pointer_ && !blockingDialog_) tile = CutawayTileAt(*pointer_);
     const int zoom = static_cast<int>(AssetZoom(renderer_.Zoom()));
     const auto key = tile ? std::to_string(ViewLevel()) + ":" + std::to_string(zoom) + ":" + std::to_string(tile->X) +
-                                ":" + std::to_string(tile->Y)
+                                ":" + std::to_string(tile->Y) + ":" + (wallpaperTool ? "1" : "0")
                           : std::string();
     if (key == cutawayKey_ || now - cutawaySent_ < 16) return;
     cutawayKey_ = key;
     cutawaySent_ = now;
     auto parameters = Base::Json::Object({{"x", tile ? tile->X : -1}, {"y", tile ? tile->Y : -1}});
     if (tile) parameters.Set("zoom", zoom);
+    if (wallpaperTool) parameters.Set("wallpaperTool", true);
     cutawayId_ = bridge_.Send("cutaway", std::move(parameters));
 }
 
@@ -545,7 +549,7 @@ std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
     auto& gameplay = ui_.Gameplay();
     const CGSize canvas = MenuFrame().Logical();
     auto controls = ui_.BuyMode     ? ui_.Buy().Controls(canvas)
-                    : ui_.BuildMode ? std::vector<OriginalGameplayOverlay::Control>{}
+                    : ui_.BuildMode ? ui_.Build().Controls(canvas)
                                     : gameplay.Controls(canvas, ui_.PanelMinimized);
     if (ui_.ShowsDisposePanel()) {
         std::erase_if(controls, [](const auto& control) { return control.second.X >= 220; });

@@ -49,6 +49,10 @@ double FrameWidth(const UIImage& image) { return image.Size.Width / 4.0; }
 
 }  // namespace
 
+UIImage LoadCatalogThumbnail(const std::optional<GameplayPanelState::Image>& image, const std::string& root) {
+    return LoadThumbnail(image, root);
+}
+
 UIPart CatalogIcon(const UIImage& image, const std::optional<GameplayPanelState::Image>& iconSpec,
                    const UIImage& unknown, bool highlighted) {
     const bool known = static_cast<bool>(image.Texture);
@@ -195,8 +199,8 @@ void OriginalBuyOverlay::LeaveFunctionSubsort() {
     ClearPage();
 }
 
-void OriginalBuyOverlay::Update(BuyCatalogPage page, const std::string& root) {
-    page.Validate();
+void OriginalBuyOverlay::Update(BuyCatalogPage page, const std::string& root, bool buildObjects) {
+    page.Validate(buildObjects);
     std::vector<UIImage> icons, previews;
     for (const auto& item : page.Items) {
         icons.push_back(LoadThumbnail(item.Icon, root));

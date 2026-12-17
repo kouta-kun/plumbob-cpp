@@ -69,9 +69,11 @@ void LiveUI::DrawEditing(const UIFrame& frame, std::vector<UIDraw>& draws) {
     const CGSize canvas = frame.Logical();
     const bool dispose = ShowsDisposePanel();
     const auto* state = gameplay_.State();
-    // The build catalog is not ported.
     auto parts = BuyMode ? buy_.Parts(canvas, state ? state->Budget : std::nullopt, CatalogSelected)
-                         : std::vector<UIPart>{gameplay_.UniversalBackPart(canvas)};
+                 : BuildMode
+                     ? build_.Parts(canvas, state ? state->Budget : std::nullopt, CatalogSelected,
+                                    state && state->CanUndo.value_or(false), state && state->CanRedo.value_or(false))
+                     : std::vector<UIPart>{gameplay_.UniversalBackPart(canvas)};
     if (dispose) std::erase_if(parts, [](const UIPart& part) { return part.Rect.X >= 220; });
     Append(draws, parts, frame.Scale);
     Append(draws, gameplay_.UniversalStatusParts(canvas), frame.Scale);
@@ -132,6 +134,7 @@ LiveUI::LiveUI(const GameContent& content)
       PauseFont(ReadPauseFont(content, Strings.PausedText(), MediumFont)),
       pausedBannerTimeoutSeconds_(Strings.PausedTimeoutSeconds()),
       buy_(content, Font, Strings),
+      build_(content, Font, Strings),
       catalogPopup_(content),
       gameplay_(*this),
       speedControl_(*this) {

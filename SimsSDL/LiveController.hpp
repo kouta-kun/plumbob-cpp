@@ -2,13 +2,15 @@
 
 // LiveController*.cs: ties the simulation to the renderer. Loads a house, applies what the server sends, and turns
 // keys and the pointer into requests. The interface gets the pointer and the keys first (LiveUI). Buy and build mode
-// are in LiveController.BuyBuild.cpp; build mode has no catalog overlay yet.
+// are in LiveController.BuyBuild.cpp (build mode so far: walls, floors, wallpaper and the objects of the build
+// catalog; terrain, pools, roofs and foundations wait).
 #include <SDL3/SDL.h>
 
 #include <functional>
 #include <future>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -58,7 +60,9 @@ public:
     void Drag(Base::Vector2 point);
     void Release(Base::Vector2 point);
     // The left button is held on something that follows it.
-    bool PrimaryGesture() const { return ui_.Layers.Captured() || placementAnchor_; }
+    bool PrimaryGesture() const {
+        return ui_.Layers.Captured() || placementAnchor_ || wallStroke_ || floorStroke_ || wallpaperStroke_;
+    }
     // The house or the neighborhood to show instead of this; the program makes a new controller for it.
     const std::optional<LiveOptions>& Next() const { return next_; }
     bool QuitRequested() const { return quitRequested_; }
@@ -143,7 +147,8 @@ public:
     void ShowBuildCursor(BuildCursorKey key);
     void ClearBuildCursor();
 
-    // For scripts.
+    // For scripts: what holding Ctrl or Alt (deleting) and Shift would do.
+    bool ScriptDeleteModifier = false, ScriptShiftModifier = false;
     bool ScriptPlacementChecked() const;
     bool ScriptPlacementValid() const { return ScriptPlacementChecked() && renderer_.PlacementIsValid() == true; }
     bool ScriptCatalogReady();
@@ -253,6 +258,74 @@ private:
     void UpdatePlacement(Base::Vector2 point);
     void RequestPlacement();
     void RequestBuildCursor();
+    // The build tools (LiveController.BuyBuild.cpp). Points are in pixels of the canvas.
+    struct WallStrokeMode {
+        bool Rectangle = false, Deleting = false;
+        friend bool operator==(const WallStrokeMode&, const WallStrokeMode&) = default;
+    };
+    struct WallStrokeSegment {
+        WallBrushSelection Selection;
+        std::uint16_t Style = 0, Pattern = 0;
+    };
+    struct WallStroke {
+        LotVertex Start;
+        std::uint16_t Style = 0, Pattern = 0;
+        WallStrokeMode Mode;
+        std::vector<WallStrokeSegment> Completed;
+    };
+    struct FloorStroke {
+        GroundTile Start;
+        std::uint16_t Pattern = 0;
+        std::optional<std::uint16_t> Selection;
+        bool Deleting = false;
+    };
+    using WallSideKey = std::tuple<int, int, int, int, int, int, int>;
+    struct WallpaperStroke {
+        bool Deleting = false;
+        std::uint16_t Pattern = 0;
+        std::set<WallSideKey> Visited;
+    };
+    void RequestBuildCatalog(int offset);
+    bool HoldBuildObject(std::uint32_t guid);
+    // The price and the catalog category of an object that can be held, from whichever page has it.
+    std::optional<std::pair<int, int>> CatalogItemInfo(std::uint32_t guid) const;
+    void PressBuildPanel(CGPoint point, CGSize canvas);
+    bool BuildToolsReady() const;
+    bool WallpaperToolActive() const;
+    // The tile the cutaway is made around: with the wallpaper tool, the one in front of the wall pointed at.
+    std::optional<GroundTile> CutawayTileAt(Base::Vector2 point);
+    bool CanEditBuildObject(const EditableLotObject& object) const;
+    bool DeleteBuildObject(Base::Vector2 point);
+    std::optional<FloorTileHit> FloorHit(Base::Vector2 point);
+    bool FillRoom(Base::Vector2 point, bool removing);
+    void UpdateBuildPreview(Base::Vector2 point);
+    void UpdateBuildCursor(Base::Vector2 point);
+    void RefuseBuild();
+    void SendArchitecture(Base::Json parameters);
+    bool StartWallStroke(Base::Vector2 point, bool rectangle, bool deleting);
+    std::optional<WallBrushSelection> WallLine(Base::Vector2 point);
+    void UpdateWallPreview(Base::Vector2 point);
+    void FinishWallStroke(Base::Vector2 point);
+    bool StartWallpaperStroke(Base::Vector2 point, bool deleting);
+    void UpdateWallpaperStroke(Base::Vector2 point);
+    void FinishWallpaperStroke() { wallpaperStroke_.reset(); }
+    void ApplyWallpaperAtWall(const LotScene::WallSide& wall, bool deleting, std::uint16_t pattern);
+    bool StartFloorStroke(Base::Vector2 point, bool deleting);
+    std::optional<std::pair<FloorBrushRectangle, FloorBrushSelection>> FloorSelection(Base::Vector2 point);
+    void UpdateFloorPreview(Base::Vector2 point);
+    void FinishFloorStroke(Base::Vector2 point);
+    void ClearFloorBrush();
+    bool ShiftHeld() const;
+    bool DeleteHeld() const;
+    // LiveController.WallScaffold.cpp: the walls being dragged, shown as they would be built.
+    void UpdateWallScaffold(const std::optional<WallBrushSelection>& line);
+    void SendWallScaffold(std::optional<Base::Json> preview);
+    void WallScaffoldAnswered(const Base::Json& message);
+    void FinishWallScaffold(bool committing);
+    // LiveController.BuildRefusals.cpp.
+    static std::string BuildRefusalText(const Base::Json* result);
+    void ShowBuildRefusal(const std::optional<std::string>& text);
+    void DismissBuildRefusal();
     void EditingPress(Base::Vector2 point);
     void EditingDrag(Base::Vector2 point);
     void EditingRelease(Base::Vector2 point);
@@ -383,6 +456,23 @@ private:
     std::vector<EditableLotObject> editableObjects_;
     std::vector<std::pair<int, std::string>> objectNames_;
     std::optional<BuildableArea> buildable_, buildableLevel2_;
+
+    std::string pendingBuildCatalog_;
+    std::optional<WallStroke> wallStroke_;
+    std::optional<WallBrushSelection> wallBrush_;
+    std::optional<FloorStroke> floorStroke_;
+    std::optional<FloorBrushSelection> floorBrush_;
+    bool floorBrushDeleting_ = false;
+    std::optional<std::string> floorBrushTexture_;
+    std::optional<WallpaperStroke> wallpaperStroke_;
+    std::optional<int> lastWallpaperCursorDirection_;
+    Uint64 lastBuildRefusal_ = 0;
+    std::set<std::string> pendingArchitecture_;  // requests whose answer may be a refusal
+    std::optional<std::string> wallScaffoldKey_, wallScaffoldRequest_;
+    std::optional<std::optional<Base::Json>> queuedWallScaffold_;  // outer: something is waiting; inner: null clears
+    std::optional<CGPoint> buildRefusalPoint_;
+    // What the build preview was last made for, so that it is only made again when that changes.
+    std::optional<std::tuple<float, float, long long, int, int>> builtPreviewFor_;
 };
 
 }  // namespace SimsSDL

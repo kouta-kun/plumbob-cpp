@@ -21,6 +21,8 @@ namespace SimsSDL {
 // OriginalBuildOverlay.Icon and .Fit, which the build catalog shares. An image without a texture stands for null.
 UIPart CatalogIcon(const UIImage& image, const std::optional<GameplayPanelState::Image>& iconSpec,
                    const UIImage& unknown, bool highlighted = false);
+// The thumbnail file beside the scene; an image without a texture if none is named. Throws ContentError.
+UIImage LoadCatalogThumbnail(const std::optional<GameplayPanelState::Image>& image, const std::string& root);
 UIPart FitThumbnail(const UIPart& icon, const CGRect& rect);
 
 class OriginalBuyOverlay {
@@ -59,7 +61,7 @@ public:
     // Forgets the items.
     void ClearPage();
     // Throws if the page or one of its pictures is no good.
-    void Update(BuyCatalogPage page, const std::string& root);
+    void Update(BuyCatalogPage page, const std::string& root, bool buildObjects = false);
 
     std::optional<std::pair<std::string, CGRect>> ToolTipAt(CGPoint point, CGSize canvas) const;
     std::vector<std::pair<std::string, CGRect>> Controls(CGSize canvas) const;

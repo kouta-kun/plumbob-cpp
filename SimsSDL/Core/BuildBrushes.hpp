@@ -140,6 +140,8 @@ public:
     std::vector<LotScene::TerrainVertex> Geometry(const LotScene& scene) const;
     std::vector<TexturedTerrainVertex> TexturedGeometry(const LotScene& scene) const;
 
+    friend bool operator==(const FloorBrushSelection&, const FloorBrushSelection&) = default;
+
 private:
     FloorBrushSelection(const FloorBrushRectangle& rectangle, int half, bool water, bool roomFill)
         : rectangle_(rectangle), half_(half), water_(water), roomFill_(roomFill) {}
@@ -235,6 +237,8 @@ public:
     // Throws Base::InvalidOperationException for a selection with neither.
     std::tuple<int, int, int, int> Arguments() const;
     std::vector<LotScene::TerrainVertex> Geometry(const LotScene& scene) const;
+
+    friend bool operator==(const WallBrushSelection&, const WallBrushSelection&) = default;
 
 private:
     WallBrushSelection(std::optional<WallBrushLine> line, std::optional<WallBrushRectangle> rectangle, bool deleting)
