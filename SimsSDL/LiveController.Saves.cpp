@@ -115,13 +115,14 @@ void LiveController::ReturnToNeighborhood(bool saving, std::optional<int> mode) 
     next_->LotSaveDisabled = false;
 }
 
-// The options panel's Neighborhood button (ChooseOption). The panel is not ported, so this also pauses the game.
+// The options panel's Neighborhood button (ChooseOption).
 void LiveController::OfferReturnToNeighborhood() {
     if (OnMap() || localDialog_ || dialogOverlay_) return;
     if (lotSaveDisabled_ && simless_) return ReturnToNeighborhood(false);
 
     DismissMenu();
-    const int speed = speed_;
+    // The options panel has paused the game already.
+    const int speed = ui_.OptionsMode ? 0 : speed_;
     if (speed > 0) SendSpeed(0);
     const auto resume = [this, speed] {
         if (speed > 0) SendSpeed(speed);

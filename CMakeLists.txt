@@ -80,6 +80,7 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/UI/OriginalBuyOverlay.cpp
   SimsSDL/UI/OriginalCatalogPopup.cpp
   SimsSDL/UI/OriginalHouseholdCreationOverlay.cpp
+  SimsSDL/UI/OriginalOptionsPanelOverlay.cpp
   SimsSDL/Core/CatalogAndPlacementModels.cpp
   SimsSDL/LiveUI.cpp)
 add_library(sims_sdl_content STATIC ${SIMS_SDL_CONTENT_SOURCES})

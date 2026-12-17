@@ -15,6 +15,7 @@
 #include "SimsSDL/UI/OriginalBuyOverlay.hpp"
 #include "SimsSDL/UI/OriginalCatalogPopup.hpp"
 #include "SimsSDL/UI/OriginalGameplayOverlay.hpp"
+#include "SimsSDL/UI/OriginalOptionsPanelOverlay.hpp"
 #include "SimsSDL/UI/OriginalUIStrings.hpp"
 #include "SimsSDL/UI/SpeedControlOverlay.hpp"
 #include "SimsSDL/UI/UIOverlay.hpp"
@@ -101,6 +102,8 @@ public:
     OriginalBuildOverlay& Build() { return build_; }
     const OriginalBuildOverlay& Build() const { return build_; }
     OriginalCatalogPopup& CatalogPopup() { return catalogPopup_; }
+    OriginalOptionsPanelOverlay& OptionsPanel() { return options_; }
+    const OriginalOptionsPanelOverlay& OptionsPanel() const { return options_; }
     // The catalog item in hand.
     std::optional<std::uint32_t> CatalogSelected;
     std::optional<DisposePanelState> DisposePanel;
@@ -152,6 +155,7 @@ private:
     OriginalCatalogPopup catalogPopup_;
     // Attached to Layers, so they come last.
     OriginalGameplayOverlay gameplay_;
+    OriginalOptionsPanelOverlay options_;
     SpeedControlOverlay speedControl_;
     PanelTooltipOverlay panelTooltips_{*this};
     CatalogPopupOverlay catalogPopupOverlay_{*this};

@@ -71,9 +71,17 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
             case Action::Story1: SelectStory(1); break;
             case Action::Story2: SelectStory(2); break;
             case Action::Roofs: ToggleRoofs(); break;
-            case Action::Options: OfferReturnToNeighborhood(); break;
+            case Action::Options:
+                if (ui_.OptionsMode)
+                    LeaveOptionsMode();
+                else
+                    EnterOptionsMode();
+                break;
             case Action::Live:
-                if (!simless_ && (ui_.BuyMode || ui_.BuildMode)) LeaveEditingMode();
+                if (ui_.OptionsMode)
+                    LeaveOptionsMode();
+                else if (!simless_ && (ui_.BuyMode || ui_.BuildMode))
+                    LeaveEditingMode();
                 break;
             case Action::Buy:
                 // A second press changes between the function and the room buttons.
@@ -94,6 +102,9 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
     ui_.ModePanelPressed = [this](CGPoint point, CGSize canvas) { PressModePanel(point, canvas); };
     chosenSpeed_ = options_.Speed;
     lotSaveDisabled_ = options_.LotSaveDisabled;
+    lightingFromCommandLine_ = renderer_.LightingEnabled;
+    ui_.OptionsPanel().SetLotSaveDisabled(lotSaveDisabled_);
+    LoadPlayOptions();
     // Household creation is for this controller only; what the options carry on to the next must not have it.
     if (options_.CreateHousehold) creationLot_ = options_.House;
     creationUnhoused_ = options_.HouseholdUnhoused;
@@ -211,8 +222,8 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (type == "hello") {
         bridge_.Send("audio", Base::Json::Object({{"enabled", false}}));
         bridge_.Send("stream", Base::Json::Object({{"enabled", true}}));
-        // Sims act on their own, which is the game's default.
-        bridge_.Send("freeWill", Base::Json::Object({{"enabled", true}}));
+        // Free will, the picture in picture and the voxel map, as the options say.
+        ApplyPlayOptions();
         if (options_.MoveInFamily) {
             // The lot is empty and paused. The speed is set once the family is in.
             pendingMoveIn_ =
@@ -241,6 +252,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     MoveInResponse(message);
     HouseholdResponse(message);
     SaveResponse(message);
+    OptionsResponse(message);
 
     // The server writes the changed scene before it answers, so by now it has been loaded.
     if (const auto id = Text(message, "id"); !id.empty() && type == "response") {
@@ -293,7 +305,7 @@ void LiveController::SendSpeed(int value) {
     if (simless_) return;
     if (value > 0) lastRunningSpeed_ = value;
     // The game stands still in buy and build mode; this is the speed to go back to.
-    if (ui_.BuyMode || ui_.BuildMode) {
+    if (ui_.BuyMode || ui_.BuildMode || ui_.OptionsMode) {
         resumeSpeed_ = value;
         return;
     }
@@ -576,6 +588,7 @@ void LiveController::Leave() {
     ui_.Layers.Leave();
     ui_.HoveredUniversalControl.reset();
     ui_.Buy().Hover(std::nullopt);
+    ui_.OptionsPanel().ClearHover();
     ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
     if (OnMap()) HoverNeighborhood({-1000, -1000});
     ui_.Gameplay().SetPanelTip(std::nullopt);
@@ -596,9 +609,10 @@ std::vector<std::pair<std::string, CGRect>> LiveController::ScriptControls() {
     }
     auto& gameplay = ui_.Gameplay();
     const CGSize canvas = MenuFrame().Logical();
-    auto controls = ui_.BuyMode     ? ui_.Buy().Controls(canvas)
-                    : ui_.BuildMode ? ui_.Build().Controls(canvas)
-                                    : gameplay.Controls(canvas, ui_.PanelMinimized);
+    auto controls = ui_.BuyMode       ? ui_.Buy().Controls(canvas)
+                    : ui_.BuildMode   ? ui_.Build().Controls(canvas)
+                    : ui_.OptionsMode ? ui_.OptionsPanel().Controls(canvas)
+                                      : gameplay.Controls(canvas, ui_.PanelMinimized);
     if (ui_.ShowsDisposePanel()) {
         std::erase_if(controls, [](const auto& control) { return control.second.X >= 220; });
         controls.emplace_back("Dispose Object", LiveUI::DisposePanelRect(canvas));

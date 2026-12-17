@@ -214,6 +214,10 @@ void RunWindow(const Options& options) {
             const float density = std::max(SDL_GetWindowPixelDensity(window.Handle), 0.01f);
             SDL_WarpMouseInWindow(window.Handle, at.X / density, at.Y / density);
         };
+        // The options panel's UI scale and fullscreen switch.
+        live->UIScaleChangeRequested = [&chosenScale](std::optional<float> scale) { chosenScale = scale.value_or(0.0f); };
+        live->FullscreenChangeRequested = [&window](bool on) { SDL_SetWindowFullscreen(window.Handle, on); };
+        if (!options.Scale && live->PlayOptions().UIScale) chosenScale = *live->PlayOptions().UIScale;
     };
     if (!options.Live.Game.empty()) startLive(options.Live);
 
@@ -221,8 +225,11 @@ void RunWindow(const Options& options) {
     const auto onKey = [&](const SDL_KeyboardEvent& key) {
         auto& renderer = *lot;
         if (IsToggleFullscreenShortcut(key.key, key.mod)) {
-            if (!key.repeat)
-                SDL_SetWindowFullscreen(window.Handle, !(SDL_GetWindowFlags(window.Handle) & SDL_WINDOW_FULLSCREEN));
+            if (!key.repeat) {
+                const bool on = !(SDL_GetWindowFlags(window.Handle) & SDL_WINDOW_FULLSCREEN);
+                SDL_SetWindowFullscreen(window.Handle, on);
+                if (live) live->SyncFullscreenFromWindow(on, true);
+            }
             return;
         }
         if (live && !(SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) &&
@@ -231,11 +238,13 @@ void RunWindow(const Options& options) {
         if (SDL_GetModState() & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) {
             const auto step = [&](float by) {
                 chosenScale = std::nearbyint(std::clamp(renderer.UIScale + by, 0.75f, 3.5f) * 100.0f) / 100.0f;
+                if (live) live->SyncUIScaleFromShortcut(chosenScale, chosenScale);
             };
             if (key.key == SDLK_MINUS || key.key == SDLK_KP_MINUS) return step(-0.15f);
             if (key.key == SDLK_EQUALS || key.key == SDLK_PLUS || key.key == SDLK_KP_PLUS) return step(0.15f);
             if (key.key == SDLK_0 || key.key == SDLK_KP_0) {
                 chosenScale = 0.0f;
+                if (live) live->SyncUIScaleFromShortcut(std::nullopt, renderer.UIScale);
                 return;
             }
         }
@@ -295,6 +304,9 @@ void RunWindow(const Options& options) {
                     else
                         running = false;
                     break;
+                case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                    if (live) live->SetWindowActive(true);
+                    break;
                 case SDL_EVENT_KEY_DOWN: onKey(event.key); break;
                 case SDL_EVENT_TEXT_INPUT:
                     if (live) live->TextInput(event.text.text);
@@ -342,6 +354,7 @@ void RunWindow(const Options& options) {
                     break;
                 case SDL_EVENT_WINDOW_MOUSE_LEAVE:
                 case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && live) live->SetWindowActive(false);
                     dragging = false;
                     leftDown = false;
                     if (live) live->Leave();

@@ -50,6 +50,10 @@ SimsBitmapFont ReadPauseFont(const GameContent& content, const std::string& text
 }  // namespace
 
 void PanelTooltipOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>& draws) {
+    if (ui_.OptionsMode) {
+        Append(draws, ui_.OptionsPanel().TooltipParts(frame.Logical(), !ui_.TooltipsHidden, ui_.QuickTips), frame.Scale);
+        return;
+    }
     if (!ui_.TooltipsHidden) Append(draws, ui_.Gameplay().TooltipParts(frame.Logical()), frame.Scale);
 }
 
@@ -73,7 +77,8 @@ void LiveUI::DrawEditing(const UIFrame& frame, std::vector<UIDraw>& draws) {
                  : BuildMode
                      ? build_.Parts(canvas, state ? state->Budget : std::nullopt, CatalogSelected,
                                     state && state->CanUndo.value_or(false), state && state->CanRedo.value_or(false))
-                     : std::vector<UIPart>{gameplay_.UniversalBackPart(canvas)};
+                 : OptionsMode ? options_.Parts(canvas)
+                               : std::vector<UIPart>{gameplay_.UniversalBackPart(canvas)};
     if (dispose) std::erase_if(parts, [](const UIPart& part) { return part.Rect.X >= 220; });
     Append(draws, parts, frame.Scale);
     Append(draws, gameplay_.UniversalStatusParts(canvas), frame.Scale);
@@ -137,6 +142,7 @@ LiveUI::LiveUI(const GameContent& content)
       build_(content, Font, Strings),
       catalogPopup_(content),
       gameplay_(*this),
+      options_(content, Strings, Font, gameplay_.UniversalBackPart({0, 150}).Image),
       speedControl_(*this) {
     try {
         const auto text = Strings.PausedText();
@@ -157,6 +163,7 @@ LiveUI::LiveUI(const GameContent& content)
                 disposeStrings_ = found->second;
         break;
     }
+    options_.Clock = [this] { return CurrentUptime(); };
     Layers.Attach(UILayer::Popup, catalogPopupOverlay_);
     Layers.Attach(UILayer::Panel, gameplay_);
     Layers.Attach(UILayer::Controls, speedControl_);

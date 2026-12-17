@@ -92,6 +92,19 @@ public:
         else if (creation_)
             HouseholdCreationText(text);
     }
+    // The options panel (LiveController.Options.cpp).
+    void EnterOptionsMode();
+    void LeaveOptionsMode();
+    void LoadPlayOptions();
+    void ApplyPlayOptions();
+    // The window changed by itself; the panel's switch follows it.
+    void SyncFullscreenFromWindow(bool isFullscreen, bool persist = false);
+    void SyncUIScaleFromShortcut(std::optional<float> customScale, float effectiveScale);
+    void SetWindowActive(bool active);
+    const OriginalOptionsPanelOverlay::PlayOptionsState& PlayOptions() const { return ui_.OptionsPanel().PlayOptions(); }
+    // Asked of the program, which owns the window and the scale.
+    std::function<void(std::optional<float>)> UIScaleChangeRequested;
+    std::function<void(bool)> FullscreenChangeRequested;
     // Saving, loading and leaving (LiveController.Saves.cpp). The options panel and the save screen call these.
     void SaveGame();  // asks, then saves the house
     void LoadGame();  // asks, then loads the save
@@ -562,7 +575,26 @@ private:
     std::optional<std::pair<std::string, int>> pendingDisposePreview_;  // the request and the object
     bool awayLocked_ = false, emergencyLocked_ = false;  // no buying or building here
     std::string pendingCatalog_;
-    int resumeSpeed_ = 0;  // the speed to go back to from buy or build mode
+    int resumeSpeed_ = 0;  // the speed to go back to from buy, build or options mode
+    // The options panel.
+    void CloseOptionsOverlay();
+    void PressOptionsPanel(CGPoint point, CGSize canvas);
+    void ChooseOption(OriginalOptionsPanelOverlay::Button button);
+    void TogglePlayOption(OriginalOptionsPanelOverlay::PlayOption option);
+    void SetDetail(OriginalOptionsPanelOverlay::DetailSetting setting, int level);
+    void StepUIScaleOption(int stepDirection);
+    void SavePlayOptions(OriginalOptionsPanelOverlay::PlayOptionsState updated);
+    void ApplyRendererOptions(const OriginalOptionsPanelOverlay::PlayOptionsState& state);
+    void SyncSimulatorBlock();
+    std::string PlayOptionsURL() const;
+    std::string NeighborhoodUserData() const;
+    void CopyTutorialToImport();
+    void FinishResetTutorial();
+    void OfferResetTutorialSave();
+    void OptionsResponse(const Base::Json& message);
+    std::string pendingResetTutorialState_;
+    bool windowActive_ = true, simulatorBlocked_ = false, simlessResumeBuild_ = false;
+    bool lightingFromCommandLine_ = true;  // the lot's --no-lighting, which the option cannot turn on again
     std::optional<std::pair<std::string, PlacementKey>> pendingPlacement_;
     std::optional<PlacementKey> desiredPlacement_, checkedPlacement_;
     std::optional<std::pair<PlacementKey, int>> snappedPlacementDirection_;

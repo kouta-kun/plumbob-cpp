@@ -58,7 +58,10 @@ UIImage LoadDisposePreview(const Base::Json& reference, const std::string& root)
 void LiveController::EnterEditingMode(bool buy, bool allowDuringDialog) {
     if ((!allowDuringDialog && blockingDialog_) || awayLocked_ || emergencyLocked_) return;
     DismissMenu();
-    if (!ui_.BuyMode && !ui_.BuildMode) resumeSpeed_ = speed_;
+    if (ui_.OptionsMode)
+        CloseOptionsOverlay();  // the speed to go back to is already kept
+    else if (!ui_.BuyMode && !ui_.BuildMode)
+        resumeSpeed_ = speed_;
     ui_.BuildMode = !buy;
     ui_.BuyMode = buy;
     ui_.PanelMinimized = false;
@@ -335,6 +338,7 @@ void LiveController::PressBuildPanel(CGPoint point, CGSize canvas) {
 
 void LiveController::PressModePanel(CGPoint point, CGSize canvas) {
     if (blockingDialog_) return;
+    if (ui_.OptionsMode) return PressOptionsPanel(point, canvas);
     if (ui_.ShowsDisposePanel() && LiveUI::DisposePanelRect(canvas).Contains(point)) return SellHeldObject();
     if (ui_.BuildMode && !(ui_.ShowsDisposePanel() && point.X >= 220)) return PressBuildPanel(point, canvas);
     if (!ui_.BuyMode || (ui_.ShowsDisposePanel() && point.X >= 220)) return;
@@ -365,6 +369,13 @@ void LiveController::PressModePanel(CGPoint point, CGSize canvas) {
 
 // The tooltip and the card of what the pointer is on in the catalog.
 void LiveController::HoverCatalog(CGPoint point, CGSize canvas, bool suppress) {
+    if (ui_.OptionsMode) {
+        if (suppress)
+            ui_.OptionsPanel().ClearHover();
+        else
+            ui_.OptionsPanel().Hover(point, canvas);
+        return;
+    }
     if (ui_.BuildMode) {
         auto& build = ui_.Build();
         const bool overDispose = ui_.ShowsDisposePanel() && LiveUI::DisposePanelRect(canvas).Contains(point);
