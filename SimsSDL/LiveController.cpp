@@ -365,6 +365,20 @@ std::optional<Base::Vector2> LiveController::PointOnSim(int id) {
     return hits[hits.size() / 2];
 }
 
+// The zoom and the interface's mode are simulation variables, and are saved with the house.
+void LiveController::SyncSimulatorView() {
+    if (sceneRevision_ == 0) return;
+    if (const int zoom = static_cast<int>(AssetZoom(renderer_.Zoom())); zoom != simulatorZoom_) {
+        bridge_.Send("zoom", Base::Json::Object({{"scale", zoom}}));
+        simulatorZoom_ = zoom;
+    }
+    const std::string mode = ui_.BuyMode ? "buy" : ui_.BuildMode ? "build" : "live";
+    if (mode != simulatorMode_) {
+        bridge_.Send("mode", Base::Json::Object({{"mode", mode}}));
+        simulatorMode_ = mode;
+    }
+}
+
 // Cuts the walls away around the room the pointer is over.
 void LiveController::UpdateCutaway() {
     if (WallMode() != "cutaway") {
@@ -651,6 +665,7 @@ void LiveController::Tick(Base::Vector2 canvas) {
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
     UpdateEditing();
+    SyncSimulatorView();
 
     const Uint64 now = SDL_GetTicks();
     const float seconds = std::min<Uint64>(now - lastTick_, 100) / 1000.0f;

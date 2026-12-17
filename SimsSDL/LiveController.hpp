@@ -252,6 +252,7 @@ private:
     void NextSim();
     void CentreOnSelectedSimIfPending();
     void UpdateCutaway();
+    void SyncSimulatorView();
 
     std::string WallMode() const { return pending_.WallMode.value_or(wallMode_); }
     bool RoofsVisible() const;
@@ -292,6 +293,8 @@ private:
     std::map<std::string, std::function<void(bool)>> pendingSaves_;  // by request id
     std::unordered_set<std::string> pendingLoads_;
     std::optional<int> homeHouse_;
+    int simulatorZoom_ = 0;  // what the server was last told
+    std::string simulatorMode_;
     int lotTransitInfo_ = 0;
     bool lotSaveDisabled_ = false;
 
