@@ -83,6 +83,10 @@ private:
 
     const SimsBitmapFont tooltipFont_;
     const OriginalUIStrings& strings_;
+    const GameContent* content_;
+    mutable bool artLoaded_ = false;
+    void EnsureArt() const;
+    void LoadArt();
     UIImage universal_, patch_, frame_, unknown_, previous_, next_;
     std::array<UIImage, 8> buttons_, roomButtons_, subSortButtons_, backButtons_, functionBackButtons_;
     std::array<std::array<UIImage, 8>, 8> functionSubSortButtons_;

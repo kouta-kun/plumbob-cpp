@@ -140,6 +140,7 @@ public:
     struct AnimationSource {
         const SimsEngine::Formats::Animation* Animation = nullptr;
         SimsEngine::Formats::AnimationCurves Curves;
+        std::shared_ptr<const SimsEngine::Formats::CharacterData> Owner;  // keeps Animation alive
     };
     struct SkateMesh {
         std::vector<Base::Vector3> Positions;

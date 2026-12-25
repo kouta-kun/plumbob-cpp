@@ -201,7 +201,17 @@ OriginalBuildOverlay::OriginalBuildOverlay(const GameContent& content, const Sim
               return font;
           }
       }()),
-      strings_(strings) {
+      strings_(strings),
+      content_(&content) {}
+
+// The art is loaded when the overlay is first used: it is only drawn in build mode, and costs about 11 MB and half a second.
+void OriginalBuildOverlay::EnsureArt() const {
+    if (!artLoaded_) const_cast<OriginalBuildOverlay*>(this)->LoadArt();
+}
+
+void OriginalBuildOverlay::LoadArt() {
+    artLoaded_ = true;
+    const GameContent& content = *content_;
     const auto load = [&](const std::string& path) {
         const SimsBitmap bitmap(content.Read("UIGraphics/cpanel/" + path));
         return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
@@ -419,18 +429,21 @@ CGRect OriginalBuildOverlay::ItemThumbnail(int index, CGSize canvas) const {
 }
 
 CGRect OriginalBuildOverlay::ToolRect(int index, CGSize canvas) const {
+    EnsureArt();
     const auto i = static_cast<std::size_t>(index);
     return CGRect{Layout::Positions[i].X, Layout::Positions[i].Y, buttons_[i].Size.Width / 4.0, buttons_[i].Size.Height}
         .OffsetBy(0, canvas.Height - 100);
 }
 
 CGRect OriginalBuildOverlay::FoundationToolRect(CGSize canvas) const {
+    EnsureArt();
     return CGRect{Layout::FoundationPosition.X, Layout::FoundationPosition.Y, foundationTool_.Size.Width / 4.0,
                   foundationTool_.Size.Height}
         .OffsetBy(0, canvas.Height - 100);
 }
 
 CGRect OriginalBuildOverlay::ArrowRect(bool forward, CGSize canvas) const {
+    EnsureArt();
     const UIImage& image = forward ? next_ : previous_;
     const CGSize size{image.Size.Width / 4.0, image.Size.Height};
     if (ShowsFoundationPanel() || ShowsRoofPanel()) {
@@ -444,6 +457,7 @@ CGRect OriginalBuildOverlay::ArrowRect(bool forward, CGSize canvas) const {
 
 UIPart OriginalBuildOverlay::IconAt(std::size_t index, const std::optional<GameplayPanelState::Image>& spec,
                                     bool highlighted) const {
+    EnsureArt();
     return CatalogIcon(index < icons_.size() ? icons_[index] : UIImage{}, spec, unknown_, highlighted);
 }
 
@@ -462,6 +476,7 @@ UIImage OriginalBuildOverlay::PriceTooltip(int price, bool unaffordable) {
 }
 
 CGRect OriginalBuildOverlay::RoofPitchControl(int index, CGSize canvas) const {
+    EnsureArt();
     constexpr double yOffsets[] = {71, 50, 30, 1};
     const auto& image = roofPitchButtons_[static_cast<std::size_t>(index)];
     return {RoofPitchX, canvas.Height - 95 + yOffsets[index], image.Size.Width / 4.0, image.Size.Height};
@@ -503,6 +518,7 @@ std::vector<std::pair<std::string, CGRect>> OriginalBuildOverlay::ToolControls(C
 
 std::optional<std::pair<std::string, CGRect>> OriginalBuildOverlay::ToolTipAt(CGPoint point, CGSize canvas,
                                                                               bool canUndo, bool canRedo) const {
+    EnsureArt();
     const auto nonEmpty = [](const std::string& text, const CGRect& rect) -> std::optional<std::pair<std::string, CGRect>> {
         if (text.find_first_not_of(" \t\r\n") == std::string::npos) return std::nullopt;
         return std::pair{text, rect};
@@ -533,6 +549,7 @@ std::optional<std::pair<std::string, CGRect>> OriginalBuildOverlay::ToolTipAt(CG
 }
 
 std::vector<std::pair<std::string, CGRect>> OriginalBuildOverlay::Controls(CGSize canvas) const {
+    EnsureArt();
     std::vector<std::pair<std::string, CGRect>> result;
     const std::pair<int, const char*> fixedTools[] = {{0, "Terrain"},          {1, "Water"},   {7, "Floor patterns"},
                                                       {3, "Wallpaper patterns"}, {2, "Walls and fences"}, {10, "Roof"}};
@@ -595,6 +612,7 @@ std::vector<std::pair<std::string, CGRect>> OriginalBuildOverlay::Controls(CGSiz
 }
 
 std::optional<OriginalBuildOverlay::Action> OriginalBuildOverlay::ActionAt(CGPoint point, CGSize canvas) const {
+    EnsureArt();
     using Kind = Action::Kind;
     const auto make = [](Kind what) {
         Action action;
@@ -708,6 +726,7 @@ std::optional<OriginalBuildOverlay::Action> OriginalBuildOverlay::ActionAt(CGPoi
 }
 
 std::optional<OriginalBuildOverlay::Popup> OriginalBuildOverlay::PopupAt(CGPoint point, CGSize canvas) const {
+    EnsureArt();
     const auto whole = [](const UIImage& image) { return UIPart{image, {0, 0, image.Size.Width, image.Size.Height}}; };
     if (terrainMode_) {
         for (int i = 0; i < 4; i++) {
@@ -821,6 +840,7 @@ std::optional<OriginalBuildOverlay::Popup> OriginalBuildOverlay::PopupAt(CGPoint
 std::vector<UIPart> OriginalBuildOverlay::Parts(CGSize canvas, std::optional<int> budget,
                                                 std::optional<std::uint32_t> selectedObject, bool canUndo,
                                                 bool canRedo) {
+    EnsureArt();
     const double top = canvas.Height - 183;
     std::vector<UIPart> result{{universal_, {0, top, universal_.Size.Width, universal_.Size.Height}},
                                {patch_, {113, top + 51, patch_.Size.Width, patch_.Size.Height}}};

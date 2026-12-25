@@ -52,6 +52,9 @@ namespace SimsSimulation {
 
 class SimulationServer {
 public:
+    // Whether a new server builds the voxel (orthogonal depth shadow) map until the client says otherwise. A client with no
+    // pass that reads it sets this to false before Load, so the first export does not build 18 MB for nothing.
+    static inline bool DefaultVoxelMap = true;
     using FilePointer = std::shared_ptr<const SimsEngine::Formats::IffFile>;
     using Family = SimsEngine::Formats::Family;
     using Json = Base::Json;
@@ -526,7 +529,7 @@ private:
     bool doorWindowBuildToolActive = false;
     bool wallpaperBuildToolActive = false;
     bool roofsVisible = false;
-    bool voxelMapEnabled = true;
+    bool voxelMapEnabled = DefaultVoxelMap;
     std::optional<std::pair<int, int>> cutawayTile;
     std::vector<std::uint16_t> cutawayRooms;
     std::int64_t exportedCutawaySimKey = -1;

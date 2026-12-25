@@ -26,6 +26,13 @@ public:
     const Base::Bytes& Pixels() const { return pixels_; }
     Base::Bytes& Pixels() { return pixels_; }
     int Version() const { return version_; }
+    // The renderer calls this once the pixels are on the GPU: the CPU copy is as large as the texture. A released texture
+    // cannot be uploaded again, so the renderer keeps its GPU copy for as long as anything else holds the texture.
+    void ReleasePixels() {
+        Base::Bytes().swap(pixels_);
+        released_ = true;
+    }
+    bool PixelsReleased() const { return released_; }
 
     // Copies rows of `region` from `bytes`; stops at the first row that does not fit either side.
     void Replace(UIRegion region, int mipmapLevel, Base::ByteSpan bytes, int bytesPerRow);
@@ -35,6 +42,7 @@ private:
     int height_;
     Base::Bytes pixels_;
     int version_ = 0;
+    bool released_ = false;
 };
 
 class UITextureDescriptor {

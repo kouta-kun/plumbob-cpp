@@ -309,7 +309,7 @@ Json FloorCatalogPage::WaterPage(const std::string& game, const SimsEngine::Cont
         std::snprintf(hex, sizeof hex, "%08X", source->Guid());
         auto icon = ObjectCatalog::CatalogIcon(*source, session);
         auto preview = ObjectCatalog::CatalogPreview(*source, session);
-        items.push_back({0, source->Guid(), name ? *name : source->Chunk->Label, description.value_or(""), definition[ObjdField::Price],
+        items.push_back({0, source->Guid(), name ? *name : source->Chunk->Label.str(), description.value_or(""), definition[ObjdField::Price],
                          std::string("objects/") + hex, std::move(icon), std::move(preview)});
     }
     std::stable_sort(items.begin(), items.end(), [](const Water& a, const Water& b) {

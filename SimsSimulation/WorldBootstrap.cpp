@@ -1,4 +1,5 @@
 #include "SimsSimulation/WorldBootstrap.hpp"
+#include "Base/MemMark.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -189,6 +190,7 @@ WorldBootstrap WorldBootstrap::Load(const std::string& gameRoot, const std::stri
     const bool profile = std::getenv("SIMS_PROFILE") != nullptr;
     auto stageStarted = std::chrono::steady_clock::now();
     const auto mark = [&](const std::string& stage) {
+        Base::MemMark(("bootstrap: " + stage).c_str());
         if (!profile) return;
         const auto now = std::chrono::steady_clock::now();
         std::fprintf(stderr, "Native load: %s %.0f ms\n", stage.c_str(),
@@ -214,8 +216,28 @@ WorldBootstrap WorldBootstrap::Load(const std::string& gameRoot, const std::stri
                           : ObjectRegistry::Scan(gameRoot, options.PeopleFolder.value_or(Base::Path::Combine(userData, "Characters")));
     auto& registry = *result.Registry;
     mark("object registry scan (" + std::to_string(registry.Entries().size()) + " entries)");
+    if (std::getenv("SIMS_MEM_TRACE")) {
+        std::set<const IffFile*> files;
+        std::size_t chunks = 0, lazy = 0, ownedChunks = 0, ownedBytes = 0, lazyBytes = 0;
+        for (const auto& entry : registry.Entries())
+            if (files.insert(entry->File.get()).second) {
+                chunks += entry->File->Chunks().size();
+                for (const auto& chunk : entry->File->Chunks()) {
+                    if (chunk.OwnsBytes()) ownedChunks++, ownedBytes += static_cast<std::size_t>(chunk.BodyLength());
+                    else lazy++, lazyBytes += static_cast<std::size_t>(chunk.BodyLength());
+                }
+            }
+        std::fprintf(stderr, "MEMMARK registry: %zu entries, %zu distinct IFF files, %zu chunks (sizeof IffChunk %zu, ObjectEntry %zu)\n",
+                     registry.Entries().size(), files.size(), chunks, sizeof(IffChunk), sizeof(SimsEngine::Content::ObjectEntry));
+        std::fprintf(stderr, "MEMMARK registry chunks: %zu own their bytes (%.1f MB of body), %zu read on demand (%.1f MB on disk)\n", ownedChunks,
+                     static_cast<double>(ownedBytes) / 1048576.0, lazy, static_cast<double>(lazyBytes) / 1048576.0);
+    }
     result.Library = GetOrLoadGlobalLibrary(gameRoot);
     auto& library = *result.Library;
+    if (std::getenv("SIMS_EXIT_AFTER_REGISTRY")) {
+        std::fflush(nullptr);
+        std::exit(0);  // heap profiling of the registry scan alone (exit, not _Exit: the profiler flushes at exit)
+    }
     mark("global library open");
     FilePointer lot = options.PreloadedLot ? options.PreloadedLot : std::make_shared<const IffFile>(IffFile::Open(fullLotPath));
     SimulationWorld::ByShort<SimulationWorld::GuidRemap> remappedByTypeIndex;
@@ -370,7 +392,7 @@ WorldBootstrap WorldBootstrap::Load(const std::string& gameRoot, const std::stri
     if (activeFamily == nullptr && (isNonResidentialLot || !HasResidentHouseholdSim(world)))
         world[SimulationGlobal::SimlessBuildMode] = 1;
     world.RefreshNeighborInteractionManager();
-    AvatarAnimations::Populate(world, library.Global().get(), gameRoot, userData, result.Registry.get());
+    AvatarAnimations::Populate(world, library.Global().get(), gameRoot, userData, result.Registry);
     world.LocomotionStrideResolver = [gameRoot, shared = result.Registry](XPerson* person, const std::string& animationName)
         -> std::optional<SimulationWorld::LocomotionStride> {
         const auto strides = AvatarSceneGeometry::For(gameRoot, shared.get())->LocomotionStrides(person, animationName);
@@ -381,6 +403,10 @@ WorldBootstrap WorldBootstrap::Load(const std::string& gameRoot, const std::stri
         return AvatarSceneGeometry::For(gameRoot, shared.get())->ResolveAnchorBoneAvatarPosition(person, boneName);
     };
     mark("avatar animation catalog");
+    if (std::getenv("SIMS_EXIT_AFTER_ANIMATIONS")) {
+        std::fflush(nullptr);
+        std::exit(0);  // heap profiling of the animation tables (exit, not _Exit: the profiler flushes at exit)
+    }
     world.SetAutonomyForced(options.AutonomyForced);
     result.Global = library.Global();
     if (result.Global) {

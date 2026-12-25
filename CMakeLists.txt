@@ -37,6 +37,7 @@ add_library(plumbob_base STATIC
   Base/Base64.cpp
   Base/Zlib.cpp
   Base/Path.cpp
+  Base/StringPool.cpp
   Base/Text.cpp
   Base/TextTables.generated.cpp)
 target_include_directories(plumbob_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -96,7 +97,8 @@ if(SDL3_FOUND)
     list(REMOVE_ITEM SIMS_SDL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${source})
   endforeach()
   add_library(sims_sdl STATIC ${SIMS_SDL_SOURCES})
-  target_link_libraries(sims_sdl PUBLIC sims_sdl_content sims_simulation SDL3::SDL3)
+  find_package(OpenGL REQUIRED)
+  target_link_libraries(sims_sdl PUBLIC sims_sdl_content sims_simulation SDL3::SDL3 OpenGL::GL)
   target_compile_definitions(sims_sdl PRIVATE
     SIMS_SDL_SOURCE_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders")
   add_executable(SimsSDL SimsSDL/Program.cpp)

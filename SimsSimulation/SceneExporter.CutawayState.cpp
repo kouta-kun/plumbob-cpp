@@ -449,7 +449,7 @@ std::optional<std::string> SceneExporter::CommitCutawayDelta(
     delta.Sprites = wallSprites;
     for (const auto& [name, bytes] : files) {
         const std::string target = Base::Path::Combine(directory, name);
-        if (kept.Written.Add(name) || !InMemorySessionAssets::ContainsFile(target)) InMemorySessionAssets::StoreFile(target, *bytes);
+        if (kept.Written.Add(name) || !InMemorySessionAssets::ContainsFile(target)) InMemorySessionAssets::StoreFile(target, bytes);
     }
     auto payload = std::make_shared<ExportedLotScene>(*previous);
     payload->Textures = textures;

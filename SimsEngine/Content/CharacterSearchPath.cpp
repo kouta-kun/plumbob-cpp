@@ -53,12 +53,13 @@ const ArchiveDirectory& DirectoryIndex(const FarArchive& far) {
     return *static_cast<const ArchiveDirectory*>(far.DirectoryIndexCache.get());
 }
 
-std::function<Base::ReadOnlyMemory()> ReadDisk(const std::string& path) {
-    return [path] { return Base::ReadOnlyMemory(Base::ReadAllBytes(path)); };
+CharacterFile DiskFile(const std::string& name, const std::string& folder, const std::string& path) {
+    return CharacterFile{name, folder, path, nullptr, 0, 0};
 }
 
-std::function<Base::ReadOnlyMemory()> ReadArchive(const std::shared_ptr<FarArchive>& archive, const FarArchive::Entry& entry) {
-    return [archive, entry] { return archive->Read(entry); };
+CharacterFile ArchiveFile(const std::string& name, const std::string& folder, const std::string& archivePath,
+                          const std::shared_ptr<FarArchive>& archive, const FarArchive::Entry& entry) {
+    return CharacterFile{name, folder, archivePath + "::" + entry.Name, archive, entry.Offset, entry.Size};
 }
 
 bool IsFar(const std::string& path) {
@@ -121,7 +122,9 @@ private:
 
     void Record(const std::string& path, bool directory) {
         const auto stamp = Read(path, directory);
-        if (Base::NowFileTicks() - stamp.Ticks < SettleTicks) unsettled_ = true;
+        // A missing path reads as tick 0, which is no time at all: the file clock's origin can lie ahead of now, so tick
+        // 0 would look just written and nothing with a missing file would ever be cached.
+        if (stamp != Base::FileStamp{} && Base::NowFileTicks() - stamp.Ticks < SettleTicks) unsettled_ = true;
         entries_.emplace_back(path, directory, stamp);
     }
     static Base::FileStamp Read(const std::string& path, bool directory) {
@@ -136,7 +139,12 @@ private:
 CharacterSearchPath::CharacterSearchPath(std::vector<Folder> folders, std::vector<CharacterFile> files)
     : folders_(std::move(folders)), files_(std::move(files)) {
     for (const auto& file : files_)
-        if (!byName_.TryAdd(file.Name, &file)) shadowed_.push_back(&file);
+        if (!byName_.TryAdd(std::string_view(file.Name.str()), &file)) shadowed_.push_back(&file);
+}
+
+Base::ReadOnlyMemory CharacterFile::Read() const {
+    if (!Archive) return Base::ReadOnlyMemory(Base::ReadAllBytes(Source));
+    return Archive->Read(FarArchive::Entry{Source.str(), ArchiveOffset, ArchiveSize});
 }
 
 std::vector<const CharacterFile*> CharacterSearchPath::OfExtension(const std::string& extension) const {
@@ -308,7 +316,7 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
     const auto addBucket = [&](std::vector<CharacterFile>& found, const std::shared_ptr<FarArchive>& archive,
                                const std::string& path, const std::string& folder, const Bucket& bucket) {
         for (const auto& [fileName, entry] : bucket)
-            found.push_back(CharacterFile{fileName, folder, path + "::" + entry.Name, ReadArchive(archive, entry)});
+            found.push_back(ArchiveFile(fileName, folder, path, archive, entry));
     };
 
     const auto add = [&](const std::string& windowsFolder, const std::optional<std::string>& folder) {
@@ -320,7 +328,7 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
             sources.push_back(*folder);
             for (const auto& path : ordered(*folder))
                 if (!IsFar(path))
-                    found.push_back(CharacterFile{Path::GetFileName(path), windowsFolder, path, ReadDisk(path)});
+                    found.push_back(DiskFile(Path::GetFileName(path), windowsFolder, path));
         }
         const auto parts = Parts(windowsFolder);
         const auto parent = parts.size() > 1 ? ObjectRegistry::Resolve(game, JoinParts(parts, parts.size() - 1))
@@ -348,7 +356,7 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
                     std::vector<CharacterFile> subFiles;
                     for (const auto& path : ordered(subDir))
                         if (!IsFar(path))
-                            subFiles.push_back(CharacterFile{Path::GetFileName(path), windowsFolder, path, ReadDisk(path)});
+                            subFiles.push_back(DiskFile(Path::GetFileName(path), windowsFolder, path));
                     if (!subFiles.empty()) {
                         sources.push_back(subDir);
                         found.insert(found.end(), std::make_move_iterator(subFiles.begin()),
@@ -439,7 +447,7 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
                 std::vector<CharacterFile> looseFound;
                 for (const auto& path : ordered(dir))
                     if (!IsFar(path))
-                        looseFound.push_back(CharacterFile{Path::GetFileName(path), logicalFolder, path, ReadDisk(path)});
+                        looseFound.push_back(DiskFile(Path::GetFileName(path), logicalFolder, path));
                 if (!looseFound.empty()) {
                     folders.emplace_back(logicalFolder, std::vector<std::string>{dir});
                     append(looseFound);

@@ -1,4 +1,5 @@
 #include "SimsSDL/LiveUI.hpp"
+#include "Base/MemMark.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -138,12 +139,13 @@ LiveUI::LiveUI(const GameContent& content)
       SplashFont(ReadFont(content, "UIGraphics/Fonts/variablesans_18.ffn", Font)),
       PauseFont(ReadPauseFont(content, Strings.PausedText(), MediumFont)),
       pausedBannerTimeoutSeconds_(Strings.PausedTimeoutSeconds()),
-      buy_(content, Font, Strings),
-      build_(content, Font, Strings),
-      catalogPopup_(content),
-      gameplay_(*this),
-      options_(content, Strings, Font, gameplay_.UniversalBackPart({0, 150}).Image),
-      speedControl_(*this) {
+      buy_((Base::MemMark("LiveUI: fonts done, buy begin"), content), Font, Strings),
+      build_((Base::MemMark("LiveUI: buy done, build begin"), content), Font, Strings),
+      catalogPopup_((Base::MemMark("LiveUI: build done, catalog popup begin"), content)),
+      gameplay_((Base::MemMark("LiveUI: popup done, gameplay begin"), *this)),
+      options_((Base::MemMark("LiveUI: gameplay done, options begin"), content), Strings, Font, gameplay_.UniversalBackPart({0, 150}).Image),
+      speedControl_((Base::MemMark("LiveUI: options done, speed control begin"), *this)) {
+    Base::MemMark("LiveUI: speed control done");
     try {
         const auto text = Strings.PausedText();
         if (text.find_first_not_of(" \t\r\n") != std::string::npos) {

@@ -187,6 +187,7 @@ void SimulationBridge::Start(const std::string& game, int house) {
                                                       " is not installed in this profile");
 
             std::ostream output(sink_.get());
+            SimsSimulation::SimulationServer::DefaultVoxelMap = false;  // the C++ renderer has no voxel map pass yet
             auto server = SimsSimulation::SimulationServer::Load(game, session_, profile,
                                                                  static_cast<std::int16_t>(house), output, 1, game);
             server->DirectAnimationSink = [this](const Exported::DirectAnimationFrame& frame) {

@@ -1119,7 +1119,7 @@ std::shared_ptr<const AvatarAnimationClip> RouteExecutor::ResolveWalkAnimation(S
                                                : 0x7BEA0977u;
         if (const auto* found = world.CustomWalkAvatarAnimationTable.Find({templateGuid, standardIndex}))
             return *found;
-        if (world.CustomWalkAvatarAnimationTable.Count() > 0) return nullptr;
+        if (world.CustomWalkAvatarAnimationTable.Any()) return nullptr;
     } else if (personGuid != 0) {
         const auto* customStand = world.CustomWalkAvatarAnimationTable.Find({personGuid, 3});
         const auto startsWith = [](const std::string& name, std::string_view prefix) {

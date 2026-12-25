@@ -39,6 +39,21 @@ std::string Pad(long long value, int width) {
     return text;
 }
 
+// Everything a clip holds, to compare two made separately from the same animation.
+std::string Signature(const AvatarAnimationClip& clip) {
+    std::string out = clip.Name + " " + std::to_string(clip.FrameCount) + " " + std::to_string(clip.StandardDistance) + " " +
+                      std::to_string(clip.DurationMilliseconds) + " " + Vec(clip.StandardOffset()) + " " + Marker(clip.LocomotionMarkerOne) +
+                      " " + Marker(clip.LocomotionMarkerTwo);
+    if (const auto samples = clip.StandardRootMotionSamples())
+        for (const auto& v : *samples) out += " " + Vec(v);
+    for (const auto& e : clip.Events) out += " " + std::to_string(e.TimeMilliseconds) + ":" + std::to_string(e.Value);
+    if (clip.SoundEvents)
+        for (const auto& e : *clip.SoundEvents)
+            out += " " + std::to_string(e.TimeMilliseconds) + e.PackId + "|" + e.Resource + "|" + e.Cue + "|" + e.BoneName +
+                   std::to_string(e.Loop) + std::to_string(e.Stop);
+    return out;
+}
+
 // Prints the table sorted by the same keys as the C# dump.
 template <typename Table, typename KeyText, typename Line>
 void PrintTable(const Table& table, KeyText sortKey, Line line) {
@@ -91,6 +106,41 @@ void DumpAnim(const std::string& game) {
     std::printf("walks %s %s\n", ClipName(male).c_str(), ClipName(female).c_str());
     SimulationWorld world;
     AvatarAnimations::Populate(world, library->Global().get(), game, (userData).string(), registry.get());
+    // SIMS_ANIM_LAZY=1: the live client's tables (filled one object at a time) must answer every Find like the eager ones, and for
+    // keys that are not there, before anything has loaded everything.
+    if (std::getenv("SIMS_ANIM_LAZY")) {
+        SimulationWorld lazy;
+        AvatarAnimations::Populate(lazy, library->Global().get(), game, (userData).string(), registry);
+        std::size_t checked = 0, wrong = 0;
+        const auto compare = [&](const auto& eagerTable, const auto& lazyTable) {
+            for (const auto& pair : eagerTable) {
+                const auto* found = lazyTable.Find(pair.first);
+                checked++;
+                if (!found || Signature(**found) != Signature(*pair.second)) wrong++;
+            }
+        };
+        compare(world.CustomWalkAvatarAnimationTable, lazy.CustomWalkAvatarAnimationTable);
+        compare(world.ObjectAvatarAnimationTable, lazy.ObjectAvatarAnimationTable);
+        const auto compareGlobal = [&](const auto& eagerTable, const auto& lazyTable) {
+            if (eagerTable.Count() != lazyTable.Count()) wrong++;
+            for (const auto& pair : eagerTable) {
+                const auto* found = lazyTable.Find(pair.first);
+                checked++;
+                if (!found || Signature(**found) != Signature(*pair.second)) wrong++;
+            }
+        };
+        compareGlobal(world.AvatarAnimationTable, lazy.AvatarAnimationTable);
+        compareGlobal(world.StandardWalkFallbackAnimationTable, lazy.StandardWalkFallbackAnimationTable);
+        compareGlobal(world.ReachAvatarAnimationTable, lazy.ReachAvatarAnimationTable);
+        // keys that do not exist must stay absent, and Any must agree
+        std::size_t phantom = 0;
+        for (const auto& entry : registry->Entries()) {
+            if (lazy.CustomWalkAvatarAnimationTable.Find({entry->Guid(), 987654})) phantom++;
+            if (lazy.ObjectAvatarAnimationTable.Find({static_cast<int>(entry->Guid()), 129, 987654})) phantom++;
+        }
+        std::fprintf(stderr, "lazy check: %zu keys looked up, %zu wrong, %zu phantom, any %d vs %d\n", checked, wrong, phantom,
+                     static_cast<int>(world.CustomWalkAvatarAnimationTable.Any()), static_cast<int>(lazy.CustomWalkAvatarAnimationTable.Any()));
+    }
     std::printf("tables %d %d %d %d %d\n", static_cast<int>(world.AvatarAnimationTable.Count()),
                 static_cast<int>(world.CustomWalkAvatarAnimationTable.Count()),
                 static_cast<int>(world.StandardWalkFallbackAnimationTable.Count()),

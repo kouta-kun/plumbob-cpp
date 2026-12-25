@@ -83,7 +83,7 @@ ThreadFrameError DescribeFrame(SimulationWorld& world, XObject* item, const Stac
     if (behaviorScope) {
         if (const auto file = behaviorScope->FileFor(frame.TreeId)) {
             if (const auto* chunk = file->Find(Formats::ResourceType::Bhav, static_cast<std::uint16_t>(frame.TreeId)))
-                treeLabel = chunk->Label;
+                treeLabel = chunk->Label.str();
         }
     }
     auto* stackObject = world.ObjectByStackObject(item, frame.StackObject);

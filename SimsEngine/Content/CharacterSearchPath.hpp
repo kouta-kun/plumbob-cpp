@@ -12,19 +12,26 @@
 #include "Base/Collections.hpp"
 #include "Base/Memory.hpp"
 #include "Base/Path.hpp"
+#include "Base/StringPool.hpp"
 #include "Base/Text.hpp"
+#include "SimsEngine/Formats/FarArchive.hpp"
 
 namespace SimsEngine::Content {
 
 class ObjectRegistry;
 
+// A file in the search path: pooled names and a read tag, no closure. `Archive` null means `Source` is a disk path;
+// otherwise the file is the archive entry at `ArchiveOffset` and `Source` reads "archive::entry".
 struct CharacterFile {
-    std::string Name;
-    std::string Folder;
-    std::string Source;
-    std::function<Base::ReadOnlyMemory()> Read;
+    Base::Interned Name;
+    Base::Interned Folder;  // the same few folders name thousands of files
+    Base::Interned Source;
+    std::shared_ptr<Formats::FarArchive> Archive;
+    int ArchiveOffset = 0;
+    int ArchiveSize = 0;
 
     std::string Extension() const { return Base::Path::GetExtension(Name); }
+    Base::ReadOnlyMemory Read() const;
 };
 
 class CharacterSearchPath {
@@ -39,7 +46,7 @@ public:
     const std::vector<CharacterFile>& Files() const { return files_; }
     const std::vector<const CharacterFile*>& Shadowed() const { return shadowed_; }
 
-    const CharacterFile* Find(const std::string& name) const { return byName_.GetValueOrDefault(name); }
+    const CharacterFile* Find(const std::string& name) const { return byName_.GetValueOrDefault(std::string_view(name)); }
     std::vector<const CharacterFile*> OfExtension(const std::string& extension) const;
 
     static Pointer Skins(const std::string& game, const ObjectRegistry* registry = nullptr);
@@ -66,7 +73,8 @@ private:
     static std::optional<std::vector<std::string>> LoadDisabledDownloads(const std::string& game);
     static std::vector<DownloadFolder> DownloadFolders(const ObjectRegistry& registry, bool lastRegisteredFirst);
 
-    Base::Dictionary<std::string, const CharacterFile*, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> byName_;
+    // Keys view the pooled names of files_, which never move or go away.
+    Base::Dictionary<std::string_view, const CharacterFile*, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> byName_;
     std::vector<Folder> folders_;
     std::vector<CharacterFile> files_;
     std::vector<const CharacterFile*> shadowed_;

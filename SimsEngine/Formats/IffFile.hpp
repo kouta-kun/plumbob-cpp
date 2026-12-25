@@ -6,10 +6,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 #include "Base/Memory.hpp"
+#include "Base/StringPool.hpp"
 #include "SimsEngine/Formats/FarArchive.hpp"
 #include "SimsEngine/Formats/ResourceReader.hpp"
 
@@ -53,38 +53,61 @@ inline constexpr ResourceType ResourceType::Fcns = ResourceType::Parse("FCNS");
 inline constexpr ResourceType ResourceType::Fwav = ResourceType::Parse("FWAV");
 inline constexpr ResourceType ResourceType::NativeLifecycleCapability = ResourceType::Parse("NLCF");
 
+// 64 bytes. The label is pooled; what another format parsed and the weak cache of lazily read bytes live in a side
+// record (`extra_`) that exists only for chunks somebody opened.
 class IffChunk {
+    friend class IffFile;
+
 public:
     IffChunk(ResourceType type, std::uint16_t id, std::uint16_t flags, std::string label, int offset,
              Base::ReadOnlyMemory data);
     IffChunk(ResourceType type, std::uint16_t id, std::uint16_t flags, std::string label, int offset,
              std::shared_ptr<const FarArchive> lazyArchive, int lazyOffset, int lazyLength);
+    // The path is pooled (Base::StringPool): every chunk of a file names the same one.
     IffChunk(ResourceType type, std::uint16_t id, std::uint16_t flags, std::string label, int offset,
-             std::string lazyFilePath, int lazyOffset, int lazyLength);
+             const std::string* lazyFilePath, int lazyOffset, int lazyLength);
+    IffChunk(const IffChunk& other);
+    IffChunk(IffChunk&&) noexcept = default;
+    IffChunk& operator=(const IffChunk& other);
+    IffChunk& operator=(IffChunk&&) noexcept = default;
+    ~IffChunk() = default;
 
     ResourceType Type;
     std::uint16_t Id = 0;
     std::uint16_t Flags = 0;
-    std::string Label;
+    Base::Interned Label;
     int Offset = 0;
 
     Base::ReadOnlyMemory Data() const;
+    bool OwnsBytes() const { return source_ == Source::Memory; }  // diagnostics: the body is held in memory, not read on demand
+    int BodyLength() const { return length_; }
     void SetData(Base::ReadOnlyMemory value);  // `with { Data = value }`
 
     // What another format parsed from this chunk (a ConditionalWeakTable keyed by the chunk in the C#).
     // Guard it with the parser's own lock.
-    mutable std::shared_ptr<void> Parsed;
+    std::shared_ptr<void>& Parsed() const;
 
     friend bool operator==(const IffChunk& a, const IffChunk& b);
     std::string ToString() const;
 
 private:
-    Base::ReadOnlyMemory data_;
-    std::shared_ptr<const FarArchive> lazyArchive_;
-    std::optional<std::string> lazyFilePath_;
-    int lazyOffset_ = 0;
-    int lazyLength_ = 0;
-    mutable std::weak_ptr<const Base::Bytes> weakData_;
+    struct Extra {
+        std::shared_ptr<void> parsed;
+        std::weak_ptr<const Base::Bytes> weakData;
+        std::shared_ptr<const Base::Bytes> pinnedData;  // see keep_
+    };
+    enum class Source : std::uint8_t { Memory, Archive, File };
+    Extra& EnsureExtra() const;
+
+    Source source_ = Source::Memory;
+    // Read on demand but then held as long as the chunk (the small chunks of a FAR archive): callers take
+    // `chunk.Data().Span()` of a temporary, so those bytes must not go when the temporary does.
+    bool keep_ = false;
+    int start_ = 0;   // Memory: start in the owner; Archive/File: offset of the body
+    int length_ = 0;
+    std::shared_ptr<const void> owner_;       // Memory: the Bytes; Archive: the FarArchive
+    const std::string* filePath_ = nullptr;   // File
+    mutable std::unique_ptr<Extra> extra_;
 };
 
 class IffFile {
@@ -129,7 +152,8 @@ private:
                                              const std::shared_ptr<const FarArchive>& lazyArchive,
                                              const std::optional<std::string>& lazyFilePath, int archiveEntryOffset,
                                              const std::string& source);
-    static bool ShouldKeepLazy(ResourceType type, int bodyLength);
+    static bool ReadByScan(ResourceType type);
+    static bool ShouldKeepLazy(ResourceType type, int bodyLength);  // false: the body must outlive each read
     IffFile Rebuild(const std::vector<IffChunk>& chunks) const;
     void BuildIndex();
 
@@ -140,7 +164,8 @@ private:
     mutable Base::ReadOnlyMemory bytes_;
     std::string source_;
     std::vector<IffChunk> chunks_;
-    std::unordered_map<std::uint64_t, std::size_t> chunksByTypeAndId_;
+    // Positions in chunks_, sorted by (type, id); of two chunks with one key only the first is listed.
+    std::vector<std::uint32_t> chunksByTypeAndId_;
 };
 
 }  // namespace SimsEngine::Formats

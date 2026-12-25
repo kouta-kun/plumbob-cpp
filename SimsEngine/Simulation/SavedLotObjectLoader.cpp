@@ -351,7 +351,7 @@ XObject* SavedLotObjectLoader::CreateInstance(SimulationWorld& world, std::uint3
         type.ObjectType = static_cast<std::int16_t>(entry->Definition[ObjdField::Type]);
         type.Name = entry->Definition[ObjdField::MasterId] == 0 ||
                             entry->Definition[ObjdField::SubIndex] == UINT16_MAX
-                        ? entry->Chunk->Label
+                        ? entry->Chunk->Label.str()
                         : std::string();
         type.Field0x8C = static_cast<int>(
             static_cast<std::uint32_t>(ElementAtOrDefault(entry->Definition.Fields(), 70)) |

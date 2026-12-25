@@ -173,9 +173,14 @@ bool InMemorySessionAssets::IsInMemoryPath(const std::string& path) {
 }
 
 void InMemorySessionAssets::StoreFile(const std::string& path, Bytes bytes) {
+    StoreFile(path, std::make_shared<const Bytes>(std::move(bytes)));
+}
+
+void InMemorySessionAssets::StoreFile(const std::string& path, BytesPtr bytes) {
     if (path.empty()) throw Base::ArgumentException("path");
+    if (!bytes) throw Base::ArgumentNullException("bytes");
     auto entry = std::make_shared<Entry>();
-    entry->BytesValue = std::make_shared<const Bytes>(std::move(bytes));
+    entry->BytesValue = std::move(bytes);
     std::lock_guard guard(TableLock);
     Files[CanonicalizeLocked(path)] = std::move(entry);
 }
@@ -246,6 +251,18 @@ void InMemorySessionAssets::DeleteDirectory(const std::string& directory) {
     std::lock_guard guard(TableLock);
     const std::string prefix = NormalizeDirectoryPrefixLocked(directory);
     std::erase_if(Files, [&](const auto& item) { return IsUnderRoot(item.first, prefix); });
+}
+
+InMemorySessionAssets::Totals InMemorySessionAssets::AllTotals() {
+    std::lock_guard guard(TableLock);
+    Totals t;
+    for (const auto& [key, entry] : Files) {
+        std::lock_guard entryGuard(entry->Lock);
+        t.Entries++;
+        if (entry->BytesValue) t.Bytes += static_cast<long long>(entry->BytesValue->size());
+        if (entry->Payload) t.Payloads++;
+    }
+    return t;
 }
 
 long long InMemorySessionAssets::TotalBytesUnder(const std::string& directory) {

@@ -33,7 +33,7 @@ void SceneExporter::WriteGhostAssetFiles(const std::string& directory, Kept& kep
     for (const auto& [name, bytes] : files) {
         const std::string target = Base::Path::Combine(directory, name);
         if (!kept.Written.Add(name) && (inMemory ? InMemorySessionAssets::ContainsFile(target) : Base::FileExists(target))) continue;
-        if (inMemory) InMemorySessionAssets::StoreFile(target, *bytes);
+        if (inMemory) InMemorySessionAssets::StoreFile(target, bytes);
         else Base::WriteAllBytes(target, *bytes);
     }
 }

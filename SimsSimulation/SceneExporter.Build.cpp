@@ -31,6 +31,7 @@
 #include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "Base/Culture.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
+#include "Base/MemMark.hpp"
 #include "SimsEngine/Simulation/FanSeasons.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
 #include "SimsSimulation/BitmapCodec.hpp"
@@ -318,6 +319,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     auto lapWatch = std::chrono::steady_clock::now();
     std::string lapText;
     const auto Lap = [&](const std::string& name) {
+        Base::MemMark(("export: " + name).c_str());
         if (!ProfileEnabled) return;
         const auto now = std::chrono::steady_clock::now();
         lapText += " " + name + "=" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - lapWatch).count());
@@ -4133,7 +4135,7 @@ SceneExporter::BuildResult SceneExporter::Build(
         for (const auto& [name, bytes] : files) {
             const std::string target = Base::Path::Combine(directory, name);
             if (!kept.Written.Add(name) && (!animatingInMemory || InMemorySessionAssets::ContainsFile(target))) continue;
-            if (animatingInMemory) InMemorySessionAssets::StoreFile(target, *bytes);
+            if (animatingInMemory) InMemorySessionAssets::StoreFile(target, bytes);
             else Base::WriteAllBytes(target, *bytes);
         }
         const float dx = kept.ShiftX;
@@ -4577,7 +4579,7 @@ SceneExporter::BuildResult SceneExporter::Build(
         for (const auto& [name, bytes] : files) {
             const std::string target = Base::Path::Combine(directory, name);
             if (previousWritten != nullptr && previousWritten->Contains(name) && InMemorySessionAssets::ContainsFile(target)) continue;
-            InMemorySessionAssets::StoreFile(target, *bytes);
+            InMemorySessionAssets::StoreFile(target, bytes);
         }
     } else {
         // The C# writes these with Parallel.ForEach; the files are independent, so the order does not matter.

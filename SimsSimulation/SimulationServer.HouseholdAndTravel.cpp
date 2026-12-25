@@ -535,7 +535,7 @@ void SimulationServer::UpdatePreSaveState(World& current, const FilePointer& cur
             const auto famiType = ResourceType::Parse("FAMI");
             const auto* existing = neighborhood->Find(famiType, familyChunkId);
             const auto chunkFlags = existing != nullptr ? existing->Flags : static_cast<std::uint16_t>(0);
-            const auto label = existing != nullptr ? existing->Label : std::string();
+            const auto label = existing != nullptr ? existing->Label.str() : std::string();
             neighborhood = std::make_shared<IffFile>(neighborhood->WithAddedOrReplacedChunk(
                 famiType, familyChunkId, updatedFamily.Write(familyChunkId), chunkFlags, label));
         }

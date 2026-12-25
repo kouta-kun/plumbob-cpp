@@ -3,6 +3,10 @@
 // partial class SimulationWorld: SimulationWorld.cs, World.cs, World.*.cs, PictureInPicture.cs and
 // SavedLotSerialization.cs.
 
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+#include <functional>
 #include <set>
 #include <span>
 
@@ -133,6 +137,87 @@ struct SimulationKeyHash {
     std::size_t operator()(const RelationshipPairKey& k) const {
         return Mix(static_cast<std::size_t>(k.SourceNeighborId), static_cast<std::size_t>(k.TargetNeighborId));
     }
+};
+
+// A table of animation clips that can fill itself one object at a time. The per-object tables (custom walks, object animations) hold
+// a clip for every name in a string table of every object file: about 16 MB for the base game, and a lot only uses a few objects.
+// `Find` loads the group (all keys of one object guid) the first time it is asked for. `Count`, iteration and `Any` are for diagnostics
+// and the pet walk check: iteration and `Count` load everything. The pointers `Find` returns stay valid until `Count` or iteration.
+template <typename Key>
+class LazyClipTable {
+public:
+    using ClipPtr = std::shared_ptr<const AvatarAnimationClip>;
+    using Add = std::function<void(const Key&, ClipPtr)>;
+    struct Source {
+        std::function<void(std::uint32_t group, const Add&)> LoadGroup;
+        std::function<void(const Add&)> LoadAll;  // every group, in the order the eager version added them
+        std::function<bool()> Any;                // is there at least one key (null: ask LoadAll)
+    };
+
+    void Set(const Key& key, ClipPtr clip) { eager_.Set(key, std::move(clip)); }
+    void SetSource(Source source) {
+        std::lock_guard guard(lock_);
+        source_ = std::move(source);
+        lazy_.clear();
+        loaded_.clear();
+        allLoaded_ = false;
+    }
+
+    const ClipPtr* Find(const Key& key) const {
+        if (const auto* hit = eager_.Find(key)) return hit;
+        std::lock_guard guard(lock_);
+        if (!source_.LoadGroup || allLoaded_) return nullptr;
+        const auto group = GroupOf(key);
+        if (loaded_.insert(group).second)
+            source_.LoadGroup(group, [&](const Key& k, ClipPtr clip) { lazy_[k] = std::move(clip); });
+        const auto found = lazy_.find(key);
+        return found == lazy_.end() ? nullptr : &found->second;
+    }
+
+    bool Any() const {
+        if (eager_.Count() > 0) return true;
+        std::lock_guard guard(lock_);
+        if (allLoaded_ || !source_.LoadAll) return !lazy_.empty();
+        if (!anyKnown_) {
+            if (source_.Any) {
+                any_ = source_.Any();
+            } else {
+                any_ = false;
+                source_.LoadAll([&](const Key&, ClipPtr) { any_ = true; });
+            }
+            anyKnown_ = true;
+        }
+        return any_ || !lazy_.empty();
+    }
+
+    std::size_t Count() const {
+        LoadEverything();
+        return eager_.Count();
+    }
+    auto begin() const {
+        LoadEverything();
+        return eager_.begin();
+    }
+    auto end() const { return eager_.end(); }
+
+private:
+    static std::uint32_t GroupOf(const CustomWalkAnimationKey& key) { return key.ObjectGuid; }
+    static std::uint32_t GroupOf(const ObjectAnimationKey& key) { return static_cast<std::uint32_t>(key.ObjectKey); }
+
+    void LoadEverything() const {
+        std::lock_guard guard(lock_);
+        if (allLoaded_ || !source_.LoadAll) return;
+        source_.LoadAll([&](const Key& k, ClipPtr clip) { eager_.Set(k, std::move(clip)); });
+        lazy_.clear();
+        allLoaded_ = true;
+    }
+
+    mutable Base::Dictionary<Key, ClipPtr, SimulationKeyHash> eager_;
+    mutable std::unordered_map<Key, ClipPtr, SimulationKeyHash> lazy_;
+    mutable std::unordered_set<std::uint32_t> loaded_;
+    mutable std::mutex lock_;
+    mutable bool allLoaded_ = false, anyKnown_ = false, any_ = false;
+    Source source_;
 };
 
 class SimulationWorld {
@@ -475,9 +560,9 @@ public:
     std::shared_ptr<std::vector<std::int16_t>> CheckTreeAds = std::make_shared<std::vector<std::int16_t>>();
     std::vector<StateClassEntry> StateClasses;
     Base::Dictionary<AvatarAnimationKey, ClipPointer, SimulationKeyHash> AvatarAnimationTable;
-    Base::Dictionary<CustomWalkAnimationKey, ClipPointer, SimulationKeyHash> CustomWalkAvatarAnimationTable;
+    LazyClipTable<CustomWalkAnimationKey> CustomWalkAvatarAnimationTable;
     Base::Dictionary<StandardWalkAnimationKey, ClipPointer, SimulationKeyHash> StandardWalkFallbackAnimationTable;
-    Base::Dictionary<ObjectAnimationKey, ClipPointer, SimulationKeyHash> ObjectAvatarAnimationTable;
+    LazyClipTable<ObjectAnimationKey> ObjectAvatarAnimationTable;
     std::function<void(std::int16_t, const AvatarAnimationSoundEvent&)> AnimationSound;
     bool AvatarAnimationRootOnly = false;
     ByShort<std::shared_ptr<InteractionScopeTable>> InteractionScopes;

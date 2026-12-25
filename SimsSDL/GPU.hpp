@@ -76,7 +76,11 @@ public:
                std::shared_ptr<GPUDevice> device, std::uint32_t numLevels, SDL_GPUSampleCount sampleCount)
         : Handle(handle), Width(width), Height(height), Format(format), NumLevels(numLevels), SampleCount(sampleCount),
           device_(std::move(device)) {}
-    ~GPUTexture() { SDL_ReleaseGPUTexture(device_->Handle, Handle); }
+    // The GL1 backend (GL1.hpp): Handle is this object, and GLName the texture (0 for a render target or a depth map).
+    GPUTexture(int width, int height, SDL_GPUTextureFormat format, std::uint32_t glName, std::size_t bytes)
+        : Handle(reinterpret_cast<SDL_GPUTexture*>(this)), Width(width), Height(height), Format(format), NumLevels(1),
+          SampleCount(SDL_GPU_SAMPLECOUNT_1), GLName(glName), Bytes(bytes) {}
+    ~GPUTexture();
     GPUTexture(const GPUTexture&) = delete;
     GPUTexture& operator=(const GPUTexture&) = delete;
 
@@ -85,6 +89,11 @@ public:
     const SDL_GPUTextureFormat Format;
     const std::uint32_t NumLevels;
     const SDL_GPUSampleCount SampleCount;
+    std::uint32_t GLName = 0;
+    std::size_t Bytes = 0;
+    mutable std::uint8_t GLParams = 0xFF;  // GL1: the sampler state last set on the texture
+    // GL1: the alpha of a colour texture, or the values of a depth map, kept for writing sprite depth.
+    std::vector<std::uint8_t> Mask;
 
 private:
     std::shared_ptr<GPUDevice> device_;
@@ -94,13 +103,16 @@ class GPUBuffer {
 public:
     GPUBuffer(SDL_GPUBuffer* handle, int count, std::shared_ptr<GPUDevice> device, std::size_t byteSize)
         : Handle(handle), Count(count), ByteSize(byteSize), device_(std::move(device)) {}
-    ~GPUBuffer() { SDL_ReleaseGPUBuffer(device_->Handle, Handle); }
+    // The GL1 backend: the vertices stay in memory, and Handle is this object.
+    GPUBuffer(int count, std::size_t byteSize);
+    ~GPUBuffer();
     GPUBuffer(const GPUBuffer&) = delete;
     GPUBuffer& operator=(const GPUBuffer&) = delete;
 
     SDL_GPUBuffer* const Handle;
     const int Count;
     const std::size_t ByteSize;
+    std::vector<std::byte> Cpu;  // GL1 only
 
 private:
     std::shared_ptr<GPUDevice> device_;
@@ -140,13 +152,15 @@ public:
         const Base::Bytes* Pixels = nullptr;
     };
 
-    explicit GPUContext(const std::string& preferredDriver = {});
+    // gl1: no SDL_GPU device; textures go to OpenGL 1.1 and the vertex buffers stay in memory (GL1.hpp).
+    explicit GPUContext(const std::string& preferredDriver = {}, bool gl1 = false);
     ~GPUContext();
     GPUContext(const GPUContext&) = delete;
     GPUContext& operator=(const GPUContext&) = delete;
 
-    SDL_GPUDevice* Device() const { return device_->Handle; }
-    std::string DriverName() const { return SDL_GetGPUDeviceDriver(Device()); }
+    SDL_GPUDevice* Device() const { return device_ ? device_->Handle : nullptr; }
+    bool IsGL1() const { return gl1_; }
+    std::string DriverName() const { return gl1_ ? "gl1" : SDL_GetGPUDeviceDriver(Device()); }
     SDL_GPUSampleCount PreferredSampleCount = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUSampler* Sampler = nullptr;
     SDL_GPUSampler* RoofSampler = nullptr;
@@ -203,6 +217,7 @@ private:
     void Upload(const std::vector<std::span<const std::byte>>& chunks,
                 const std::function<void(SDL_GPUCopyPass*, SDL_GPUTransferBuffer*, const std::vector<std::uint32_t>&)>& encode);
 
+    bool gl1_ = false;
     std::shared_ptr<GPUDevice> device_;
     std::unordered_map<std::string, SDL_GPUShader*> shaders_;
     std::map<std::tuple<Program, DepthMode, int>, SDL_GPUGraphicsPipeline*> pipelines_;

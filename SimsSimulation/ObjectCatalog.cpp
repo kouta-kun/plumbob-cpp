@@ -221,7 +221,7 @@ std::optional<ObjectCatalogEntry> ObjectCatalog::TryGetEntry(const Entry& source
                               source->Guid(),
                               categories,
                               definition[ObjdField::Price],
-                              catName ? *catName : source->Chunk->Label,
+                              catName ? *catName : source->Chunk->Label.str(),
                               catDesc.value_or(""),
                               buildTool ? 0 : definition[ObjdField::RoomSort],
                               definition[ObjdField::FunctionSubsort],
@@ -238,7 +238,7 @@ Json ObjectCatalog::All(const ObjectRegistry& registry, std::uint8_t language) {
     Json array = Json::Array();
     for (const auto& item : items)
         array.Add(Json::Object({{"guid", item.Guid},
-                                {"name", item.Source->Chunk->Label},
+                                {"name", item.Source->Chunk->Label.str()},
                                 {"catalogName", item.Name},
                                 {"price", item.Price},
                                 {"category", std::countr_zero(static_cast<std::uint32_t>(item.Categories))},

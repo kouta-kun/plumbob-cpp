@@ -108,11 +108,18 @@ HitAudioRuntime::HitAudioRuntime(std::string directory, std::string profile, std
     } catch (const std::exception&) {
     }
     LoadPersistedVolumes();
-    if (!soundBank_.IsMock()) {
-        hitVm_ = soundBank_.CreateVm([this](int objId, int fieldId) { return GetSourceDataField(objId, fieldId); });
-        hitVm_->ThreadStarted = [this](HitVm::TrackThread& child, HitVm::TrackThread* parent) { OnHitThreadStarted(child, parent); };
-        hitVm_->ThreadKilled = [this](int threadId) { OnHitThreadKilled(threadId); };
-    }
+}
+
+// The VM copies the sound bank's tracks and patches, so making it builds the bank's indexes (about 25 MB for the base
+// game). It is made by the first sound that needs a track, and takes on the state the runtime has by then.
+void HitAudioRuntime::EnsureHitVm() {
+    if (hitVm_ || soundBank_.IsMock()) return;
+    hitVm_ = soundBank_.CreateVm([this](int objId, int fieldId) { return GetSourceDataField(objId, fieldId); });
+    hitVm_->ThreadStarted = [this](HitVm::TrackThread& child, HitVm::TrackThread* parent) { OnHitThreadStarted(child, parent); };
+    hitVm_->ThreadKilled = [this](int threadId) { OnHitThreadKilled(threadId); };
+    hitVm_->SetGlobalRegister(HitReg::SimSpeed, simulationSpeed_);
+    hitVm_->IsPaused = paused_;
+    if (seed_) hitVm_->Reseed(*seed_);
 }
 
 HitAudioRuntime::~HitAudioRuntime() = default;
@@ -251,7 +258,7 @@ bool HitAudioRuntime::Play(const std::string& name, std::optional<int> ownerID) 
         StartAmbience(name, ownerID.value_or(NeighborhoodOwnerID)))
         return true;
 
-    if (!soundBank_.IsMock() && hitVm_ && !soundBank_.GetMusicMode(name) && !Is(name, "play_piano") && !Is(name, "piano_play")) {
+    if (!soundBank_.IsMock() && !soundBank_.GetMusicMode(name) && !Is(name, "play_piano") && !Is(name, "piano_play")) {
         if (const auto* hotTrack = soundBank_.GetTrackForEvent(name)) {
             const int argOwner = ownerID.value_or(0);
             const int checkOwner = ownerID && *ownerID < 0       ? *ownerID
@@ -358,7 +365,7 @@ bool HitAudioRuntime::PlayForSimulationObject(const std::string& name, std::int1
         }
     }
 
-    if (!soundBank_.IsMock() && hitVm_ && !soundBank_.GetMusicMode(name) && !Is(name, "play_piano") && !Is(name, "piano_play")) {
+    if (!soundBank_.IsMock() && !soundBank_.GetMusicMode(name) && !Is(name, "play_piano") && !Is(name, "piano_play")) {
         if (const auto* hotTrack = soundBank_.GetTrackForEvent(name)) {
             const bool trackPositional = isVox || hotTrack->IsPositionalObjectTrack;
             if (trackPositional && ownerID <= 0) return false;
@@ -796,6 +803,7 @@ bool HitAudioRuntime::HandleSpecialControlEventLocked(const std::string& name, s
 
 bool HitAudioRuntime::StartHitTrackLocked(const HotTrackDef& track, const std::string& eventName, int arg1, int ownerId,
                                           bool spatial, bool zoom, std::optional<char> voiceTypeOverride, bool fromSimulation) {
+    EnsureHitVm();
     if (!hitVm_) return false;
     const auto beforeSeq = sequence_;
     const auto thread = hitVm_->StartTrack(track, arg1, 0, 0, 0, eventName, false, ownerId);

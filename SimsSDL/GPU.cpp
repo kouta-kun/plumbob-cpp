@@ -1,5 +1,7 @@
 #include "SimsSDL/GPU.hpp"
 
+#include "SimsSDL/GL1.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -33,6 +35,37 @@ SDL_GPUCopyPass* BeginCopy(SDL_GPUCommandBuffer* command) {
 
 }  // namespace
 
+GPUTexture::~GPUTexture() {
+    if (device_) {
+        SDL_ReleaseGPUTexture(device_->Handle, Handle);
+        return;
+    }
+    auto& stats = GL1::GetStats();
+    if (GLName) {
+        GL1::DeleteTexture(GLName);
+        stats.Textures--;
+        stats.TextureBytes -= Bytes;
+    }
+}
+
+GPUBuffer::GPUBuffer(int count, std::size_t byteSize)
+    : Handle(reinterpret_cast<SDL_GPUBuffer*>(this)), Count(count), ByteSize(byteSize), Cpu(byteSize) {
+    auto& stats = GL1::GetStats();
+    stats.Buffers++;
+    stats.BufferBytes += byteSize;
+    stats.PeakBufferBytes = std::max(stats.PeakBufferBytes, stats.BufferBytes);
+}
+
+GPUBuffer::~GPUBuffer() {
+    if (device_) {
+        SDL_ReleaseGPUBuffer(device_->Handle, Handle);
+        return;
+    }
+    auto& stats = GL1::GetStats();
+    stats.Buffers--;
+    stats.BufferBytes -= ByteSize;
+}
+
 GPUContext::Layout GPUContext::ProgramLayout(Program program) {
     const auto vertex = [](const char* name) { return ShaderSpec{name, SDL_GPU_SHADERSTAGE_VERTEX}; };
     const auto fragment = [](const char* name) { return ShaderSpec{name, SDL_GPU_SHADERSTAGE_FRAGMENT}; };
@@ -61,7 +94,16 @@ GPUContext::Layout GPUContext::ProgramLayout(Program program) {
     throw Base::ArgumentOutOfRangeException("program");
 }
 
-GPUContext::GPUContext(const std::string& preferredDriver) {
+GPUContext::GPUContext(const std::string& preferredDriver, bool gl1) : gl1_(gl1) {
+    if (gl1_) {
+        GL1::SetActive(true);
+        Sampler = GL1::SamplerHandle(true, false);
+        RoofSampler = GL1::SamplerHandle(true, true);
+        AnisoSampler = Sampler;
+        PixelSampler = GL1::SamplerHandle(false, false);
+        PixelRepeatSampler = GL1::SamplerHandle(false, true);
+        return;
+    }
     std::string driver = preferredDriver;
     if (const auto* env = std::getenv("SIMS_GPU_DRIVER"); driver.empty() && env) driver = env;
     auto* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, driver.empty() ? nullptr : driver.c_str());
@@ -86,6 +128,10 @@ GPUContext::GPUContext(const std::string& preferredDriver) {
 }
 
 GPUContext::~GPUContext() {
+    if (gl1_) {
+        GL1::SetActive(false);
+        return;
+    }
     auto* device = Device();
     SDL_WaitForGPUIdle(device);
     for (const auto& [key, pipeline] : pipelines_) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
@@ -147,6 +193,7 @@ SDL_GPUShader* GPUContext::Shader(const ShaderSpec& spec) {
 }
 
 SDL_GPUGraphicsPipeline* GPUContext::Pipeline(Program program, DepthMode depth, SDL_GPUSampleCount sampleCount) {
+    if (gl1_) return GL1::PipelineHandle(program, depth);
     const auto key = std::make_tuple(program, depth, static_cast<int>(sampleCount));
     if (const auto found = pipelines_.find(key); found != pipelines_.end()) return found->second;
 
@@ -217,6 +264,9 @@ std::uint32_t GPUContext::CalcMipLevels(int width, int height) {
 
 GPUTexturePtr GPUContext::MakeTexture(int width, int height, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage,
                                       std::uint32_t numLevels, SDL_GPUSampleCount sampleCount) {
+    if (gl1_) {  // a render target: the window's framebuffer
+        return std::make_shared<GPUTexture>(width, height, format, 0u, std::size_t{0});
+    }
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = format;
@@ -232,6 +282,7 @@ GPUTexturePtr GPUContext::MakeTexture(int width, int height, SDL_GPUTextureForma
 }
 
 GPUBufferPtr GPUContext::MakeBuffer(int count, std::size_t byteSize) {
+    if (gl1_) return std::make_shared<GPUBuffer>(count, byteSize);
     SDL_GPUBufferCreateInfo info{};
     info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
     info.size = static_cast<Uint32>(byteSize);
@@ -281,6 +332,10 @@ void GPUContext::Upload(
 
 void GPUContext::UploadBufferBytes(const GPUBuffer& target, std::span<const std::byte> bytes, bool cycle) {
     if (bytes.empty()) return;
+    if (gl1_) {
+        std::memcpy(const_cast<GPUBuffer&>(target).Cpu.data(), bytes.data(), std::min(bytes.size(), target.Cpu.size()));
+        return;
+    }
     Upload({bytes}, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* transfer, const std::vector<std::uint32_t>&) {
         const SDL_GPUTransferBufferLocation source{transfer, 0};
         const SDL_GPUBufferRegion region{target.Handle, 0, static_cast<Uint32>(bytes.size())};
@@ -289,6 +344,11 @@ void GPUContext::UploadBufferBytes(const GPUBuffer& target, std::span<const std:
 }
 
 GPUTexturePtr GPUContext::UploadDataTexture(int width, int height, std::span<const std::uint8_t> pixels) {
+    if (gl1_) {
+        const auto name = GL1::CreateTexture(width, height, pixels.data());
+        return std::make_shared<GPUTexture>(width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, name,
+                                            static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+    }
     auto texture = MakeTexture(width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
     Upload({std::as_bytes(pixels)}, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* transfer,
                                         const std::vector<std::uint32_t>& offsets) {
@@ -308,6 +368,27 @@ std::vector<GPUTexturePtr> GPUContext::UploadTextures(const std::vector<Image>& 
                                                       const std::vector<bool>& mipmapped) {
     std::vector<GPUTexturePtr> result;
     result.reserve(images.size());
+    if (gl1_) {  // first level only: the fixed-function path samples without mipmaps
+        for (const auto& image : images) {
+            if (image.Depth8) {
+                auto& stats = GL1::GetStats();
+                stats.DepthMaps++;
+                stats.DepthMapBytes += static_cast<std::uint64_t>(image.Width) * static_cast<std::uint64_t>(image.Height);
+                result.push_back(std::make_shared<GPUTexture>(image.Width, image.Height, SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+                                                              0u, std::size_t{0}));
+                result.back()->Mask = *image.Pixels;
+                continue;
+            }
+            const auto name = GL1::CreateTexture(image.Width, image.Height, image.Pixels->data());
+            result.push_back(std::make_shared<GPUTexture>(
+                image.Width, image.Height, ColorFormat, name,
+                static_cast<std::size_t>(image.Width) * static_cast<std::size_t>(image.Height) * 4));
+            auto& mask = result.back()->Mask;
+            mask.resize(static_cast<std::size_t>(image.Width) * static_cast<std::size_t>(image.Height));
+            for (std::size_t i = 0; i < mask.size(); i++) mask[i] = (*image.Pixels)[i * 4 + 3];
+        }
+        return result;
+    }
 
     struct Slice {
         std::size_t Texture;
@@ -374,6 +455,10 @@ std::vector<GPUTexturePtr> GPUContext::UploadTextures(const std::vector<Image>& 
 }
 
 void GPUContext::BatchingUploads(const std::function<void()>& body, SDL_GPUCommandBuffer* command) {
+    if (gl1_) {
+        body();
+        return;
+    }
     if (batchCommand_) {
         body();
         return;
@@ -397,6 +482,7 @@ void GPUContext::BatchingUploads(const std::function<void()>& body, SDL_GPUComma
 }
 
 Base::Bytes GPUContext::ReadPixels(const GPUTexture& texture) {
+    if (gl1_) return GL1::ReadFramebuffer(texture.Width, texture.Height);
     const auto size = static_cast<std::size_t>(texture.Width) * static_cast<std::size_t>(texture.Height) * 4;
     if (size == 0) return {};
     auto* device = Device();

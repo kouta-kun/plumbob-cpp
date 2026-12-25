@@ -1,4 +1,5 @@
 #include "SimsSimulation/SimulationServer.hpp"
+#include "Base/MemMark.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -623,7 +624,9 @@ std::unique_ptr<SimulationServer> SimulationServer::Load(const std::string& game
         options.LotKey = house;
         options.UserDataPath = userData;
         options.ActiveFamilyChunkId = redirectedFamilyChunkId;
+        Base::MemMark("server load: bootstrap begin");
         auto setup = std::make_unique<WorldBootstrap>(WorldBootstrap::Load(game, path, options));
+        Base::MemMark("server load: bootstrap end");
         HydrateTypeAttributesFromNeighborhood(*setup->World, setup->Lot, setup->Neighborhood);
         if (!setup->ActiveFamilyChunkId && !WorldBootstrap::HasResidentHouseholdSim(*setup->World)) {
             (*setup->World)[SimulationGlobal::SimlessBuildMode] = 1;
@@ -730,6 +733,7 @@ Json SimulationServer::HelloMessage() const {
 }
 
 void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
+    Base::MemMark("server run: hello");
     Write(HelloMessage());
     const auto start = std::chrono::steady_clock::now();
     const auto since = [](std::chrono::steady_clock::time_point from) {

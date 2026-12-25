@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "SimsSDL/LotRenderer.hpp"
+#include "Base/MemMark.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -10,6 +11,7 @@
 
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/Core/GeometryAndJsonPrimitives.hpp"
+#include "SimsSDL/GL1Macros.hpp"  // after every other include
 
 namespace SimsSDL {
 
@@ -51,8 +53,10 @@ void LotRenderer::UploadOverlay() {
             mipmapped.push_back(texture->Width() > 1 && texture->Height() > 1);
         }
         const auto uploaded = GPU.UploadTextures(images, mipmapped);
-        for (std::size_t i = 0; i < uploads.size(); i++)
+        for (std::size_t i = 0; i < uploads.size(); i++) {
             uiTextures_[uploads[i].get()] = {uploads[i], uploads[i]->Version(), uploaded[i], frame};
+            uploads[i]->ReleasePixels();  // the GPU holds it now
+        }
     }
 
     if (!uploads.empty() || (frame & 15) == 0) EvictIdleUiTextures();
@@ -64,8 +68,16 @@ void LotRenderer::EvictIdleUiTextures() {
     constexpr std::size_t MaxIdle = 96;
     const long long frame = uiOverlayFrame_;
     std::vector<std::pair<long long, const UITexture*>> idle;
-    for (const auto& [key, entry] : uiTextures_)
-        if (entry.LastUsed != frame) idle.emplace_back(entry.LastUsed, key);
+    // A texture without CPU pixels cannot come back from the cache, so it goes only when nothing else holds it.
+    std::vector<const UITexture*> orphans;
+    for (const auto& [key, entry] : uiTextures_) {
+        if (entry.Source->PixelsReleased()) {
+            if (entry.LastUsed != frame && entry.Source.use_count() == 1) orphans.push_back(key);
+        } else if (entry.LastUsed != frame) {
+            idle.emplace_back(entry.LastUsed, key);
+        }
+    }
+    for (const auto* key : orphans) uiTextures_.erase(key);
     if (idle.size() > MaxIdle)
         std::sort(idle.begin(), idle.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     const std::size_t excess = idle.size() > MaxIdle ? idle.size() - MaxIdle : 0;
@@ -162,7 +174,9 @@ std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene:
 }
 
 void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
+    Base::MemMark("LoadScene begin");
     auto [scene, pixelRoot] = LotScene::LoadMetadataWithRoot(path);
+    Base::MemMark("LoadScene metadata loaded");
     if (pixelRoot != sceneRoot_) {
         textureCache_.clear();
         maskCache_.clear();
@@ -171,6 +185,7 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
 
     GPU.BatchingUploads([&] {
         sceneTextures_ = LoadTextures(scene.Textures, nullptr);
+        Base::MemMark("LoadScene textures loaded");
         // A turned camera keeps the same part of the lot in view.
         if (scene_ && scene_->House == scene.House && scene_->Camera() != scene.Camera() && scene_->LotWidth &&
             scene_->LotHeight && scene_->OriginX && scene_->OriginY && scene.LotWidth && scene.LotHeight &&
@@ -222,6 +237,22 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
 
         UpdateDrawLists();
     });
+    Base::MemMark("LoadScene end");
+    if (std::getenv("SIMS_MEM_TRACE")) {
+        std::size_t verts = 0;
+        if (scene_->Meshes) for (const auto& m : *scene_->Meshes) verts += m.Vertices.size();
+        std::size_t scenerySprites = 0;
+        if (scene_->Scenery) for (const auto& v : *scene_->Scenery) scenerySprites += v.size();
+        std::fprintf(stderr, "MEMMARK scenery sprites %zu (%.1f MB), terrain %zu, placement %zu, overhead %.1f MB, voxel %.1f MB, roofStories %zu, diagonals %zu, editable %zu\n",
+                     scenerySprites, static_cast<double>(scenerySprites * sizeof(LotScene::Sprite)) / 1048576.0,
+                     scene_->TerrainVertices ? scene_->TerrainVertices->size() : 0, scene_->PlacementVertices ? scene_->PlacementVertices->size() : 0,
+                     scene_->OverheadMap ? static_cast<double>(scene_->OverheadMap->Pixels.size()) / 1048576.0 : 0.0,
+                     scene_->VoxelMap ? static_cast<double>(scene_->VoxelMap->Pixels.size()) / 1048576.0 : 0.0,
+                     scene_->RoofStories ? scene_->RoofStories->size() : 0, scene_->FloorDiagonals ? scene_->FloorDiagonals->size() : 0,
+                     scene_->TerrainEditable ? scene_->TerrainEditable->size() : 0);
+        std::fprintf(stderr, "MEMMARK counts: %zu textures, %zu sprites, %zu meshes (%zu vertices), scenery %zu\n", scene_->Textures.size(),
+                     scene_->Sprites.size(), scene_->Meshes ? scene_->Meshes->size() : 0, verts, scene_->Scenery ? scene_->Scenery->size() : 0);
+    }
 }
 
 void LotRenderer::UpdateDrawLists() {
@@ -561,8 +592,11 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
                          msaaColor->Height == color.Height && msaaDepth->Width == depth.Width &&
                          msaaDepth->Height == depth.Height && msaaColor->SampleCount > SDL_GPU_SAMPLECOUNT_1 &&
                          msaaColor->SampleCount == msaaDepth->SampleCount;
+    Base::MemMark("Encode begin");
     ApplyPendingAnimation(command);
+    Base::MemMark("Encode: animation applied");
     UpdateSurroundings(canvas, command);
+    Base::MemMark("Encode: surroundings updated");
     if (buildGridDirty_ && ShowsPlacement) RebuildBuildGridBuffers(command);
     bool previewing = false;
     if (PreviewPlacement)
@@ -570,12 +604,14 @@ void LotRenderer::Encode(SDL_GPUCommandBuffer* command, const GPUTexture& color,
     const auto split = previewing ? std::min(Overlay.size(), static_cast<std::size_t>(std::max(0, PreviewPlacement->first + 1)))
                                   : Overlay.size();
     const auto overlayBatch = PrepareOverlayBatch(command, split);
-    const bool censors = scene_ && scene_->CensorRects && !scene_->CensorRects->empty();
+    Base::MemMark("Encode: overlay batch prepared");
+    const bool censors = !GL1::Active() && scene_ && scene_->CensorRects && !scene_->CensorRects->empty();
     const auto samples = useMsaa ? msaaColor->SampleCount : SDL_GPU_SAMPLECOUNT_1;
     auto* pass = BeginPass(command, useMsaa ? *msaaColor : color, useMsaa ? *msaaDepth : depth,
                            useMsaa ? &color : nullptr);
     try {
         EncodeLot(pass, command, canvas, samples);
+        Base::MemMark("Encode: lot encoded");
         if (!censors) EncodeOverlayRuns(0, overlayBatch, pass, command, canvas, samples);
     } catch (...) {
         SDL_EndGPURenderPass(pass);

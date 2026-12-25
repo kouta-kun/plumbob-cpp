@@ -24,13 +24,21 @@ struct AvatarAnimations {
     using ClipPointer = std::shared_ptr<const SimsEngine::Simulation::AvatarAnimationClip>;
     using Catalog = Base::Dictionary<std::string, ClipPointer, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual>;
     using CatalogPointer = std::shared_ptr<const Catalog>;
-    using CurveFiles = Base::Dictionary<std::string, std::vector<SimsEngine::Content::CharacterFile>,
+    using CurveFiles = Base::Dictionary<std::string, std::vector<const SimsEngine::Content::CharacterFile*>,
                                         Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual>;
 
     struct ParsedCharacterFile {
         SimsEngine::Content::CharacterSearchPath::Pointer Path;
-        SimsEngine::Content::CharacterFile File;
+        const SimsEngine::Content::CharacterFile* File;  // in Path's files, which Path keeps alive
+        // Skeletons and appearances only. The animations are dropped after indexing (they were about half of the
+        // parsed data) and parsed again by LoadFile when one is needed.
         SimsEngine::Formats::CharacterData Data;
+        std::size_t AnimationCount = 0;
+    };
+
+    struct AnimationRef {
+        std::size_t File;   // position in ParsedFiles
+        std::size_t Index;  // position in that file's animations
     };
 
     class SharedCharacterIndex {
@@ -40,15 +48,21 @@ struct AvatarAnimations {
         std::vector<ParsedCharacterFile> ParsedFiles;
         std::shared_ptr<const CurveFiles> Curves;
         // Animation name (ignoring case) to every animation of that name, in file order.
-        Base::Dictionary<std::string, std::vector<const SimsEngine::Formats::Animation*>, Base::OrdinalIgnoreCaseHash,
-                         Base::OrdinalIgnoreCaseEqual>
+        Base::Dictionary<std::string, std::vector<AnimationRef>, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual>
             AnimationsByName;
 
+        // The whole of one file, animations included, parsed from disk again. Files that are still held by a caller
+        // are shared, not parsed twice. Null when the file cannot be read.
+        std::shared_ptr<const SimsEngine::Formats::CharacterData> LoadFile(std::size_t file) const;
+
         // The C# Lazy<CharacterSearchPath>.
-        SimsEngine::Content::CharacterSearchPath::Pointer Textures() const;
-        std::function<SimsEngine::Content::CharacterSearchPath::Pointer()> MakeTextures;
+        // Built on first use from the caller's registry (the index outlives the registry it was made with).
+        SimsEngine::Content::CharacterSearchPath::Pointer Textures(const SimsEngine::Content::ObjectRegistry* registry) const;
+        std::string GameRoot;
 
     private:
+        mutable std::mutex loadedLock_;
+        mutable std::unordered_map<std::size_t, std::weak_ptr<const SimsEngine::Formats::CharacterData>> loaded_;
         mutable std::once_flag texturesOnce_;
         mutable SimsEngine::Content::CharacterSearchPath::Pointer textures_;
     };
@@ -63,6 +77,15 @@ struct AvatarAnimations {
     static void Populate(SimsEngine::Simulation::SimulationWorld& world, const SimsEngine::Formats::IffFile* global,
                          const std::string& gameRoot, const std::optional<std::string>& userData = std::nullopt,
                          const SimsEngine::Content::ObjectRegistry* registry = nullptr);
+    // The same, but the per-object tables (custom walks, object animations) fill one object at a time when first asked for.
+    // The world keeps the registry alive for that.
+    static void Populate(SimsEngine::Simulation::SimulationWorld& world, const SimsEngine::Formats::IffFile* global,
+                         const std::string& gameRoot, const std::optional<std::string>& userData,
+                         std::shared_ptr<const SimsEngine::Content::ObjectRegistry> registry);
+    static void PopulateCore(SimsEngine::Simulation::SimulationWorld& world, const SimsEngine::Formats::IffFile* global,
+                             const std::string& gameRoot, const std::optional<std::string>& userData,
+                             const SimsEngine::Content::ObjectRegistry* registry,
+                             std::shared_ptr<const SimsEngine::Content::ObjectRegistry> lazyRegistry);
 
     static bool DispatchTimeProperty(SimsEngine::Simulation::XPerson* person,
                                      SimsEngine::Simulation::AvatarAnimationPlayback& playback,

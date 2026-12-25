@@ -126,6 +126,10 @@ private:
         bool HasTimerWait = false;
     };
 
+    // Takes sync_ and, the first time, builds the indexes.
+    std::unique_lock<std::recursive_mutex> LockIndexed();
+    bool indexed_ = false;
+
     std::vector<std::string> IndexFarArchivesAndDiskFiles(const std::string& gameDirectory);
     static std::vector<std::string> EnumerateIndexedSoundFiles(const std::string& gameDirectory);
     static bool IsIndexedSoundExtension(const std::string& ext);

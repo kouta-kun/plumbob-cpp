@@ -45,10 +45,10 @@ std::size_t HashOrdinalIgnoreCase(std::string_view text);
 int CompareOrdinal(std::string_view a, std::string_view b);
 
 struct OrdinalIgnoreCaseHash {
-    std::size_t operator()(const std::string& text) const { return HashOrdinalIgnoreCase(text); }
+    std::size_t operator()(std::string_view text) const { return HashOrdinalIgnoreCase(text); }
 };
 struct OrdinalIgnoreCaseEqual {
-    bool operator()(const std::string& a, const std::string& b) const { return EqualsOrdinalIgnoreCase(a, b); }
+    bool operator()(std::string_view a, std::string_view b) const { return EqualsOrdinalIgnoreCase(a, b); }
 };
 struct OrdinalIgnoreCaseLess {
     bool operator()(std::string_view a, std::string_view b) const { return CompareOrdinalIgnoreCase(a, b) < 0; }

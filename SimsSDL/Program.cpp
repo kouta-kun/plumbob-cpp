@@ -1,20 +1,28 @@
 // Program.cs: the game in a window, from the neighborhood screen or from a house, or an exported lot, either in a window that can be panned and zoomed or,
 // with --png, as a still picture.
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_opengl.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <chrono>
+#include <malloc.h>
+#include <thread>
 #include <memory>
 #include <optional>
 #include <string>
 
 #include "Base/File.hpp"
+#include "Base/MemMark.hpp"
 #include "SimsSDL/Client/SaveManager.hpp"
 #include "SimsSDL/Core/PngCodec.hpp"
 #include "SimsSDL/InputScript.hpp"
 #include "SimsSDL/LiveController.hpp"
+#include "SimsSDL/GL1.hpp"
+#include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 
 namespace {
@@ -24,7 +32,7 @@ constexpr const char* Usage =
     "               [--zoom far|medium|near|closer|closest] [--scale 2] [--no-lighting] [--no-ambient]\n"
     "       SimsSDL --game <dir> --workspace <dir> [--house <n>] [--data-root <dir>] [--profile player]\n"
     "               [--neighborhood 1] [--speed 0..3] [--script <file>] [--answer-dialogs]\n"
-    "               [--no-edgescroll]\n"
+    "               [--no-edgescroll] [--gl1 [--depth-bits 16|24] [--gl1-report]]\n"
     "               [--no-autocenter],\n"
     "               and the options above\n";
 
@@ -36,6 +44,9 @@ struct Options {
     bool Lighting = true, Ambient = true;
     SimsSDL::LiveOptions Live;
     std::string Script;
+    bool GL1 = false;  // fixed-function OpenGL 1.1 renderer (GL1.hpp)
+    int DepthBits = 24;
+    bool Report = false;  // print the GL1 figures on exit
 };
 
 SimsSDL::LotZoom ParseZoom(const std::string& name) {
@@ -80,6 +91,9 @@ Options Parse(int argc, char** argv) {
         else if (name == "--answer-dialogs") options.Live.AnswerDialogs = true;
         else if (name == "--no-edgescroll") options.Live.EdgeScroll = false;
         else if (name == "--no-autocenter") options.Live.AutoCenter = false;
+        else if (name == "--gl1") options.GL1 = true;
+        else if (name == "--depth-bits") options.DepthBits = std::stoi(value());
+        else if (name == "--gl1-report") options.Report = options.GL1 = true;
         else throw Base::ArgumentException("unknown argument: " + name);
     }
     if (options.Live.House > 0 || !options.Live.Game.empty()) {
@@ -123,8 +137,37 @@ struct RenderTargets {
     }
 };
 
+// A window with an OpenGL context for the GL1 renderer; hidden for a still picture.
+struct GLWindow {
+    SDL_Window* Handle = nullptr;
+    SDL_GLContext Context = nullptr;
+    GLWindow(int width, int height, int depthBits, bool hidden) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, depthBits);
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        Handle = SDL_CreateWindow("Plumbob Engine (GL1)", width, height,
+                                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0u));
+        if (!Handle) throw SimsSDL::SDLError("SDL_CreateWindow");
+        Context = SDL_GL_CreateContext(Handle);
+        if (!Context) throw SimsSDL::SDLError("SDL_GL_CreateContext");
+        SDL_GL_SetSwapInterval(hidden ? 0 : 1);
+    }
+    ~GLWindow() {
+        if (Context) SDL_GL_DestroyContext(Context);
+        if (Handle) SDL_DestroyWindow(Handle);
+    }
+    GLWindow(const GLWindow&) = delete;
+    GLWindow& operator=(const GLWindow&) = delete;
+};
+
 void RenderPng(const Options& options) {
-    SimsSDL::GPUContext gpu;
+    std::unique_ptr<GLWindow> glWindow;
+    if (options.GL1) glWindow = std::make_unique<GLWindow>(options.Width, options.Height, options.DepthBits, true);
+    SimsSDL::GPUContext gpu({}, options.GL1);
     SimsSDL::LotRenderer renderer(gpu);
     renderer.UIScale = options.Scale.value_or(2.0f);
     renderer.SetZoom(options.Zoom);
@@ -134,10 +177,18 @@ void RenderPng(const Options& options) {
 
     const RenderTargets targets(gpu, options.Width, options.Height);
 
+    if (options.GL1) {
+        SimsSDL::GL1::BeginFrame();
+        targets.Encode(renderer, nullptr);
+        SimsSDL::GL1::EndFrame();
+        glFinish();
+        if (options.Report) SimsSDL::GL1::PrintReport(stderr, options.Width, options.Height);
+    } else {
     auto* command = SDL_AcquireGPUCommandBuffer(gpu.Device());
     if (!command) throw SimsSDL::SDLError("SDL_AcquireGPUCommandBuffer");
     targets.Encode(renderer, command);
     if (!SDL_SubmitGPUCommandBuffer(command)) throw SimsSDL::SDLError("SDL_SubmitGPUCommandBuffer");
+    }
 
     Base::WriteAllBytes(options.Png,
                         SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*targets.Color), options.Width, options.Height));
@@ -187,8 +238,15 @@ void RunWindow(const Options& options) {
     constexpr std::array<LotZoom, 6> Zooms{LotZoom::Farthest, LotZoom::Far,    LotZoom::Medium,
                                            LotZoom::Near,     LotZoom::Closer, LotZoom::Closest};
     constexpr double BackgroundFrameSeconds = 1.0 / 30.0;
+    long long glFrames = 0, sceneFrames = 0;  // frames drawn, and of those with a lot loaded
+    int lastW = 0, lastH = 0;
+    Base::MemMark("RunWindow begin");
 
-    SimsSDL::GPUContext gpu;
+    std::unique_ptr<GLWindow> glWindow;
+    if (options.GL1) glWindow = std::make_unique<GLWindow>(options.Width, options.Height, options.DepthBits, false);
+    Base::MemMark("GL window created");
+    SimsSDL::GPUContext gpu({}, options.GL1);
+    Base::MemMark("GPU context created");
     // Made anew for each house or map.
     std::unique_ptr<SimsSDL::LotRenderer> lot;
     const auto makeRenderer = [&](LotZoom zoom) {
@@ -200,7 +258,11 @@ void RunWindow(const Options& options) {
     makeRenderer(options.Zoom);
     if (options.Live.Game.empty()) lot->LoadScene(options.Scene);
 
-    const Window window(gpu.Device(), options.Width, options.Height);
+    std::unique_ptr<Window> sdlWindow;
+    if (!options.GL1) sdlWindow = std::make_unique<Window>(gpu.Device(), options.Width, options.Height);
+    struct WindowRef {
+        SDL_Window* Handle;
+    } const window{options.GL1 ? glWindow->Handle : sdlWindow->Handle};
     std::unique_ptr<RenderTargets> targets;
     float chosenScale = options.Scale.value_or(0.0f);  // 0: from the window's size
     bool running = true, dragging = false, leftDown = false, windowCloseRequested = false;
@@ -219,7 +281,9 @@ void RunWindow(const Options& options) {
         live->FullscreenChangeRequested = [&window](bool on) { SDL_SetWindowFullscreen(window.Handle, on); };
         if (!options.Scale && live->PlayOptions().UIScale) chosenScale = *live->PlayOptions().UIScale;
     };
+    Base::MemMark("before live controller");
     if (!options.Live.Game.empty()) startLive(options.Live);
+    Base::MemMark("live controller started");
 
     const auto moveBy = [&](Base::Vector2 delta) { lot->SetPan(lot->Pan() + delta); };
     const auto onKey = [&](const SDL_KeyboardEvent& key) {
@@ -390,16 +454,28 @@ void RunWindow(const Options& options) {
             if (result.Quit) running = false;
         }
 
-        auto* command = SDL_AcquireGPUCommandBuffer(gpu.Device());
-        if (!command) throw SimsSDL::SDLError("SDL_AcquireGPUCommandBuffer");
+        SDL_GPUCommandBuffer* command = nullptr;
         SDL_GPUTexture* swapchain = nullptr;
         Uint32 width = 0, height = 0;
-        if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, window.Handle, &swapchain, &width, &height))
-            throw SimsSDL::SDLError("SDL_WaitAndAcquireGPUSwapchainTexture");
-        if (!swapchain || width == 0 || height == 0) {  // minimised
-            SDL_SubmitGPUCommandBuffer(command);
-            SDL_Delay(16);
-            continue;
+        if (options.GL1) {
+            int pixelWidth = 0, pixelHeight = 0;
+            SDL_GetWindowSizeInPixels(window.Handle, &pixelWidth, &pixelHeight);
+            width = static_cast<Uint32>(std::max(0, pixelWidth));
+            height = static_cast<Uint32>(std::max(0, pixelHeight));
+            if (width == 0 || height == 0) {
+                SDL_Delay(16);
+                continue;
+            }
+        } else {
+            command = SDL_AcquireGPUCommandBuffer(gpu.Device());
+            if (!command) throw SimsSDL::SDLError("SDL_AcquireGPUCommandBuffer");
+            if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, window.Handle, &swapchain, &width, &height))
+                throw SimsSDL::SDLError("SDL_WaitAndAcquireGPUSwapchainTexture");
+            if (!swapchain || width == 0 || height == 0) {  // minimised
+                SDL_SubmitGPUCommandBuffer(command);
+                SDL_Delay(16);
+                continue;
+            }
         }
 
         const int w = static_cast<int>(width), h = static_cast<int>(height);
@@ -411,6 +487,39 @@ void RunWindow(const Options& options) {
             if (script && script->HideUi()) renderer.Overlay.clear();
             if (!renderer.Overlay.empty())
                 gpu.BatchingUploads([&] { renderer.UploadOverlay(); }, command);
+        }
+        if (options.GL1) {
+            const bool trace = std::getenv("SIMS_MEM_TRACE") && glFrames >= 48 && glFrames <= 51;
+            if (trace) Base::MemMark("frame: before BeginFrame");
+            SimsSDL::GL1::BeginFrame();
+            if (trace) Base::MemMark("frame: after BeginFrame");
+            targets->Encode(renderer, nullptr);
+            if (trace) Base::MemMark("frame: after Encode");
+            SimsSDL::GL1::EndFrame();
+            if (trace) Base::MemMark("frame: after EndFrame");
+            if (shot)
+                Base::WriteAllBytes(*shot, SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*targets->Color), w, h));
+            SDL_GL_SwapWindow(window.Handle);
+            if (trace) Base::MemMark("frame: after swap");
+            ++glFrames;
+            if (std::getenv("SIMS_MEM_TRACE") && (glFrames <= 3 || glFrames > 40)) {
+                char what[64];
+                std::snprintf(what, sizeof what, "frame %lld (textures %llu)", static_cast<long long>(glFrames),
+                              static_cast<unsigned long long>(SimsSDL::GL1::GetStats().Textures));
+                Base::MemMark(what);
+            }
+            // For heap profiling (the count is of frames with a lot on screen): leave without running destructors, so what is live shows as leaked.
+            if (SimsSDL::GL1::GetStats().Textures > 300) sceneFrames++;  // the lot, not the map
+            if (const char* at = std::getenv("SIMS_GL1_EXIT_AT_FRAME"); at && sceneFrames == std::atoll(at)) {
+                SimsSDL::GL1::PrintReport(stderr, w, h);
+                if (std::getenv("SIMS_MEM_TRACE")) malloc_info(0, stderr);
+                std::fflush(nullptr);
+                std::_Exit(0);
+            }
+            if (options.Report && glFrames % 300 == 0) SimsSDL::GL1::PrintReport(stderr, w, h);
+            lastW = w;
+            lastH = h;
+            continue;
         }
         targets->Encode(renderer, command);
 
@@ -428,15 +537,43 @@ void RunWindow(const Options& options) {
         if (shot)
             Base::WriteAllBytes(*shot, SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*targets->Color), w, h));
     }
+    if (options.GL1 && options.Report) SimsSDL::GL1::PrintReport(stderr, lastW, lastH);
     if (script && script->Failed()) throw Base::InvalidOperationException("script failed: " + *script->Failed());
 }
 
 }  // namespace
 
+// SIMS_MEM_TRACE=1: print malloc and RSS figures four times a second, to line up heap growth with the log.
+static void StartMemTrace() {
+    if (!std::getenv("SIMS_MEM_TRACE")) return;
+    std::thread([] {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (;;) {
+            const auto m = mallinfo2();
+            long rss = 0;
+            if (std::FILE* f = std::fopen("/proc/self/statm", "r")) {
+                long total = 0;
+                if (std::fscanf(f, "%ld %ld", &total, &rss) != 2) rss = 0;
+                std::fclose(f);
+            }
+            const auto assets = SimsSimulation::InMemorySessionAssets::AllTotals();
+            std::fprintf(stderr, "MEMTRACE assets %lld entries %.1f MB bytes, %lld payloads\n", assets.Entries,
+                         static_cast<double>(assets.Bytes) / 1048576.0, assets.Payloads);
+            std::fprintf(stderr, "MEMTRACE %6.2fs inuse %7.1f MB (mmap %6.1f) held %7.1f MB rss %7.1f MB\n",
+                         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
+                         static_cast<double>(m.uordblks + m.hblkhd) / 1048576.0, static_cast<double>(m.hblkhd) / 1048576.0,
+                         static_cast<double>(m.arena + m.hblkhd) / 1048576.0, static_cast<double>(rss) * 4096.0 / 1048576.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    }).detach();
+}
+
 int main(int argc, char** argv) {
+    StartMemTrace();
     Options options;
     try {
         options = Parse(argc, argv);
+        SimsSDL::GL1::SetDepthBits(options.DepthBits);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n%s", error.what(), Usage);
         return 1;

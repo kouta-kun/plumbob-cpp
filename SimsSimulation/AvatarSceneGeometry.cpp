@@ -243,12 +243,12 @@ AvatarSceneGeometry::AvatarSceneGeometry(const std::string& gameRoot, const Obje
     : gameRoot_(gameRoot), registry_(registry) {
     sharedIndex_ = AvatarAnimations::GetSharedIndex(gameRoot, registry);
     skins_ = sharedIndex_->Skins;
-    textures_ = sharedIndex_->Textures();
+    textures_ = sharedIndex_->Textures(registry);
     animationPath_ = sharedIndex_->Animation;
     for (const auto& parsed : sharedIndex_->ParsedFiles) {
         for (const auto& skeleton : parsed.Data.Skeletons) skeletons_.push_back(&skeleton);
         for (const auto& appearance : parsed.Data.Appearances)
-            appearances_.TryAdd(appearance.Name, AppearanceSource{&appearance, &parsed.File, &parsed.Data, parsed.Path});
+            appearances_.TryAdd(appearance.Name, AppearanceSource{&appearance, parsed.File, &parsed.Data, parsed.Path});
     }
     std::unordered_set<std::string> seenSignatures;
     for (const Skeleton* skeleton : skeletons_) {
@@ -272,14 +272,17 @@ std::shared_ptr<const AvatarSceneGeometry::AnimationSource> AvatarSceneGeometry:
     if (const auto* cached = animations_.Find(name)) return *cached;
     const auto& curvesIndex = *sharedIndex_->Curves;
     if (const auto* candidatesForName = sharedIndex_->AnimationsByName.Find(name)) {
-        for (const Animation* animation : *candidatesForName) {
+        for (const auto& ref : *candidatesForName) {
+            const auto owner = sharedIndex_->LoadFile(ref.File);
+            if (!owner || ref.Index >= owner->Animations.size()) continue;
+            const Animation* animation = &owner->Animations[ref.Index];
             const auto* candidates = curvesIndex.Find(animation->CurveName + ".cfp");
             if (candidates == nullptr) continue;
-            for (const CharacterFile& candidate : *candidates) {
+            for (const CharacterFile* candidate : *candidates) {
                 try {
-                    auto curves = AnimationCurveFile::Read(candidate.Read(), candidate.Source + ":" + candidate.Name, animation->TranslationCount,
+                    auto curves = AnimationCurveFile::Read(candidate->Read(), candidate->Source + ":" + candidate->Name, animation->TranslationCount,
                                                            animation->RotationCount);
-                    auto source = std::make_shared<const AnimationSource>(AnimationSource{animation, std::move(curves)});
+                    auto source = std::make_shared<const AnimationSource>(AnimationSource{animation, std::move(curves), owner});
                     animations_.Set(name, source);
                     return source;
                 } catch (const ResourceFormatException&) {

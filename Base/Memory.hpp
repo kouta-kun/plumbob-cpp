@@ -31,6 +31,9 @@ public:
         return Bytes(span.begin(), span.end());
     }
     const std::shared_ptr<const Bytes>& Owner() const { return owner_; }
+    std::size_t Start() const { return start_; }
+    ReadOnlyMemory(std::shared_ptr<const Bytes> owner, std::size_t start, std::size_t length)
+        : owner_(std::move(owner)), start_(start), length_(length) {}
 
     ReadOnlyMemory Slice(std::size_t start, std::size_t length) const {
         if (start > length_ || length > length_ - start) throw ArgumentOutOfRangeException("slice is outside the memory");

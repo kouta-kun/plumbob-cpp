@@ -20,6 +20,8 @@ public:
     static void DisableAndClearRoot(const std::string& rootDirectory);
     static bool IsInMemoryPath(const std::string& path);
     static void StoreFile(const std::string& path, Bytes bytes);
+    // Shares the buffer the caller already holds, so the exporter's pixels are not copied into the store.
+    static void StoreFile(const std::string& path, BytesPtr bytes);
     // Stores a scene payload with the factory that serializes it when first read.
     template <class T>
     static void StoreScene(const std::string& path, std::shared_ptr<const T> payload, std::function<Bytes()> utf8JsonFactory) {
@@ -36,6 +38,10 @@ public:
     static BytesPtr ReadAllBytes(const std::string& path);
     static void DeleteFile(const std::string& path);
     static void DeleteDirectory(const std::string& directory);
+    struct Totals {
+        long long Entries = 0, Bytes = 0, Payloads = 0;
+    };
+    static Totals AllTotals();  // every enabled root: for memory diagnostics
     static long long TotalBytesUnder(const std::string& directory);
     static long long TotalDirectBytesIn(const std::string& directory);
     static void RetainOnly(const std::string& directory, const std::vector<std::string>& keepFileNames);

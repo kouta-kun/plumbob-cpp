@@ -86,7 +86,17 @@ OriginalBuyOverlay::OriginalBuyOverlay(const GameContent& content, const SimsBit
               return font;
           }
       }()),
-      strings_(strings) {
+      strings_(strings),
+      content_(&content) {}
+
+// The art is loaded when the overlay is first used: it is only drawn in buy mode.
+void OriginalBuyOverlay::EnsureArt() const {
+    if (!artLoaded_) const_cast<OriginalBuyOverlay*>(this)->LoadArt();
+}
+
+void OriginalBuyOverlay::LoadArt() {
+    artLoaded_ = true;
+    const GameContent& content = *content_;
     const auto load = [&](const std::string& path) {
         const SimsBitmap bitmap(content.Read("UIGraphics/cpanel/" + path));
         return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
@@ -215,6 +225,7 @@ void OriginalBuyOverlay::Update(BuyCatalogPage page, const std::string& root, bo
 }
 
 CGRect OriginalBuyOverlay::CategoryRect(int index, CGSize canvas) const {
+    EnsureArt();
     const auto i = static_cast<std::size_t>(index);
     const UIImage& image = functionSubSorting_ ? functionSubSortButtons_[static_cast<std::size_t>(functionCategory_)][i]
                            : subSorting_       ? subSortButtons_[i]
@@ -228,6 +239,7 @@ CGRect OriginalBuyOverlay::CategoryRect(int index, CGSize canvas) const {
 }
 
 CGRect OriginalBuyOverlay::BackRect(CGSize canvas) const {
+    EnsureArt();
     const UIImage& image = functionSubSorting_ ? functionBackButtons_[static_cast<std::size_t>(functionCategory_)]
                                                : backButtons_[static_cast<std::size_t>(room_)];
     return {Layout::RoomBackPosition.X, Layout::RoomBackPosition.Y + canvas.Height - 150, FrameWidth(image),
@@ -235,6 +247,7 @@ CGRect OriginalBuyOverlay::BackRect(CGSize canvas) const {
 }
 
 CGRect OriginalBuyOverlay::ArrowRect(bool forward, CGSize canvas) const {
+    EnsureArt();
     const UIImage& image = forward ? next_ : previous_;
     return Layout::Arrow(forward, {FrameWidth(image), image.Size.Height}, canvas);
 }
@@ -355,6 +368,7 @@ std::optional<OriginalBuyOverlay::Action> OriginalBuyOverlay::ActionAt(CGPoint p
 }
 
 std::optional<OriginalBuyOverlay::Popup> OriginalBuyOverlay::PopupAt(CGPoint point, CGSize canvas) const {
+    EnsureArt();
     if (!page_) return std::nullopt;
     const int count = std::min(static_cast<int>(page_->Items.size()), Layout::Capacity(canvas));
     for (int index = 0; index < count; index++) {
@@ -388,6 +402,7 @@ UIImage OriginalBuyOverlay::PriceTooltip(int price, bool unaffordable) {
 
 std::vector<UIPart> OriginalBuyOverlay::Parts(CGSize canvas, std::optional<int> budget,
                                               std::optional<std::uint32_t> selected) {
+    EnsureArt();
     const double top = canvas.Height - 150;
     std::vector<UIPart> parts{{universal_, {0, top - 33, universal_.Size.Width, universal_.Size.Height}},
                               {patch_, {64, top - 33 + 35, patch_.Size.Width, patch_.Size.Height}}};

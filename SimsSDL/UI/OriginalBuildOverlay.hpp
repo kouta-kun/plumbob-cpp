@@ -127,6 +127,10 @@ private:
 
     const SimsBitmapFont tooltipFont_;
     const OriginalUIStrings& strings_;
+    const GameContent* content_;
+    mutable bool artLoaded_ = false;
+    void EnsureArt() const;
+    void LoadArt();
     UIImage universal_, patch_, frame_, unknown_, previous_, next_;
     std::vector<UIImage> buttons_;
     std::array<UIImage, 2> history_;

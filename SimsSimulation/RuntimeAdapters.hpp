@@ -107,6 +107,7 @@ public:
     // For the comparison with the C#.
     void Reseed(std::int32_t seed) {
         soundBank_.Reseed(seed);
+        seed_ = seed;
         if (hitVm_) hitVm_->Reseed(seed);
     }
 
@@ -214,6 +215,8 @@ private:
     std::recursive_mutex sync_;
     SimsEngine::Formats::SoundBank soundBank_;
     std::unique_ptr<SimsEngine::Formats::HitVm> hitVm_;
+    std::optional<std::int32_t> seed_;
+    void EnsureHitVm();
 
     // In the order the C# keeps the four groups.
     std::vector<std::pair<std::string, float>> volumes_ = {{"FX", 0.8f}, {"VOX", 0.8f}, {"MUSIC", 0.8f}, {"AMBIENCE", 1.0f}};

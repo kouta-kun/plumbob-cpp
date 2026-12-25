@@ -18,6 +18,10 @@ void UITexture::Replace(UIRegion region, int, Base::ByteSpan bytes, int bytesPer
         version_++;
         return;
     }
+    if (released_) {  // nothing replaces a released texture today; what is not replaced reads as clear
+        pixels_.assign(static_cast<std::size_t>(std::max(0, width_)) * static_cast<std::size_t>(std::max(0, height_)) * 4, 0);
+        released_ = false;
+    }
     const std::int64_t rowBytes = std::int64_t{region.Width} * 4;
     for (int row = 0; row < region.Height; row++) {
         const std::int64_t target = ((std::int64_t{region.Y} + row) * width_ + region.X) * 4;

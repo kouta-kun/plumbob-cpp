@@ -1,4 +1,5 @@
 #include "SimsSimulation/SimulationServer.hpp"
+#include "Base/MemMark.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -345,7 +346,7 @@ std::optional<char> SimulationServer::ReadNonEmptyFloorSoundCode(const IffFile& 
     for (const auto id : ids) {
         const auto* chunk = iff.Find(spr2, id);
         if (chunk != nullptr && !chunk->Label.empty())
-            return static_cast<char>(std::toupper(static_cast<unsigned char>(chunk->Label[0])));
+            return static_cast<char>(std::toupper(static_cast<unsigned char>(chunk->Label.str()[0])));
     }
     return std::nullopt;
 }
@@ -1670,9 +1671,11 @@ std::string SimulationServer::Export(bool includeState) {
         options.RaiseHoveredWalls = wallpaperBuildToolActive;
         options.StoriesOverride = Stories();
         options.IncludeVoxelMap = voxelMapEnabled;
+        Base::MemMark("export begin");
         scenePath = SceneExporter::Export(exportLot, *world, *registry, game, sceneDirectory, house, revision, viewLevel,
                                           wallMode, cameraOrientation, cutawayTile, roofsVisible, &animationState,
                                           &cutawayRooms, CutawaySimTile(), cutawayZoom, updates, options);
+        Base::MemMark("export end");
     } else {
         scenePath = PlaceholderScene();
     }

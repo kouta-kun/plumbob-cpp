@@ -44,8 +44,9 @@ bool AnyLanguage(const std::vector<StringEntry>& entries, std::uint8_t language)
 const std::vector<std::string>& StringTable::CachedLanguage(const IffFile& file, const IffChunk& chunk,
                                                             std::uint8_t language) {
     const std::lock_guard lock(parsedMutex);
-    if (!chunk.Parsed) chunk.Parsed = std::make_shared<ParsedTable>(ParsedTable{Read(file, chunk), {}});
-    auto& parsed = *static_cast<ParsedTable*>(chunk.Parsed.get());
+    auto& slot = chunk.Parsed();
+    if (!slot) slot = std::make_shared<ParsedTable>(ParsedTable{Read(file, chunk), {}});
+    auto& parsed = *static_cast<ParsedTable*>(slot.get());
     const auto found = parsed.Languages.find(language);
     if (found != parsed.Languages.end()) return found->second;
     return parsed.Languages.emplace(language, parsed.Table.ForLanguage(language)).first->second;

@@ -252,7 +252,10 @@ void LiveController::ApplyPlayOptions() {
     const auto& state = ui_.OptionsPanel().PlayOptions();
     bridge_.Send("freeWill", Base::Json::Object({{"enabled", state.FreeWill}}));
     bridge_.Send("pictureInPicture", Base::Json::Object({{"live", state.LivePIP}}));
-    bridge_.Send("voxelMap", Base::Json::Object({{"enabled", state.Lighting && lightingFromCommandLine_}}));
+    // The C++ renderer has no pass that reads the voxel (orthogonal depth shadow) map yet, and it is 18 MB of pixels for a lot
+    // plus its base64 text. Ask for it again when the lighting pass uses it.
+    constexpr bool rendererUsesVoxelMap = false;
+    bridge_.Send("voxelMap", Base::Json::Object({{"enabled", rendererUsesVoxelMap && state.Lighting && lightingFromCommandLine_}}));
 }
 
 void LiveController::TogglePlayOption(Panel::PlayOption option) {

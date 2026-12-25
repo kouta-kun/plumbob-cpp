@@ -1,5 +1,7 @@
 #include "SimsEngine/Formats/IffFile.hpp"
 
+#include "Base/StringPool.hpp"
+
 #include <algorithm>
 #include <climits>
 #include <cstring>
@@ -28,63 +30,120 @@ std::string ResourceType::ToString() const {
 
 IffChunk::IffChunk(ResourceType type, std::uint16_t id, std::uint16_t flags, std::string label, int offset,
                    Base::ReadOnlyMemory data)
-    : Type(type), Id(id), Flags(flags), Label(std::move(label)), Offset(offset), data_(std::move(data)) {}
+    : Type(type),
+      Id(id),
+      Flags(flags),
+      Label(label),
+      Offset(offset),
+      source_(Source::Memory),
+      start_(static_cast<int>(data.Start())),
+      length_(static_cast<int>(data.Length())),
+      owner_(data.Owner()) {}
 
 IffChunk::IffChunk(ResourceType type, std::uint16_t id, std::uint16_t flags, std::string label, int offset,
                    std::shared_ptr<const FarArchive> lazyArchive, int lazyOffset, int lazyLength)
     : Type(type),
       Id(id),
       Flags(flags),
-      Label(std::move(label)),
+      Label(label),
       Offset(offset),
-      lazyArchive_(std::move(lazyArchive)),
-      lazyOffset_(lazyOffset),
-      lazyLength_(lazyLength) {}
+      source_(Source::Archive),
+      start_(lazyOffset),
+      length_(lazyLength),
+      owner_(std::move(lazyArchive)) {}
 
 IffChunk::IffChunk(ResourceType type, std::uint16_t id, std::uint16_t flags, std::string label, int offset,
-                   std::string lazyFilePath, int lazyOffset, int lazyLength)
+                   const std::string* lazyFilePath, int lazyOffset, int lazyLength)
     : Type(type),
       Id(id),
       Flags(flags),
-      Label(std::move(label)),
+      Label(label),
       Offset(offset),
-      lazyFilePath_(std::move(lazyFilePath)),
-      lazyOffset_(lazyOffset),
-      lazyLength_(lazyLength) {}
+      source_(Source::File),
+      start_(lazyOffset),
+      length_(lazyLength),
+      filePath_(lazyFilePath) {}
+
+IffChunk::IffChunk(const IffChunk& other)
+    : Type(other.Type),
+      Id(other.Id),
+      Flags(other.Flags),
+      Label(other.Label),
+      Offset(other.Offset),
+      source_(other.source_),
+      keep_(other.keep_),
+      start_(other.start_),
+      length_(other.length_),
+      owner_(other.owner_),
+      filePath_(other.filePath_) {
+    const std::lock_guard lock(lazyDataMutex);
+    if (other.extra_) extra_ = std::make_unique<Extra>(*other.extra_);
+}
+
+IffChunk& IffChunk::operator=(const IffChunk& other) {
+    if (this != &other) {
+        IffChunk copy(other);
+        *this = std::move(copy);
+    }
+    return *this;
+}
+
+IffChunk::Extra& IffChunk::EnsureExtra() const {
+    const std::lock_guard lock(lazyDataMutex);
+    if (!extra_) extra_ = std::make_unique<Extra>();
+    return *extra_;
+}
+
+std::shared_ptr<void>& IffChunk::Parsed() const { return EnsureExtra().parsed; }
 
 Base::ReadOnlyMemory IffChunk::Data() const {
-    if (!lazyArchive_ && !lazyFilePath_) return data_;
+    if (source_ == Source::Memory) {
+        if (!owner_) return {};
+        return Base::ReadOnlyMemory(std::static_pointer_cast<const Base::Bytes>(owner_),
+                                    static_cast<std::size_t>(start_), static_cast<std::size_t>(length_));
+    }
     {
         const std::lock_guard lock(lazyDataMutex);
-        if (auto cached = weakData_.lock()) return cached;
+        if (extra_) {
+            if (extra_->pinnedData) return extra_->pinnedData;
+            if (auto cached = extra_->weakData.lock()) return cached;
+        }
     }
     auto bytes = std::make_shared<const Base::Bytes>(
-        lazyArchive_ ? lazyArchive_->ReadSliceBytes(lazyOffset_, lazyLength_)
-                     : IffFile::ReadFileSliceBytes(*lazyFilePath_, lazyOffset_, lazyLength_));
+        source_ == Source::Archive
+            ? static_cast<const FarArchive*>(owner_.get())->ReadSliceBytes(start_, length_)
+            : IffFile::ReadFileSliceBytes(*filePath_, start_, length_));
     const std::lock_guard lock(lazyDataMutex);
-    weakData_ = bytes;
+    if (!extra_) extra_ = std::make_unique<Extra>();
+    if (keep_) {
+        // Another thread may have read it meanwhile; its copy stays, as a caller may already hold a span of it.
+        if (!extra_->pinnedData) extra_->pinnedData = bytes;
+        return extra_->pinnedData;
+    }
+    extra_->weakData = bytes;
     return bytes;
 }
 
 void IffChunk::SetData(Base::ReadOnlyMemory value) {
-    data_ = std::move(value);
-    lazyArchive_.reset();
-    lazyFilePath_.reset();
-    lazyOffset_ = 0;
-    lazyLength_ = 0;
-    weakData_.reset();
-    Parsed.reset();
+    const std::lock_guard lock(lazyDataMutex);
+    source_ = Source::Memory;
+    keep_ = false;
+    start_ = static_cast<int>(value.Start());
+    length_ = static_cast<int>(value.Length());
+    owner_ = value.Owner();
+    filePath_ = nullptr;
+    extra_.reset();
 }
 
 bool operator==(const IffChunk& a, const IffChunk& b) {
     if (&a == &b) return true;
     if (!(a.Type == b.Type && a.Id == b.Id && a.Flags == b.Flags && a.Label == b.Label && a.Offset == b.Offset))
         return false;
-    if (a.lazyArchive_ || b.lazyArchive_)
-        return a.lazyArchive_ == b.lazyArchive_ && a.lazyOffset_ == b.lazyOffset_ && a.lazyLength_ == b.lazyLength_;
-    if (a.lazyFilePath_ || b.lazyFilePath_)
-        return a.lazyFilePath_ == b.lazyFilePath_ && a.lazyOffset_ == b.lazyOffset_ && a.lazyLength_ == b.lazyLength_;
-    return a.data_ == b.data_;
+    // The owner is compared by identity; an empty memory has none.
+    if (a.source_ != b.source_) return false;
+    if (a.source_ == IffChunk::Source::File)
+        return a.filePath_ == b.filePath_ && a.start_ == b.start_ && a.length_ == b.length_;
+    return a.owner_ == b.owner_ && a.start_ == b.start_ && a.length_ == b.length_;
 }
 
 std::string IffChunk::ToString() const { return Type.ToString() + " #" + std::to_string(Id); }
@@ -98,10 +157,20 @@ IffFile::IffFile(std::string source, std::vector<IffChunk> chunks) : source_(std
     BuildIndex();
 }
 
+namespace {
+
+std::uint64_t ChunkKey(ResourceType type, std::uint16_t id) { return (std::uint64_t{type.Code} << 16) | id; }
+
+}  // namespace
+
 void IffFile::BuildIndex() {
-    chunksByTypeAndId_.reserve(chunks_.size());
-    for (std::size_t i = 0; i < chunks_.size(); i++)
-        chunksByTypeAndId_.try_emplace((std::uint64_t{chunks_[i].Type.Code} << 16) | chunks_[i].Id, i);
+    chunksByTypeAndId_.resize(chunks_.size());
+    for (std::size_t i = 0; i < chunks_.size(); i++) chunksByTypeAndId_[i] = static_cast<std::uint32_t>(i);
+    const auto key = [this](std::uint32_t i) { return ChunkKey(chunks_[i].Type, chunks_[i].Id); };
+    // The first chunk of a key wins: the sort keeps file order and unique keeps the first.
+    std::ranges::stable_sort(chunksByTypeAndId_, {}, key);
+    const auto repeats = std::ranges::unique(chunksByTypeAndId_, {}, key);
+    chunksByTypeAndId_.erase(repeats.begin(), repeats.end());
 }
 
 Base::ReadOnlyMemory IffFile::Bytes() const {
@@ -162,7 +231,33 @@ std::vector<IffChunk> IffFile::ParseChunks(Base::ByteSpan span, const Base::Read
     const auto spanLength = static_cast<int>(span.size());
     if (spanLength < HeaderSize || std::memcmp(span.data(), "IFF FILE", 8) != 0)
         throw ResourceFormatException(source, std::nullopt, 0, "not an IFF file");
+    const std::string* pooledPath = lazyFilePath ? Base::StringPool::Intern(*lazyFilePath) : nullptr;
+    // Counting first gives the vector its exact size; growing it by doubling left up to half of it empty.
     std::vector<IffChunk> chunks;
+    // The chunks of a lazily read file that are small enough to keep (see ShouldKeepLazy) share one buffer, so a file costs one
+    // heap block for all of them instead of one block and one control block per chunk.
+    std::size_t smallBytes = 0;
+    {
+        std::size_t count = 0;
+        const bool lazy = lazyArchive || pooledPath;
+        for (int at = HeaderSize; spanLength - at >= ChunkHeaderSize;) {
+            const auto size = BinaryPrimitives::ReadUInt32BigEndian(span.subspan(at + 4, 4));
+            if (size < ChunkHeaderSize || size > static_cast<std::uint32_t>(spanLength - at)) break;
+            if (lazy) {
+                const ResourceType type{BinaryPrimitives::ReadUInt32BigEndian(span.subspan(at, 4))};
+                const int body = static_cast<int>(size) - ChunkHeaderSize;
+                // Small bodies copied now: all of a loose file's (saves rewrite files, which would move the chunks), and in an
+                // archive those the registry scan is about to read.
+                if ((!lazyArchive || ReadByScan(type)) && !ShouldKeepLazy(type, body)) smallBytes += static_cast<std::size_t>(body);
+            }
+            count++;
+            at += static_cast<int>(size);
+        }
+        chunks.reserve(count);
+    }
+    std::shared_ptr<Base::Bytes> smallBuffer;
+    std::size_t smallUsed = 0;
+    if (smallBytes > 0) smallBuffer = std::make_shared<Base::Bytes>(smallBytes);
     int offset = HeaderSize;
     while (spanLength - offset >= ChunkHeaderSize) {
         const auto header = span.subspan(offset, ChunkHeaderSize);
@@ -177,25 +272,34 @@ std::vector<IffChunk> IffFile::ParseChunks(Base::ByteSpan span, const Base::Read
         const auto end = std::find(labelBytes.begin(), labelBytes.end(), std::uint8_t{0});
         auto label = ResourceReader::Latin1(labelBytes.first(static_cast<std::size_t>(end - labelBytes.begin())));
         const int bodyLength = static_cast<int>(size) - ChunkHeaderSize;
-        if (!lazyArchive && !lazyFilePath) {
+        if (!lazyArchive && !pooledPath) {
             chunks.emplace_back(type, id, flags, std::move(label), offset,
                                 backingMemory.Slice(offset + ChunkHeaderSize, bodyLength));
-        } else if (ShouldKeepLazy(type, bodyLength)) {
-            const int at = archiveEntryOffset + offset + ChunkHeaderSize;
-            if (lazyArchive)
-                chunks.emplace_back(type, id, flags, std::move(label), offset, lazyArchive, at, bodyLength);
-            else
-                chunks.emplace_back(type, id, flags, std::move(label), offset, *lazyFilePath, at, bodyLength);
+        } else if (lazyArchive && bodyLength > 0 && !(ReadByScan(type) && !ShouldKeepLazy(type, bodyLength))) {
+            chunks.emplace_back(type, id, flags, std::move(label), offset, lazyArchive,
+                                archiveEntryOffset + offset + ChunkHeaderSize, bodyLength);
+            chunks.back().keep_ = !ShouldKeepLazy(type, bodyLength);
+        } else if (!lazyArchive && ShouldKeepLazy(type, bodyLength)) {
+            chunks.emplace_back(type, id, flags, std::move(label), offset, pooledPath,
+                                archiveEntryOffset + offset + ChunkHeaderSize, bodyLength);
         } else {
-            const auto body = span.subspan(offset + ChunkHeaderSize, bodyLength);
-            chunks.emplace_back(type, id, flags, std::move(label), offset,
-                                bodyLength == 0 ? Base::ReadOnlyMemory()
-                                                : Base::ReadOnlyMemory(Base::Bytes(body.begin(), body.end())));
+            if (bodyLength == 0) {
+                chunks.emplace_back(type, id, flags, std::move(label), offset, Base::ReadOnlyMemory());
+            } else {
+                const auto body = span.subspan(offset + ChunkHeaderSize, bodyLength);
+                std::memcpy(smallBuffer->data() + smallUsed, body.data(), body.size());
+                chunks.emplace_back(type, id, flags, std::move(label), offset,
+                                    Base::ReadOnlyMemory(smallBuffer, smallUsed, body.size()));
+                smallUsed += body.size();
+            }
         }
         offset += static_cast<int>(size);
     }
     return chunks;
 }
+
+// The registry scan opens these in every object file, so they are copied while the file is at hand rather than read again.
+bool IffFile::ReadByScan(ResourceType type) { return type == ResourceType::Objd || type == ResourceType::Glob; }
 
 bool IffFile::ShouldKeepLazy(ResourceType type, int bodyLength) {
     return bodyLength > LazyChunkThresholdBytes || type == ResourceType::Spr2 || type == ResourceType::Spr1 ||
@@ -213,8 +317,10 @@ std::vector<const IffChunk*> IffFile::OfType(ResourceType type) const {
 }
 
 const IffChunk* IffFile::Find(ResourceType type, std::uint16_t id) const {
-    const auto found = chunksByTypeAndId_.find((std::uint64_t{type.Code} << 16) | id);
-    return found == chunksByTypeAndId_.end() ? nullptr : &chunks_[found->second];
+    const auto key = [this](std::uint32_t i) { return ChunkKey(chunks_[i].Type, chunks_[i].Id); };
+    const auto wanted = ChunkKey(type, id);
+    const auto found = std::ranges::lower_bound(chunksByTypeAndId_, wanted, {}, key);
+    return found == chunksByTypeAndId_.end() || key(*found) != wanted ? nullptr : &chunks_[*found];
 }
 
 ResourceReader IffFile::Reader(const IffChunk& chunk) const {

@@ -169,7 +169,7 @@ Json SpecialBuildCatalogPage::WallStyles(const std::string& game, const SimsEngi
         std::snprintf(hex, sizeof hex, "%08X", source->Guid());
         auto icon = ObjectCatalog::CatalogIcon(*source, session);
         auto preview = ObjectCatalog::CatalogPreview(*source, session);
-        items.push_back({2, 0, std::nullopt, source->Guid(), name ? *name : source->Chunk->Label, description.value_or(""),
+        items.push_back({2, 0, std::nullopt, source->Guid(), name ? *name : source->Chunk->Label.str(), description.value_or(""),
                          definition[ObjdField::Price], std::string("objects/") + hex, std::move(icon), std::move(preview)});
     }
 

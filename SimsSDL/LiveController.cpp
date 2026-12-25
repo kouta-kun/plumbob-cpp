@@ -1,4 +1,5 @@
 #include "SimsSDL/LiveController.hpp"
+#include "Base/MemMark.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
 
 #include <algorithm>
@@ -276,6 +277,7 @@ void LiveController::SimulationEvent(const Base::Json& message) {
 
     const auto scene = Text(message, "scene");
     if (scene.empty()) return;
+    Base::MemMark("scene message received");
     const auto* number = message.Find("revision");
     const long long revision = number ? number->TryInt64().value_or(0) : 0;
     if (revision < sceneRevision_) return;

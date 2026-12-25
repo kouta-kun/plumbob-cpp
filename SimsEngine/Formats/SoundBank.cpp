@@ -407,10 +407,22 @@ SoundBank::SoundBank(const std::optional<std::string>& gameDirectory, const std:
         return;
     }
 
+    // The indexes are big (about 25 MB for the base game) and only a game that plays sound needs them, so they are
+    // built by the first call that reads them.
     isMock_ = false;
-    auto hotFiles = IndexFarArchivesAndDiskFiles(*gameDirectory);
-    IndexHotFiles(hotFiles);
-    IndexMusic(*gameDirectory);
+}
+
+std::unique_lock<std::recursive_mutex> SoundBank::LockIndexed() {
+    std::unique_lock lock(sync_);
+    if (!indexed_) {
+        indexed_ = true;  // set first: the indexing functions may call back in
+        if (!isMock_ && gameDirectory_) {
+            auto hotFiles = IndexFarArchivesAndDiskFiles(*gameDirectory_);
+            IndexHotFiles(hotFiles);
+            IndexMusic(*gameDirectory_);
+        }
+    }
+    return lock;
 }
 
 bool SoundBank::IsDemographicVoxEvent(const std::string& name) {
@@ -420,7 +432,7 @@ bool SoundBank::IsDemographicVoxEvent(const std::string& name) {
         return true;
     }
 
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     const auto* track = ResolveMappedTrack(name);
     if (track != nullptr &&
         (track->Group == "VOX" || (track->Reg5.has_value() && (track->Reg6.has_value() || track->Reg7.has_value()))))
@@ -1263,7 +1275,7 @@ int SoundBank::HitInstructionLength(std::uint8_t op) {
 
 std::optional<std::string> SoundBank::GetKilledTrackSymbol(const std::string& name) {
     if (isMock_ || IsNullOrWhiteSpace(name)) return std::nullopt;
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     const auto* track = ResolveMappedTrack(name);
     if (track != nullptr && track->KilledTrackId) {
         const auto* target = GetSubTrackForTrack(track, *track->KilledTrackId);
@@ -1287,7 +1299,7 @@ int SoundBank::ChooseNonRepeatingIndex(const std::string& key, int count) {
 std::optional<SoundResolution> SoundBank::Resolve(const std::string& name, std::optional<int> pianoSkillLevel) {
     if (IsNullOrWhiteSpace(name)) return std::nullopt;
 
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     if (!pianoSkillLevel && !multiVariationEvents_.Contains(name)) {
         if (const auto* cached = FindOrNull(resolutionCache_, name)) return *cached;
     }
@@ -1312,7 +1324,7 @@ std::optional<SoundResolution> SoundBank::Resolve(const std::string& name, std::
 std::optional<SoundResolution> SoundBank::ResolveVoice(const std::string& name, char16_t voiceCode,
                                                        std::optional<int> preferredVariation) {
     if (IsNullOrWhiteSpace(name)) return std::nullopt;
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     auto code = static_cast<char16_t>(ToLowerInvariant(char32_t{voiceCode}));
     if (code != u'k' && code != u'f' && code != u'm') code = u'm';
     const std::string codeText(1, static_cast<char>(code));
@@ -1437,13 +1449,13 @@ bool SoundBank::MatchesDemographic(const std::string& symbol, const std::string&
 
 std::unique_ptr<HitVm> SoundBank::CreateVm(std::function<int(int, int)> getSourceDataField,
                                            std::shared_ptr<Random> rng) {
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     return std::make_unique<HitVm>(hitBankModules_, &autoHitLists_, &hotPatches_, std::move(getSourceDataField), std::move(rng));
 }
 
 const HitEventMapping* SoundBank::GetEventMapping(const std::string& name) {
     if (isMock_ || IsNullOrWhiteSpace(name)) return nullptr;
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     return FindOrNull(fullEventMappings_, name);
 }
 
@@ -1469,7 +1481,7 @@ std::optional<int> SoundBank::GetMusicMode(const std::string& name) {
     if (is("bkground_option") || is("bkground_options")) return 7;
     if (is("bkground_family")) return 8;
     if (is("bkground_fade")) return 9;
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     const auto* mapping = FindOrNull(eventMappings_, name);
     if (mapping != nullptr && mapping->MusicMode) return *mapping->MusicMode;
     return std::nullopt;
@@ -1477,7 +1489,7 @@ std::optional<int> SoundBank::GetMusicMode(const std::string& name) {
 
 const HotTrackDef* SoundBank::GetTrackForEvent(const std::string& name) {
     if (isMock_ || IsNullOrWhiteSpace(name)) return nullptr;
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     if (const auto* mapping = FindOrNull(fullEventMappings_, name)) {
         if (mapping->Action == HitEventAction::KillInstance || mapping->Action == HitEventAction::KillAll ||
             mapping->Action == HitEventAction::SndobCancelNote || mapping->Action == HitEventAction::SetMusicMode ||
@@ -1501,7 +1513,7 @@ std::optional<SoundResolution> SoundBank::ResolvePatchById(int patchId, const st
                                                            float volumeScale, std::optional<int> trackId,
                                                            const HitBankModule* bank) {
     if (isMock_) return std::nullopt;
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     const HotPatchDef* patch = nullptr;
     if (bank != nullptr) {
         patch = bank->Patches().Find(patchId);
@@ -1830,7 +1842,7 @@ std::shared_ptr<const FscSequence> SoundBank::ResolveAmbienceSequence(const std:
                                 : lower == "setambience_magictown" ? "MTOutdoors/magic_amb.fsc"
                                                                    : "Outdoors/sim_amb.fsc";
 
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     if (const auto* cached = FindOrNull(fscCache_, fscPath)) return *cached;
     const auto entry = FindAsset(fscPath);
     if (entry) {
@@ -1850,7 +1862,7 @@ std::shared_ptr<const FscSequence> SoundBank::ResolveAmbienceSequence(const std:
 
 std::optional<SoundResolution> SoundBank::ResolveAmbienceNote(const std::string& filename, bool isLoop) {
     if (IsNullOrWhiteSpace(filename) || EqualsOrdinalIgnoreCase(filename, "NONE")) return std::nullopt;
-    const std::lock_guard lock(sync_);
+    const auto lock = LockIndexed();
     const auto noteRes = ResolveDirect(filename);
     if (!noteRes) return std::nullopt;
     return SoundResolution{noteRes->RelativePath, "AMBIENCE", noteRes->Duration, isLoop, false};

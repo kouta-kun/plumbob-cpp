@@ -4,6 +4,7 @@
 #include <map>
 
 #include "SimsSDL/LotRenderer.hpp"
+#include "SimsSDL/GL1Macros.hpp"  // after every other include
 
 namespace SimsSDL {
 

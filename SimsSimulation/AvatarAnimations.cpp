@@ -1,4 +1,5 @@
 #include "SimsSimulation/AvatarAnimations.hpp"
+#include "Base/MemMark.hpp"
 
 #include <climits>
 #include <map>
@@ -75,8 +76,8 @@ int ToIntSaturating(float value) {
 
 }  // namespace
 
-CharacterSearchPath::Pointer AvatarAnimations::SharedCharacterIndex::Textures() const {
-    std::call_once(texturesOnce_, [this] { textures_ = MakeTextures(); });
+CharacterSearchPath::Pointer AvatarAnimations::SharedCharacterIndex::Textures(const Content::ObjectRegistry* registry) const {
+    std::call_once(texturesOnce_, [this, registry] { textures_ = CharacterSearchPath::Textures(GameRoot, registry); });
     return textures_;
 }
 
@@ -98,18 +99,18 @@ RootMotion ReadStandardRootMotionSamples(int rootFrameCount, int rootFirstFrame,
     RootMotion result;
     result.Samples = std::make_shared<const std::vector<Base::Vector3>>();
     if (rootFrameCount <= 0 || rootFirstFrame < 0) return result;
-    std::vector<CharacterFile> candidates;
+    std::vector<const CharacterFile*> candidates;
     if (!curveFiles.TryGetValue(curveName + ".cfp", candidates)) return result;
-    for (const auto& candidate : candidates) {
+    for (const auto* candidate : candidates) {
         try {
-            const CurveKey key{candidate.Source, candidate.Name, translationCount, rotationCount};
+            const CurveKey key{candidate->Source, candidate->Name, translationCount, rotationCount};
             std::shared_ptr<const Formats::AnimationCurves> curves;
             {
                 std::lock_guard guard(decodedCurves.Lock);
                 auto found = decodedCurves.Items.find(key);
                 if (found == decodedCurves.Items.end()) {
                     auto decoded = std::make_shared<const Formats::AnimationCurves>(Formats::AnimationCurveFile::Read(
-                        candidate.Read(), candidate.Source + ":" + candidate.Name, translationCount, rotationCount));
+                        candidate->Read(), candidate->Source + ":" + candidate->Name, translationCount, rotationCount));
                     found = decodedCurves.Items.emplace(key, std::move(decoded)).first;
                 }
                 curves = found->second;
@@ -162,7 +163,9 @@ bool HasRootMotionCandidate(const Animation& animation, const AvatarAnimations::
 AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, const Content::ObjectRegistry* registry,
                                                 bool tolerateUnreadable) {
     auto skins = CharacterSearchPath::Skins(gameRoot, registry);
+    Base::MemMark("index: skins path");
     auto animationPath = CharacterSearchPath::Animation(gameRoot, registry);
+    Base::MemMark("index: animation path");
     std::string cacheKey;
     if (tolerateUnreadable) {
         cacheKey = BuildSearchPathCacheKey(gameRoot, *skins, *animationPath);
@@ -173,7 +176,7 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
     auto index = std::make_shared<AvatarAnimations::SharedCharacterIndex>();
     index->Skins = skins;
     index->Animation = animationPath;
-    index->MakeTextures = [gameRoot, registry] { return CharacterSearchPath::Textures(gameRoot, registry); };
+    index->GameRoot = gameRoot;
 
     std::set<std::pair<std::string, std::string>> seenFiles;
     std::vector<std::pair<CharacterSearchPath::Pointer, const CharacterFile*>> pending;
@@ -191,7 +194,19 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
             const std::string source = file->Source + ":" + file->Name;
             auto data = IsAnimationExtension(file->Extension(), ".cmx") ? CharacterData::ReadText(bytes, source)
                                                                          : CharacterData::ReadBinary(bytes, source);
-            index->ParsedFiles.push_back({path, *file, std::move(data)});
+            index->ParsedFiles.push_back({path, file, std::move(data), 0});
+            // Only the names are kept; the animations of one file at a time are in memory (LoadFile parses them again).
+            auto& parsed = index->ParsedFiles.back();
+            const std::size_t position = index->ParsedFiles.size() - 1;
+            for (std::size_t at = 0; at < parsed.Data.Animations.size(); at++) {
+                const auto& name = parsed.Data.Animations[at].Name;
+                std::vector<AvatarAnimations::AnimationRef> list;
+                if (!index->AnimationsByName.TryGetValue(name, list)) list.reserve(1);
+                list.push_back({position, at});
+                index->AnimationsByName.Set(name, std::move(list));
+            }
+            parsed.AnimationCount = parsed.Data.Animations.size();
+            std::vector<Animation>().swap(parsed.Data.Animations);
         } catch (const Formats::ResourceFormatException&) {
             if (!tolerateUnreadable) throw;
         } catch (const Base::InvalidDataException&) {
@@ -200,27 +215,22 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
             if (!tolerateUnreadable) throw;
         }
     }
-    for (const auto& parsed : index->ParsedFiles) {
-        for (const auto& animation : parsed.Data.Animations) {
-            std::vector<const Animation*> list;
-            if (!index->AnimationsByName.TryGetValue(animation.Name, list)) list.reserve(1);
-            list.push_back(&animation);
-            index->AnimationsByName.Set(animation.Name, std::move(list));
-        }
-    }
+    Base::MemMark("index: parsed files (with animations)");
+    Base::MemMark("index: names built, animations dropped");
     std::set<std::pair<std::string, std::string>> seenCurves;
     auto curves = std::make_shared<AvatarAnimations::CurveFiles>();
     for (const auto* path : {&skins, &animationPath}) {
         for (const auto& file : (*path)->Files()) {
             if (!IsAnimationExtension(file.Extension(), ".cfp")) continue;
             if (!seenCurves.insert({file.Source, file.Name}).second) continue;
-            std::vector<CharacterFile> list;
+            std::vector<const CharacterFile*> list;
             curves->TryGetValue(file.Name, list);
-            list.push_back(file);
+            list.push_back(&file);
             curves->Set(file.Name, std::move(list));
         }
     }
     index->Curves = std::move(curves);
+    Base::MemMark("index: curves");
     if (tolerateUnreadable) {
         std::lock_guard guard(CacheLock);
         SharedIndicesByKey.emplace(cacheKey, index);
@@ -228,7 +238,114 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
     return index;
 }
 
+AvatarAnimations::ClipPointer MakeClip(const Animation& animation,
+                                      const std::shared_ptr<const AvatarAnimations::CurveFiles>& curveFiles,
+                                      const std::shared_ptr<DecodedCurves>& decodedCurves) {
+    const int frameCount = animation.PlaybackFrameCount();
+    auto [events, sounds] = AvatarAnimations::ExtractAnimationEvents(animation);
+    // BCF/CMX animation headers store duration (ms) in Floats[0] and translation distance in Floats[1].
+    std::shared_ptr<LazyRootMotion> lazy;
+    if (HasRootMotionCandidate(animation, *curveFiles)) {
+        const auto* root = FindRoot(animation);
+        const int rootFrames = root->FrameCount;
+        const int rootFirst = root->Integers.at(2);
+        const int translations = animation.TranslationCount;
+        const int rotations = animation.RotationCount;
+        const std::string curveName = animation.CurveName;
+        lazy = std::make_shared<LazyRootMotion>([=] {
+            return ReadStandardRootMotionSamples(rootFrames, rootFirst, translations, rotations, curveName, *curveFiles,
+                                                 *decodedCurves);
+        });
+    }
+    auto markerOne = FindLocomotionMarker(animation, "1");
+    auto markerTwo = FindLocomotionMarker(animation, "2");
+    RootMotionSamples samples = lazy ? nullptr : std::make_shared<const std::vector<Base::Vector3>>();
+    return std::make_shared<const AvatarAnimationClip>(
+        animation.Name, frameCount, std::move(events), std::optional<std::vector<AvatarAnimationSoundEvent>>(std::move(sounds)),
+        animation.Floats.at(1), Base::Vector3{}, std::move(samples), animation.Floats[0], std::move(markerOne),
+        std::move(markerTwo), std::move(lazy));
+}
+
+// ReadCatalog, one name at a time: a clip is made when it is first asked for, from the first animation of that name
+// (in file order) whose file can be read. A few parsed files are kept, as one table names many clips of one file.
+class LazyCatalog {
+public:
+    explicit LazyCatalog(AvatarAnimations::IndexPointer index) : index_(std::move(index)) {}
+
+    AvatarAnimations::ClipPointer Find(const std::string& name) {
+        const std::lock_guard guard(lock_);
+        AvatarAnimations::ClipPointer clip;
+        if (clips_.TryGetValue(name, clip)) return clip;
+        const auto* refs = index_->AnimationsByName.Find(name);
+        if (!refs) return nullptr;
+        for (const auto& ref : *refs) {
+            const auto data = Load(ref.File);
+            if (!data || ref.Index >= data->Animations.size()) continue;
+            clip = MakeClip(data->Animations[ref.Index], index_->Curves, decodedCurves_);
+            break;
+        }
+        clips_.Set(name, clip);
+        return clip;
+    }
+
+    // Lets go of the parsed files.
+    void Trim() {
+        const std::lock_guard guard(lock_);
+        recent_.clear();
+    }
+
+private:
+    std::shared_ptr<const CharacterData> Load(std::size_t file) {
+        for (const auto& [at, data] : recent_)
+            if (at == file) return data;
+        auto data = index_->LoadFile(file);
+        if (recent_.size() == KeptFiles) recent_.erase(recent_.begin());
+        recent_.emplace_back(file, data);
+        return data;
+    }
+
+    static constexpr std::size_t KeptFiles = 4;
+    AvatarAnimations::IndexPointer index_;
+    std::shared_ptr<DecodedCurves> decodedCurves_ = std::make_shared<DecodedCurves>();
+    std::mutex lock_;
+    AvatarAnimations::Catalog clips_;
+    std::vector<std::pair<std::size_t, std::shared_ptr<const CharacterData>>> recent_;
+};
+
+// One per index, so a second lot load finds the clips of the first.
+std::shared_ptr<LazyCatalog> SharedLazyCatalog(const AvatarAnimations::IndexPointer& index) {
+    static std::mutex lock;
+    static std::map<const AvatarAnimations::SharedCharacterIndex*, std::shared_ptr<LazyCatalog>> catalogs;
+    const std::lock_guard guard(lock);
+    auto& slot = catalogs[index.get()];  // the catalog holds the index, so the address stays taken
+    if (!slot) slot = std::make_shared<LazyCatalog>(index);
+    return slot;
+}
+
 }  // namespace
+
+std::shared_ptr<const CharacterData> AvatarAnimations::SharedCharacterIndex::LoadFile(std::size_t file) const {
+    {
+        const std::lock_guard guard(loadedLock_);
+        if (const auto found = loaded_.find(file); found != loaded_.end())
+            if (auto alive = found->second.lock()) return alive;
+    }
+    const auto& parsed = ParsedFiles.at(file);
+    try {
+        const auto bytes = parsed.File->Read();
+        const std::string source = parsed.File->Source + ":" + parsed.File->Name;
+        auto data = std::make_shared<const CharacterData>(IsAnimationExtension(parsed.File->Extension(), ".cmx")
+                                                              ? CharacterData::ReadText(bytes, source)
+                                                              : CharacterData::ReadBinary(bytes, source));
+        const std::lock_guard guard(loadedLock_);
+        loaded_[file] = data;
+        return data;
+    } catch (const Formats::ResourceFormatException&) {
+    } catch (const Base::InvalidDataException&) {
+    } catch (const Base::ArgumentException&) {
+    }
+    return nullptr;
+}
 
 AvatarAnimations::IndexPointer AvatarAnimations::GetSharedIndex(const std::string& gameRoot,
                                                                const Content::ObjectRegistry* registry) {
@@ -294,7 +411,9 @@ AvatarAnimations::ExtractAnimationEvents(const Animation& animation) {
 
 AvatarAnimations::CatalogPointer AvatarAnimations::ReadCatalog(const std::string& gameRoot,
                                                               const Content::ObjectRegistry* registry) {
+    Base::MemMark("animations: shared index begin");
     const auto shared = GetSharedIndex(gameRoot, registry);
+    Base::MemMark("animations: shared index built");
     std::string cacheKey;
     if (registry) {
         cacheKey = BuildSearchPathCacheKey(gameRoot, *shared->Skins, *shared->Animation);
@@ -306,35 +425,17 @@ AvatarAnimations::CatalogPointer AvatarAnimations::ReadCatalog(const std::string
     const auto curveFiles = shared->Curves;
     auto result = std::make_shared<Catalog>();
     Base::HashSet<std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> seenNames;
-    std::vector<const Animation*> work;
-    for (const auto& parsed : shared->ParsedFiles)
-        for (const auto& animation : parsed.Data.Animations)
-            if (seenNames.Add(animation.Name)) work.push_back(&animation);
-    for (const Animation* animation : work) {
-        const int frameCount = animation->PlaybackFrameCount();
-        auto [events, sounds] = ExtractAnimationEvents(*animation);
-        // BCF/CMX animation headers store duration (ms) in Floats[0] and translation distance in Floats[1].
-        std::shared_ptr<LazyRootMotion> lazy;
-        if (HasRootMotionCandidate(*animation, *curveFiles)) {
-            const auto* root = FindRoot(*animation);
-            const int rootFrames = root->FrameCount;
-            const int rootFirst = root->Integers.at(2);
-            const int translations = animation->TranslationCount;
-            const int rotations = animation->RotationCount;
-            const std::string curveName = animation->CurveName;
-            lazy = std::make_shared<LazyRootMotion>([=] {
-                return ReadStandardRootMotionSamples(rootFrames, rootFirst, translations, rotations, curveName, *curveFiles,
-                                                     *decodedCurves);
-            });
-        }
-        auto markerOne = FindLocomotionMarker(*animation, "1");
-        auto markerTwo = FindLocomotionMarker(*animation, "2");
-        RootMotionSamples samples = lazy ? nullptr : std::make_shared<const std::vector<Base::Vector3>>();
-        result->Set(animation->Name, std::make_shared<const AvatarAnimationClip>(
-            animation->Name, frameCount, std::move(events), std::optional<std::vector<AvatarAnimationSoundEvent>>(std::move(sounds)),
-            animation->Floats.at(1), Base::Vector3{}, std::move(samples), animation->Floats[0], std::move(markerOne),
-            std::move(markerTwo), std::move(lazy)));
+    for (std::size_t file = 0; file < shared->ParsedFiles.size(); file++) {
+      if (shared->ParsedFiles[file].AnimationCount == 0) continue;
+      // One file at a time: the animations are not kept, only the clips made from them.
+      const auto data = shared->LoadFile(file);
+      if (!data) continue;
+      for (const Animation& animationValue : data->Animations) {
+        if (!seenNames.Add(animationValue.Name)) continue;
+        result->Set(animationValue.Name, MakeClip(animationValue, curveFiles, decodedCurves));
+      }
     }
+    Base::MemMark("animations: clip catalog built");
     if (registry) {
         std::lock_guard guard(CacheLock);
         CachedCatalogsByKey.emplace(cacheKey, result);
@@ -407,15 +508,38 @@ bool AvatarAnimations::DispatchTimeProperty(XPerson* person, AvatarAnimationPlay
 }
 
 void AvatarAnimations::Populate(SimulationWorld& world, const Formats::IffFile* global, const std::string& gameRoot,
-                                const std::optional<std::string>&, const Content::ObjectRegistry* registry) {
+                                const std::optional<std::string>& userData, const Content::ObjectRegistry* registry) {
+    PopulateCore(world, global, gameRoot, userData, registry, nullptr);
+}
+
+// The per-object tables fill themselves one object at a time (see LazyClipTable); the registry stays alive with the world.
+void AvatarAnimations::Populate(SimulationWorld& world, const Formats::IffFile* global, const std::string& gameRoot,
+                                const std::optional<std::string>& userData,
+                                std::shared_ptr<const Content::ObjectRegistry> registry) {
+    const auto* raw = registry.get();
+    PopulateCore(world, global, gameRoot, userData, raw, std::move(registry));
+}
+
+void AvatarAnimations::PopulateCore(SimulationWorld& world, const Formats::IffFile* global, const std::string& gameRoot,
+                                    const std::optional<std::string>&, const Content::ObjectRegistry* registry,
+                                    std::shared_ptr<const Content::ObjectRegistry> lazyRegistry) {
     if (!global) return;
-    const auto catalog = ReadCatalog(gameRoot, registry);
+    // The live client (lazyRegistry) makes only the clips that are asked for; the oracles read the whole catalog.
+    std::shared_ptr<LazyCatalog> lazyCatalog;
+    CatalogPointer catalog;
+    if (lazyRegistry)
+        lazyCatalog = SharedLazyCatalog(GetSharedIndex(gameRoot, registry));
+    else
+        catalog = ReadCatalog(gameRoot, registry);
+    Base::MemMark("animations: Populate begin");
     const auto tableNames = [&](std::uint16_t tableId) -> std::optional<std::vector<std::string>> {
         const auto* chunk = global->Find(ResourceType::Str, tableId);
         if (!chunk) return std::nullopt;
         return Formats::StringTable::Read(*global, *chunk).ForLanguage(1);
     };
-    const auto lookup = [&](const std::string& name) -> ClipPointer {
+    // By value: the lazy tables call this long after Populate returned.
+    const auto lookup = [catalog, lazyCatalog](const std::string& name) -> ClipPointer {
+        if (lazyCatalog) return lazyCatalog->Find(name);
         ClipPointer clip;
         return catalog->TryGetValue(name, clip) ? clip : nullptr;
     };
@@ -454,31 +578,84 @@ void AvatarAnimations::Populate(SimulationWorld& world, const Formats::IffFile* 
     addReachTable(true, 155);
     if (registry) {
         // Selectors are read straight from each entry's file; the C# caches them per file and registry.
-        for (const auto& entry : registry->Entries()) {
-            if (const auto* walk = entry->File->Find(ResourceType::Str, 150)) {
-                const auto names = Formats::StringTable::Read(*entry->File, *walk).ForLanguage(1);
-                for (std::size_t standardIndex = 0; standardIndex < names.size(); standardIndex++) {
-                    const std::string name(Base::Trim(names[standardIndex]));
-                    if (name.empty()) continue;
-                    // Every entry is read before any is applied in C#, but the dictionary only overwrites, so order is equal.
-                    if (const auto clip = lookup(name))
-                        world.CustomWalkAvatarAnimationTable.Set(CustomWalkAnimationKey{entry->Guid(), static_cast<int>(standardIndex)}, clip);
-                }
+        const auto addCustomWalk = [lookup](const Content::ObjectEntry& entry, const LazyClipTable<CustomWalkAnimationKey>::Add& add) {
+            const auto* walk = entry.File->Find(ResourceType::Str, 150);
+            if (!walk) return;
+            const auto names = Formats::StringTable::Read(*entry.File, *walk).ForLanguage(1);
+            for (std::size_t standardIndex = 0; standardIndex < names.size(); standardIndex++) {
+                const std::string name(Base::Trim(names[standardIndex]));
+                if (name.empty()) continue;
+                // Every entry is read before any is applied in C#, but the dictionary only overwrites, so order is equal.
+                if (const auto clip = lookup(name)) add(CustomWalkAnimationKey{entry.Guid(), static_cast<int>(standardIndex)}, clip);
             }
-            const int guidKey = static_cast<int>(entry->Guid());
+        };
+        const auto addObject = [lookup](const Content::ObjectEntry& entry, const LazyClipTable<ObjectAnimationKey>::Add& add) {
+            const int guidKey = static_cast<int>(entry.Guid());
             for (const std::uint16_t tableId : {129, 130, 131, 132}) {
-                const auto* chunk = entry->File->Find(ResourceType::Str, tableId);
+                const auto* chunk = entry.File->Find(ResourceType::Str, tableId);
                 if (!chunk) continue;
-                const auto names = Formats::StringTable::Read(*entry->File, *chunk).ForLanguage(1);
+                const auto names = Formats::StringTable::Read(*entry.File, *chunk).ForLanguage(1);
                 for (std::size_t index = 0; index < names.size(); index++) {
                     const std::string name(Base::Trim(names[index]));
                     if (name.empty()) continue;
-                    if (const auto clip = lookup(name))
-                        world.ObjectAvatarAnimationTable.Set(ObjectAnimationKey{guidKey, tableId, static_cast<int>(index)}, clip);
+                    if (const auto clip = lookup(name)) add(ObjectAnimationKey{guidKey, tableId, static_cast<int>(index)}, clip);
                 }
             }
+        };
+        if (!lazyRegistry) {
+            for (const auto& entry : registry->Entries()) {
+                addCustomWalk(*entry, [&](const CustomWalkAnimationKey& k, ClipPointer c) { world.CustomWalkAvatarAnimationTable.Set(k, std::move(c)); });
+                addObject(*entry, [&](const ObjectAnimationKey& k, ClipPointer c) { world.ObjectAvatarAnimationTable.Set(k, std::move(c)); });
+            }
+        } else {
+            // The entries of one guid, in registry order (the later one wins, as in the eager loop).
+            struct ByGuid {
+                std::shared_ptr<const Content::ObjectRegistry> Registry;
+                std::once_flag Built;
+                std::unordered_map<std::uint32_t, std::vector<std::size_t>> Entries;
+                const std::vector<std::size_t>* For(std::uint32_t guid) {
+                    std::call_once(Built, [&] {
+                        const auto& all = Registry->Entries();
+                        for (std::size_t i = 0; i < all.size(); i++) Entries[all[i]->Guid()].push_back(i);
+                    });
+                    const auto found = Entries.find(guid);
+                    return found == Entries.end() ? nullptr : &found->second;
+                }
+            };
+            auto state = std::make_shared<ByGuid>();
+            state->Registry = lazyRegistry;
+            const auto loadGroup = [state](const auto& adder, std::uint32_t guid) {
+                if (const auto* indexes = state->For(guid))
+                    for (const auto i : *indexes) adder(*state->Registry->Entries()[i]);
+            };
+            LazyClipTable<CustomWalkAnimationKey>::Source walks;
+            walks.LoadGroup = [=](std::uint32_t guid, const LazyClipTable<CustomWalkAnimationKey>::Add& add) {
+                loadGroup([&](const Content::ObjectEntry& entry) { addCustomWalk(entry, add); }, guid);
+            };
+            walks.LoadAll = [=](const LazyClipTable<CustomWalkAnimationKey>::Add& add) {
+                for (const auto& entry : state->Registry->Entries()) addCustomWalk(*entry, add);
+            };
+            walks.Any = [=] {
+                bool any = false;
+                for (const auto& entry : state->Registry->Entries()) {
+                    addCustomWalk(*entry, [&](const CustomWalkAnimationKey&, ClipPointer) { any = true; });
+                    if (any) break;
+                }
+                return any;
+            };
+            world.CustomWalkAvatarAnimationTable.SetSource(std::move(walks));
+            LazyClipTable<ObjectAnimationKey>::Source objects;
+            objects.LoadGroup = [=](std::uint32_t guid, const LazyClipTable<ObjectAnimationKey>::Add& add) {
+                loadGroup([&](const Content::ObjectEntry& entry) { addObject(entry, add); }, guid);
+            };
+            objects.LoadAll = [=](const LazyClipTable<ObjectAnimationKey>::Add& add) {
+                for (const auto& entry : state->Registry->Entries()) addObject(*entry, add);
+            };
+            world.ObjectAvatarAnimationTable.SetSource(std::move(objects));
         }
     }
+    if (lazyCatalog) lazyCatalog->Trim();
+    Base::MemMark("animations: Populate end");
 }
 
 }  // namespace SimsSimulation
