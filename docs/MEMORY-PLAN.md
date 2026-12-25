@@ -37,6 +37,11 @@ index is a sorted vector instead of a hash map. Measured: after the registry sca
 RSS 419 to about 390-400 MB. A cold-cache scan takes the same 8 s before and after (the game is on a spinning disk); warm, about
 0.2 s. For PS2: each first use of a small chunk is now a separate disc read, so a pack or a per-object prefetch would be wanted.
 
+Step 5e, export step (2026-12-25), measured with the headless loader `sims_load` (see `ps2/README.md`): the decoded sprite
+cache is held to 4 MB (it was 17 MB for one lot and was never trimmed), and art files are opened lazily
+(`OpenLazyReadOnly`; 12 MB was whole files). House 5 after load and export: 127 to 114 MB `malloc`; export time unchanged.
+Of the export's remaining growth, most is the scene and its stored art, which needs the baked pack (8a).
+
 ## How to measure
 
 Use the GL1 renderer (`SimsSDL --gl1 --gl1-report`) with a heap profile.

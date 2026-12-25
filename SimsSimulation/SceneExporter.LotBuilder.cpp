@@ -13,7 +13,12 @@ std::shared_ptr<const DrawGroup> SceneExporter::CachedGroup(const IffFile& file,
     return groupCache.GetOrAdd({&file, chunk.Id}, [&] { return DrawGroup::Read(file, chunk); });
 }
 std::shared_ptr<const DepthSprite> SceneExporter::CachedDepthSprite(const IffFile& file, const IffChunk& chunk) {
-    depthSpriteCache.TrimIfNeeded(4096);
+    // Decoded sprites are three bytes a pixel, every frame of them; a lot's worth is about 17 MB.
+    depthSpriteCache.TrimToBytes(DepthSpriteCacheBytes, [](const DepthSprite& sprite) {
+        std::size_t bytes = 0;
+        for (const auto& frame : sprite.Frames()) bytes += frame.Indices.size() + frame.Depth.size() + frame.Alpha.size();
+        return bytes;
+    });
     return depthSpriteCache.GetOrAdd({&file, chunk.Id}, [&] { return DepthSprite::Read(file, chunk); });
 }
 std::shared_ptr<const Sprite> SceneExporter::CachedSprite(const IffFile& file, const IffChunk& chunk) {

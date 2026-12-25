@@ -487,7 +487,8 @@ std::shared_ptr<const IffFile> SceneExporter::OpenArtwork(const std::string& pat
         const auto found = artworkFiles.find(path);
         if (found != artworkFiles.end()) return found->second;
     }
-    auto file = std::make_shared<const IffFile>(IffFile::Open(path));
+    // Art files are mostly sprites, of which a lot draws a few: the chunks are read when asked for.
+    auto file = std::make_shared<const IffFile>(IffFile::OpenLazyReadOnly(path));
     const std::lock_guard lock(artworkMutex);
     return artworkFiles.try_emplace(path, std::move(file)).first->second;
 }

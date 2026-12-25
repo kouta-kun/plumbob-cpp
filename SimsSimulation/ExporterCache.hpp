@@ -42,6 +42,18 @@ public:
             if (++removed >= toRemove) break;
         }
     }
+    // Drops arbitrary entries, when the values together weigh more than the budget, until they fit three quarters of it.
+    template <class SizeOf>
+    void TrimToBytes(std::size_t budget, SizeOf&& sizeOf) {
+        std::lock_guard guard(lock_);
+        std::size_t total = 0;
+        for (const auto& [key, value] : map_) total += sizeOf(*value);
+        if (total <= budget) return;
+        for (auto it = map_.begin(); it != map_.end() && total > budget / 4 * 3;) {
+            total -= sizeOf(*it->second);
+            it = map_.erase(it);
+        }
+    }
     template <class Factory>
     ValuePtr GetOrAdd(const Key& key, Factory&& factory) {
         {

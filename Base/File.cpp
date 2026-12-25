@@ -106,6 +106,10 @@ void WriteAllBytes(const std::string& path, ByteSpan bytes) {
 }
 
 std::string GetFullPath(const std::string& path) {
+#ifdef _EE
+    // "host:x", "cdrom0:x": a device path is already full, though std::filesystem reads it as relative.
+    if (path.find(':') != std::string::npos) return FromPath(ToPath(path).lexically_normal());
+#endif
     return FromPath(std::filesystem::absolute(ToPath(path)).lexically_normal());
 }
 

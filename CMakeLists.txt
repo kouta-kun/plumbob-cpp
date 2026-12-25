@@ -115,6 +115,10 @@ endif()
 add_executable(SimsSimulation SimsSimulation/Program.cpp)
 target_link_libraries(SimsSimulation PRIVATE sims_simulation)
 
+# Loads a lot without a renderer and reports memory; ps2/build.sh builds the same program for the PS2.
+add_executable(sims_load ps2/main.cpp)
+target_link_libraries(sims_load PRIVATE sims_simulation)
+
 add_executable(sims_dump tools/oracle/sims_dump.cpp tools/oracle/world_dump.cpp
     tools/oracle/sound_dump.cpp tools/oracle/sim_dump.cpp tools/oracle/misc_dump.cpp tools/oracle/anim_dump.cpp tools/oracle/avatar_dump.cpp tools/oracle/catalog_art_dump.cpp tools/oracle/scene_dump.cpp tools/oracle/foundation_dump.cpp tools/oracle/roof_dump.cpp
     tools/oracle/cutaway_dump.cpp tools/oracle/sprite_parts_dump.cpp tools/oracle/voxel_dump.cpp tools/oracle/shelter_dump.cpp tools/oracle/lot_scene_dump.cpp tools/oracle/appearance_dump.cpp tools/oracle/catalog_pages_dump.cpp

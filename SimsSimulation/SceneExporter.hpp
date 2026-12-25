@@ -418,6 +418,7 @@ struct SceneExporter {
     using FileId = std::tuple<const SimsEngine::Formats::IffFile*, std::uint16_t>;
     static inline ConcurrentCache<FileId, SimsEngine::Formats::DrawGroup> groupCache;
     static inline ConcurrentCache<FileId, SimsEngine::Formats::DepthSprite> depthSpriteCache;
+    static constexpr std::size_t DepthSpriteCacheBytes = 4 * 1024 * 1024;
     static inline ConcurrentCache<FileId, SimsEngine::Formats::Sprite> spriteCache;
     // (file, palette id, sprite key, frame)
     static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, int, int, int>, std::vector<std::uint8_t>>
