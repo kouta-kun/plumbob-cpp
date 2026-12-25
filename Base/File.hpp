@@ -25,6 +25,9 @@ public:
 private:
 #ifdef _WIN32
     void* handle_;
+#elif defined(_EE)
+    std::string path_;
+    std::int64_t length_;
 #else
     int descriptor_;
 #endif

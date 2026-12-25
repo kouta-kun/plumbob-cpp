@@ -17,6 +17,7 @@
 #include "SimsSimulation/SimulationServer.hpp"
 
 #ifdef _EE
+#include <kernel.h>
 #include <unistd.h>
 extern "C" char _end[];  // the end of the program's code, data and bss
 #endif
@@ -30,6 +31,8 @@ void Report(const char* what) {
 #ifdef _EE
     std::printf("MEM %-28s program image ends at %.2f MB, heap ends at %.2f MB of RAM\n", what,
                 reinterpret_cast<std::uintptr_t>(_end) / 1048576.0, reinterpret_cast<std::uintptr_t>(sbrk(0)) / 1048576.0);
+    std::printf("MEM %-28s the kernel reports %.0f MB, heap may grow to %.2f MB\n", what, GetMemorySize() / 1048576.0,
+                reinterpret_cast<std::uintptr_t>(EndOfHeap()) / 1048576.0);
 #endif
     std::fflush(stdout);
 }

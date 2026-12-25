@@ -1,3 +1,7 @@
+#ifdef _EE
+#include <array>
+#include <mutex>
+#endif
 #include "Base/File.hpp"
 
 #include <algorithm>
@@ -61,6 +65,74 @@ void FileHandle::ReadExact(std::int64_t offset, std::span<std::uint8_t> destinat
         if (!ReadFile(handle_, destination.data() + total, wanted, &read, &position) || read == 0)
             throw EndOfStreamException(what + std::to_string(at) + ".");
         total += read;
+    }
+}
+
+#elif defined(_EE)
+
+// The EE has 64 descriptors and the engine keeps a handle for every FAR archive, so the handles share a few.
+namespace {
+
+struct PooledFile {
+    const FileHandle* Owner = nullptr;
+    int Descriptor = -1;
+    std::uint32_t Used = 0;
+};
+
+std::mutex poolLock;
+std::array<PooledFile, 32> pool;
+std::uint32_t poolClock = 0;
+
+// The owner's descriptor, opened in place of the least recently used one if it has none. Call with the lock held.
+int Borrow(const FileHandle* owner, const std::string& path) {
+    PooledFile* slot = &pool[0];
+    for (auto& file : pool) {
+        if (file.Owner == owner) {
+            file.Used = ++poolClock;
+            return file.Descriptor;
+        }
+        if (file.Used < slot->Used) slot = &file;
+    }
+    if (slot->Owner) ::close(slot->Descriptor);
+    *slot = {};
+    const int descriptor = ::open(path.c_str(), O_RDONLY);
+    if (descriptor >= 0) *slot = {owner, descriptor, ++poolClock};
+    return descriptor;
+}
+
+}  // namespace
+
+FileHandle::FileHandle(const std::string& path) : path_(path) {
+    const std::lock_guard lock(poolLock);
+    const int descriptor = Borrow(this, path_);
+    if (descriptor < 0) ThrowOpenFailure(path);
+    struct stat status {};
+    if (::fstat(descriptor, &status) != 0) throw IOException("Could not get a file's length.");
+    length_ = status.st_size;
+}
+
+FileHandle::~FileHandle() {
+    const std::lock_guard lock(poolLock);
+    for (auto& file : pool) {
+        if (file.Owner != this) continue;
+        ::close(file.Descriptor);
+        file = {};
+    }
+}
+
+std::int64_t FileHandle::Length() const { return length_; }
+
+void FileHandle::ReadExact(std::int64_t offset, std::span<std::uint8_t> destination, const char* what) const {
+    const std::lock_guard lock(poolLock);
+    const int descriptor = Borrow(this, path_);
+    std::size_t total = 0;
+    while (total < destination.size()) {
+        const auto read = descriptor < 0 ? -1
+                                         : ::pread(descriptor, destination.data() + total, destination.size() - total,
+                                                   static_cast<off_t>(offset + static_cast<std::int64_t>(total)));
+        if (read < 0 && errno == EINTR) continue;
+        if (read <= 0) throw EndOfStreamException(what + std::to_string(offset + static_cast<std::int64_t>(total)) + ".");
+        total += static_cast<std::size_t>(read);
     }
 }
 

@@ -42,6 +42,10 @@ cache is held to 4 MB (it was 17 MB for one lot and was never trimmed), and art 
 (`OpenLazyReadOnly`; 12 MB was whole files). House 5 after load and export: 127 to 114 MB `malloc`; export time unchanged.
 Of the export's remaining growth, most is the scene and its stored art, which needs the baked pack (8a).
 
+PS2 check (2026-12-25): `sims_load` runs on PCSX2 and uses what the 32-bit Linux build does, within 3 MB (table in
+`ps2/README.md`). Without the expansions (base game plus the career archive) the headless load is 62 MB instead of
+112 MB (64-bit), and the GL1 client 208 MB `malloc` instead of 268 MB.
+
 ## How to measure
 
 Use the GL1 renderer (`SimsSDL --gl1 --gl1-report`) with a heap profile.

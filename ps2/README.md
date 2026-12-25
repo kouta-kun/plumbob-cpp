@@ -11,11 +11,25 @@ profile in `work/runtime/profiles/player` (the import's file copy fails on the h
 
 ## State (2026-12-25)
 
-- The whole engine and simulation compile and link for the PS2 (5.6-10 MB of code and static data). `compat.hpp` covers
-  what newlib and its libstdc++ lack; `hostfs.cpp` fixes `stat` on the host drive; `linkfile` keeps the unwind tables.
-- The load does NOT complete: during the object registry scan, after `Objects.far` has been read for a while, `lseek`
-  and `open` start returning -1 (errno 54786) on the main thread. The same reads work in a small test program. Cause
-  unknown. No PS2 memory figure for a loaded lot yet.
-- Linux, same program, house 5: 64-bit 127 MB `malloc` in use after load and export, 32-bit (`-m32`) 111 MB. After the
-  sprite cache budget: 64-bit 114 MB (32-bit not re-measured).
-- The float conversions in `compat.hpp` are not checked against .NET's; do not use this build for behaviour.
+- The lot loads and exports on the PS2 (PCSX2, 128 MB). The six scene files are byte-identical to 32-bit Linux's.
+- House 5, all expansions, `malloc` in use after load and export:
+
+  | | in use | heap |
+  |---|---|---|
+  | PS2 | 100.2 MB | ends at 115.3 MB of RAM, program image (9.7 MB) included |
+  | Linux 32-bit (`-m32`) | 97.8 MB | 106.0 MB |
+  | Linux 64-bit | 114.9 MB | 128.7 MB |
+
+- Base game plus `ExpansionShared.far` (career data), Linux 64-bit: 62 MB against 112 MB with everything.
+
+## What the PS2 build replaces
+
+- `mutex.cpp`: `std::mutex` and every `shared_ptr` control block take a kernel semaphore each in pthread-embedded, and
+  there are 256. These mutexes use none.
+- `Base/File.cpp` (`_EE`): there are 64 file descriptors and every FAR archive stays open, so handles share 32.
+- `compat.hpp` covers what newlib and its libstdc++ lack; `hostfs.cpp` fixes `stat` on the host drive; `linkfile` keeps
+  the unwind tables.
+- The float conversions in `compat.hpp` are not checked against .NET's.
+
+Semaphore and descriptor exhaustion do not show up as such (failed host I/O, `ENOMEM`), and `printf` can stop working
+with them; `sio_puts` still prints.
