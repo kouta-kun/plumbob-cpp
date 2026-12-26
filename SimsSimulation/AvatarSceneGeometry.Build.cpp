@@ -461,7 +461,7 @@ std::vector<AvatarSceneGeometry::Part> AvatarSceneGeometry::Build(XPerson* perso
                     const Matrix4x4& blendMatrix = boneMatrices[static_cast<std::size_t>(meshBoneToSkeleton[static_cast<std::size_t>(blendBone)])];
                     const auto& blendSource = mesh.Vertices[static_cast<std::size_t>(blendVertexForVertex[vertexIndex])];
                     const Vector3 blendPosition = Base::Transform(blendSource.Position, blendMatrix);
-                    const float blendWeight = blendWeightForVertex[vertexIndex];
+                    const float blendWeight = static_cast<float>(blendWeightForVertex[vertexIndex]) / 32768.f;
                     position = Base::Lerp(position, blendPosition, blendWeight);
                     // Blend vertex normals in original SKN/BMF assets are exported from the wrong
                     // vertex index and frequently point inward; only blend positions, keeping the
@@ -499,7 +499,9 @@ std::vector<AvatarSceneGeometry::Part> AvatarSceneGeometry::Build(XPerson* perso
                     posedHead.UVs[v] = posedScratch[v].UV;
                     posedHead.OnHead[v] = framesHead && meshLayout.IsHeadBoneVertex[v];
                 }
-                posedHead.Faces = meshLayout.FacesTuples;
+                const auto& corners = meshLayout.FlatFaceIndices;
+                posedHead.Faces.reserve(corners.size() / 3);
+                for (std::size_t i = 0; i + 2 < corners.size(); i += 3) posedHead.Faces.emplace_back(corners[i], corners[i + 1], corners[i + 2]);
                 posedHead.Texture = texture->Bytes;
                 posedHead.HeadPivot = pieHeadPivot;
                 posedHead.HeadHeight = pieHeadHeight;
@@ -553,7 +555,7 @@ std::vector<AvatarSceneGeometry::Part> AvatarSceneGeometry::Build(XPerson* perso
                         const Matrix4x4& blendMatrix = boneMatrices[static_cast<std::size_t>(needsBoneMap[static_cast<std::size_t>(blendBone)])];
                         const Vector3 blendPosition =
                             Base::Transform(needsMesh.Vertices[static_cast<std::size_t>(needsLayout.BlendVertexForVertex[vertexIndex])].Position, blendMatrix);
-                        position = Base::Lerp(position, blendPosition, needsLayout.BlendWeightForVertex[vertexIndex]);
+                        position = Base::Lerp(position, blendPosition, static_cast<float>(needsLayout.BlendWeightForVertex[vertexIndex]) / 32768.f);
                     }
                     const Vector3 rootPosition = Base::Transform(position, rootTransform);
                     const Vector3 lotPosition = AvatarCoordinates::ToLot(rootPosition);

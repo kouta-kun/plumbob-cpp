@@ -145,8 +145,10 @@ AvatarSceneGeometry::MeshBindingLayout::MeshBindingLayout(const Mesh& mesh) {
     const std::size_t vertexCount = mesh.TextureCoordinates.size();
     BoneForVertex.assign(vertexCount, 0);
     BlendBoneForVertex.assign(vertexCount, -1);
-    BlendWeightForVertex.assign(vertexCount, 0.f);
+    BlendWeightForVertex.assign(vertexCount, 0);
     BlendVertexForVertex.assign(vertexCount, 0);
+    if (mesh.Vertices.size() > 0xFFFF || mesh.Bones.size() > 0x7FFF)
+        throw Base::InvalidDataException("Avatar mesh is too large");
     for (const auto& binding : mesh.Bindings) {
         if (binding.Bone < 0 || binding.Bone >= static_cast<int>(mesh.Bones.size())) {
             HasInvalidBoneIndex = true;
@@ -154,14 +156,16 @@ AvatarSceneGeometry::MeshBindingLayout::MeshBindingLayout(const Mesh& mesh) {
         }
         for (int vertex = binding.FirstVertex; vertex < binding.FirstVertex + binding.VertexCount; vertex++) {
             if (static_cast<std::size_t>(vertex) >= vertexCount) throw Base::IndexOutOfRangeException("Index was outside the bounds of the array.");
-            BoneForVertex[static_cast<std::size_t>(vertex)] = binding.Bone;
+            BoneForVertex[static_cast<std::size_t>(vertex)] = static_cast<std::int16_t>(binding.Bone);
         }
         for (int index = binding.FirstBlend; index < binding.FirstBlend + binding.BlendCount; index++) {
             const auto& blend = mesh.Blends.at(static_cast<std::size_t>(index));
             const auto v = static_cast<std::size_t>(blend.Vertex);
-            BlendBoneForVertex.at(v) = binding.Bone;
-            BlendWeightForVertex[v] = static_cast<float>(blend.Weight) / 32768.f;
-            BlendVertexForVertex[v] = static_cast<int>(vertexCount) + index;
+            BlendBoneForVertex.at(v) = static_cast<std::int16_t>(binding.Bone);
+            BlendWeightForVertex[v] = static_cast<std::uint16_t>(blend.Weight);
+            const std::size_t other = vertexCount + static_cast<std::size_t>(index);
+            if (other > 0xFFFF) throw Base::InvalidDataException("Avatar mesh is too large");
+            BlendVertexForVertex[v] = static_cast<std::uint16_t>(other);
         }
     }
     IsLeftFootVertex.assign(vertexCount, false);
@@ -185,15 +189,12 @@ AvatarSceneGeometry::MeshBindingLayout::MeshBindingLayout(const Mesh& mesh) {
         }
     }
     const std::size_t faceCount = mesh.Faces.size();
-    FlatFaceIndices.assign(faceCount * 3, 0);
-    FacesTuples.reserve(faceCount);
-    for (std::size_t f = 0; f < faceCount; f++) {
-        const auto& face = mesh.Faces[f];
-        FlatFaceIndices[f * 3] = face.A;
-        FlatFaceIndices[f * 3 + 1] = face.B;
-        FlatFaceIndices[f * 3 + 2] = face.C;
-        FacesTuples.emplace_back(face.A, face.B, face.C);
-    }
+    FlatFaceIndices.reserve(faceCount * 3);
+    for (const auto& face : mesh.Faces)
+        for (const int corner : {static_cast<int>(face.A), static_cast<int>(face.B), static_cast<int>(face.C)}) {
+            if (corner < 0 || corner > 0xFFFF) throw Base::IndexOutOfRangeException("Index was outside the bounds of the array.");
+            FlatFaceIndices.push_back(static_cast<std::uint16_t>(corner));
+        }
 }
 
 const AvatarSceneGeometry::SkeletonMeshMap& AvatarSceneGeometry::MeshBindingLayout::ResolveSkeleton(const Mesh& mesh, const Skeleton& skeleton,

@@ -192,15 +192,15 @@ public:
         const SkeletonMeshMap& ResolveSkeleton(const SimsEngine::Formats::Mesh& mesh, const SimsEngine::Formats::Skeleton& skeleton,
                                                AvatarSceneGeometry& owner);
         bool HasInvalidBoneIndex = false;
-        std::vector<int> BoneForVertex;
-        std::vector<int> BlendBoneForVertex;
-        std::vector<float> BlendWeightForVertex;
-        std::vector<int> BlendVertexForVertex;
+        // Two bytes each: every mesh drawn is kept, and these were 4 MB in a house of three Sims.
+        std::vector<std::int16_t> BoneForVertex;
+        std::vector<std::int16_t> BlendBoneForVertex;
+        std::vector<std::uint16_t> BlendWeightForVertex;  // of 32768
+        std::vector<std::uint16_t> BlendVertexForVertex;
         std::vector<bool> IsLeftFootVertex;
         std::vector<bool> IsRightFootVertex;
         std::vector<bool> IsHeadBoneVertex;
-        std::vector<int> FlatFaceIndices;
-        std::vector<std::tuple<int, int, int>> FacesTuples;
+        std::vector<std::uint16_t> FlatFaceIndices;
         std::unordered_map<const SimsEngine::Formats::Skeleton*, SkeletonMeshMap> SkeletonMaps;
     };
 

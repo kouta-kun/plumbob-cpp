@@ -23,13 +23,15 @@ public:
 
     int Width() const { return width_; }
     int Height() const { return height_; }
-    const Base::Bytes& Pixels() const { return pixels_; }
-    Base::Bytes& Pixels() { return pixels_; }
+    const Base::Bytes& Pixels() const { Unpack(); return pixels_; }
+    Base::Bytes& Pixels() { Unpack(); return pixels_; }
     int Version() const { return version_; }
     // The renderer calls this once the pixels are on the GPU: the CPU copy is as large as the texture. A released texture
     // cannot be uploaded again, so the renderer keeps its GPU copy for as long as anything else holds the texture.
     void ReleasePixels() {
         Base::Bytes().swap(pixels_);
+        Base::Bytes().swap(indices_);
+        Base::Bytes().swap(palette_);
         released_ = true;
     }
     bool PixelsReleased() const { return released_; }
@@ -38,9 +40,15 @@ public:
     void Replace(UIRegion region, int mipmapLevel, Base::ByteSpan bytes, int bytesPerRow);
 
 private:
+    // A picture of up to 256 colours waits for its upload as palette indices, a quarter of the size: much of the
+    // interface is loaded long before it is drawn, if it ever is.
+    void Pack();
+    void Unpack() const;
+
     int width_;
     int height_;
-    Base::Bytes pixels_;
+    mutable Base::Bytes pixels_;
+    mutable Base::Bytes indices_, palette_;
     int version_ = 0;
     bool released_ = false;
 };
