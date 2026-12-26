@@ -248,9 +248,8 @@ private:
     std::unordered_map<std::string, GPUTexturePtr> textureCache_;  // by file name within sceneRoot_
     // The part of the scene that does not move, which animation frames are added to.
     std::size_t staticTextureCount_ = 0;
-    std::vector<LotScene::Sprite> staticSprites_;
-    std::vector<LotScene::Mesh> staticMeshes_;
-    std::vector<std::optional<MeshSlice>> staticMeshSlices_;
+    // The scene's sprites and meshes that belong to no object, which are at the front.
+    std::size_t staticSpriteCount_ = 0, staticMeshCount_ = 0;
     std::optional<SceneAnimation> pendingAnimation_;
     long long sceneRevision_ = 0;
     std::optional<std::tuple<int, int, int, bool, long long>> foundationSideBrush_;

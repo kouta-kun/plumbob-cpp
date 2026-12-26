@@ -134,7 +134,7 @@ struct SceneExporter {
     };
     struct TerrainVertex {
         float X = 0, Y = 0;
-        int R = 0, G = 0, B = 0, Dr = 0, Dg = 0, Db = 0, Grass = 0;
+        std::uint8_t R = 0, G = 0, B = 0, Dr = 0, Dg = 0, Db = 0, Grass = 0;
         Base::Json ToJson() const;
     };
     struct WallStyleArt {
@@ -229,6 +229,8 @@ struct SceneExporter {
     // memory of the largest art. The client turns it off; it is on by default so exports match the C# ones.
     static inline bool NearArt = true;
     static inline bool FarArt = true;  // the same for the far zoom, whose view then scales the medium art down
+    static inline bool PaletteArt = false;  // object sprites kept as "pal8" (Base/PaletteImage.hpp), not "rgba"
+    static inline bool OverheadMaps = true;  // off where nothing draws with them (the PS2)
     static inline bool SurroundingPlants = true;  // the decorative wild plants drawn outside the lot
     static bool FrameHasPixels(int width, int height) { return width > 0 && height > 0; }
     static bool HasFloorArtwork(std::uint16_t pattern) { return pattern != 0 && pattern != 0xff; }

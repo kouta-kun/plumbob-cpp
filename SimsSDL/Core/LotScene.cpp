@@ -1,3 +1,4 @@
+#include "Base/PaletteImage.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
 
 #include <algorithm>
@@ -783,6 +784,12 @@ Base::Bytes LotScene::DecodeTextureBytes(const Texture& texture, Base::Bytes dat
             throw ContentError("Truncated lot texture: " + texture.File);
         return data;
     }
+    if (encoding == "pal8") {
+        auto pixels = Base::PaletteImage::Unpack(data.data(), data.size(),
+                                                 static_cast<std::size_t>(texture.Width) * static_cast<std::size_t>(texture.Height));
+        if (!pixels) throw ContentError("Truncated lot texture: " + texture.File);
+        return std::move(*pixels);
+    }
     if (encoding == "bmp") {
         auto image = SimsSimulation::BitmapCodec::Read(data);
         if (image.Width != texture.Width || image.Height != texture.Height)
@@ -957,7 +964,8 @@ void LotScene::Validate(const ValidatedState& validated, bool wallSurface, bool 
         }
         const auto encoding = texture.Encoding.value_or("rgba");
         if (texture.Width <= 0 || texture.Height <= 0 || texture.Width > 4096 || texture.Height > 4096 ||
-            (encoding != "rgba" && encoding != "bmp" && encoding != "tga" && encoding != "png" && encoding != "depth8"))
+            (encoding != "rgba" && encoding != "bmp" && encoding != "tga" && encoding != "png" && encoding != "depth8" &&
+             encoding != "pal8"))
             throw ContentError("Invalid lot texture metadata");
         ResourceKey(texture.File);
         textureBytes += texture.ByteSize();

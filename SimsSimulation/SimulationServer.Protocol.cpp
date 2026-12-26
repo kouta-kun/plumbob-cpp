@@ -407,7 +407,11 @@ bool SimulationServer::HandleCore(const Json& request, const std::string& id, co
     } else if (op == "sceneAck") {
         const auto acknowledged = Request::Int64(Request::Required(request, "revision"));
         if (acknowledged < 1 || acknowledged > revision) throw Base::ArgumentException("Invalid scene acknowledgement");
+#ifdef _EE
+        InMemorySessionAssets::PruneOldScenes(SceneDirectory(), acknowledged);  // a scene is a megabyte or more
+#else
         InMemorySessionAssets::PruneOldScenes(SceneDirectory(), acknowledged - 1);
+#endif
         if (Base::Directory::Exists(SceneDirectory())) {
             for (const auto& path : Base::Directory::EnumerateFiles(SceneDirectory())) {
                 const auto name = Path::GetFileName(path);

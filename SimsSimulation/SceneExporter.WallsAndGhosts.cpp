@@ -281,8 +281,7 @@ SceneExporter::ByteArray SceneExporter::GetPartRgbaBytes(const IffFile& file, co
     if (!palette) return nullptr;
     const bool doubleAlpha = (part.Flags & 0x10) != 0;
     const int spriteKey = part.SpriteId | (doubleAlpha ? 0x1000000 : 0);
-    partRgbaBytesCache.TrimIfNeeded(4096);
-    return partRgbaBytesCache.GetOrAdd({&file, paletteId, spriteKey | (frame == nullptr ? 0x2000000 : 0), part.Frame}, [&] {
+    const auto make = [&] {
         std::vector<std::uint8_t> buffer(static_cast<std::size_t>(width) * height * 4);
         for (int pixel = 0; pixel < width * height; pixel++) {
             // Sims.exe culls 5-bit SPR2 alpha values below 8 as transparent.
@@ -299,7 +298,11 @@ SceneExporter::ByteArray SceneExporter::GetPartRgbaBytes(const IffFile& file, co
             buffer[at + 3] = alpha;
         }
         return buffer;
-    });
+    };
+    // Where the art is stored packed, the colours are only wanted for as long as that takes.
+    if (PaletteArt) return std::make_shared<const std::vector<std::uint8_t>>(make());
+    partRgbaBytesCache.TrimIfNeeded(4096);
+    return partRgbaBytesCache.GetOrAdd({&file, paletteId, spriteKey | (frame == nullptr ? 0x2000000 : 0), part.Frame}, make);
 }
 
 SceneExporter::ByteArray SceneExporter::GetPartDepthBytes(const IffFile& file, const DrawGroupSprite& part, const DepthFrame& frame) {

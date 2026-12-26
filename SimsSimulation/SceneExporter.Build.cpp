@@ -9,6 +9,7 @@
 #include <map>
 #include <sstream>
 
+#include "Base/PaletteImage.hpp"
 #include "Base/Path.hpp"
 #include "SimsEngine/Formats/LotObjects.hpp"
 #include "SimsEngine/Formats/ObjectState.hpp"
@@ -943,11 +944,13 @@ SceneExporter::BuildResult SceneExporter::Build(
                 if (viewingBasement) {
                     const auto soil = camera.Project(x, y, Elevation(x, y));
                     const float soilShade = 0.82f + static_cast<float>(vertexShade) / 127.f * 0.18f;
-                    return TerrainVertex{soil.X, soil.Y, static_cast<int>(62 * soilShade), static_cast<int>(48 * soilShade), static_cast<int>(38 * soilShade),
-                                         static_cast<int>(44 * soilShade), static_cast<int>(33 * soilShade), static_cast<int>(26 * soilShade), 255};
+                    const auto dirt = [soilShade](int c) { return static_cast<std::uint8_t>(static_cast<float>(c) * soilShade); };
+                    return TerrainVertex{soil.X, soil.Y, dirt(62), dirt(48), dirt(38), dirt(44), dirt(33), dirt(26), 255};
                 }
                 const auto point = camera.Project(x, y, Elevation(x, y));
-                return TerrainVertex{point.X, point.Y, lightColor.R, lightColor.G, lightColor.B, darkColor.R, darkColor.G, darkColor.B, grassState};
+                const auto byte = [](auto c) { return static_cast<std::uint8_t>(c); };
+                return TerrainVertex{point.X, point.Y, byte(lightColor.R), byte(lightColor.G), byte(lightColor.B),
+                                     byte(darkColor.R), byte(darkColor.G), byte(darkColor.B), byte(grassState)};
             };
             Lap("terrain");
             // Studio Town lots (except 86 on the green park) sit over unpainted grey/pink slabs on the base map.
@@ -2627,9 +2630,16 @@ SceneExporter::BuildResult SceneExporter::Build(
             const std::string name = doubleAlpha && files.ContainsKey(baseName)
                                          ? "sprite-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + "-a2.rgba"
                                          : baseName;
+            const char* encoding = "rgba";
+            if (PaletteArt && overrideRgba == nullptr) {
+                if (auto packed = Base::PaletteImage::Pack(bytes->data(), bytes->size() / 4)) {
+                    bytes = std::make_shared<const std::vector<std::uint8_t>>(packed->begin(), packed->end());
+                    encoding = "pal8";
+                }
+            }
             files.Set(name, bytes);
             const int texture = static_cast<int>(textures.size());
-            textures.push_back(Texture{name, width, height, "rgba"});
+            textures.push_back(Texture{name, width, height, encoding});
             spriteTextures.Set(key, texture);
             return texture;
         };
@@ -4629,7 +4639,7 @@ SceneExporter::BuildResult SceneExporter::Build(
         soundSources.push_back(record);
     }
     std::optional<OverheadMapRecord> overheadMap;
-    if (!animating && !lotThumbnail) {
+    if (OverheadMaps && !animating && !lotThumbnail) {
         constexpr int samples = 8;
         const auto shelterCache = GetShelterCache(lot, world);
         if (shelterCache->CachedOverheadMap && shelterCache->CachedOverheadLotSize == lotSize && shelterCache->CachedOverheadBaseHeight == baseHeight) {

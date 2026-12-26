@@ -211,6 +211,12 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
             UpdateWallPaintPreview(std::nullopt);
         scene_ = std::move(scene);
         buildGridDirty_ = true;
+        // What does not move comes first, so that an animation frame only replaces the tail: no second copy of it.
+        const auto unmoving = [](const auto& item) { return item.ObjectID.value_or(0) == 0; };
+        std::stable_partition(scene_->Sprites.begin(), scene_->Sprites.end(), unmoving);
+        if (scene_->Meshes)
+            std::stable_partition(scene_->Meshes->begin(), scene_->Meshes->end(),
+                                  [](const LotScene::Mesh& mesh) { return mesh.ObjectID == 0; });
 
         terrainBuffer_ = scene_->TerrainVertices ? MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_)) : nullptr;
         if (!keepSurroundings) {
@@ -225,16 +231,10 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
         meshBounds_ = ComputeMeshBounds(meshes);
 
         staticTextureCount_ = scene_->Textures.size();
-        staticSprites_.clear();
-        for (const auto& sprite : scene_->Sprites)
-            if (sprite.ObjectID.value_or(0) == 0) staticSprites_.push_back(sprite);
-        staticMeshes_.clear();
-        staticMeshSlices_.clear();
-        for (std::size_t i = 0; i < meshes.size(); i++) {
-            if (meshes[i].ObjectID != 0) continue;
-            staticMeshes_.push_back(meshes[i]);
-            staticMeshSlices_.push_back(meshSlices_[i]);
-        }
+        staticSpriteCount_ = static_cast<std::size_t>(std::count_if(scene_->Sprites.begin(), scene_->Sprites.end(), unmoving));
+        staticMeshCount_ = static_cast<std::size_t>(std::count_if(meshes.begin(), meshes.end(), [](const LotScene::Mesh& mesh) {
+            return mesh.ObjectID == 0;
+        }));
 
         UpdateDrawLists();
     });
@@ -300,16 +300,16 @@ void LotRenderer::ApplyPendingAnimation(SDL_GPUCommandBuffer* command) {
     auto& scene = *scene_;
     scene.Textures.resize(staticTextureCount_);
     scene.Textures.insert(scene.Textures.end(), frame.Textures.begin(), frame.Textures.end());
-    scene.Sprites = staticSprites_;
+    scene.Sprites.resize(staticSpriteCount_);
     scene.Sprites.insert(scene.Sprites.end(), frame.Sprites.begin(), frame.Sprites.end());
-    auto meshes = staticMeshes_;
-    meshes.insert(meshes.end(), frame.Meshes.begin(), frame.Meshes.end());
-    scene.Meshes = std::move(meshes);
+    if (!scene.Meshes) scene.Meshes.emplace();
+    scene.Meshes->resize(staticMeshCount_);
+    scene.Meshes->insert(scene.Meshes->end(), frame.Meshes.begin(), frame.Meshes.end());
     scene.CensorRects = frame.CensorRects;
     scene.NonInteractiveObjectIds = frame.NonInteractiveObjectIds;
     if (frame.Lighting) scene.Lighting = frame.Lighting;
 
-    meshSlices_ = staticMeshSlices_;
+    meshSlices_.resize(staticMeshCount_);
     GPU.BatchingUploads(
         [&] {
             const auto dynamic = MakeCombinedMeshes(frame.Meshes);

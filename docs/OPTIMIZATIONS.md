@@ -86,6 +86,11 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 | Interface pictures of up to 256 colours held as palette indices until their one upload (lossless) | about 2.7 MB | maybe: helps any client that loads the panels early |
 | Sim mesh binding tables in 2-byte numbers, face list not stored twice | small (under 0.3 MB; the tables were never large) | no |
 | Vertex buffers keep only what the PS2 draws with: ground 48 to 12 bytes a vertex, meshes 48 to 32 (VU1 reads the new layout) | vertex buffers 4.0 to 1.5 MB, picture unchanged | no: the PC shaders read the rest |
+| Sprites and meshes of no object sorted to the front, so an animation frame replaces the tail: no second copy of the unmoving ones | with the next three, data in use 34.2 to 31.8 MB, picture unchanged | yes: the C# copies them too if it keeps a second list |
+| No overhead map where nothing draws with it (the PS2): it was held three times, about 2 MB | measured with the above | no: the PC shaders use it |
+| Only the scene last read is kept, not the one before (PS2) | not seen at load; a scene a change | no |
+| Scene builder's ground colours in bytes, not integers | measured with the above | no |
+| Object sprites kept as indices and a palette (lossless), and their RGBA not cached (PS2) | about 0.4 MB; data in use 31.8 to 31.4 MB, picture unchanged | maybe: any client that uploads palettized textures |
 
 The first two: allocated memory 39.9 to 36.9 MB.
 

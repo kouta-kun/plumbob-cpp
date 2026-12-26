@@ -415,6 +415,8 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     SimsSimulation::SceneExporter::NearArt = false;
     SimsSimulation::SceneExporter::FarArt = false;
+    SimsSimulation::SceneExporter::OverheadMaps = false;
+    SimsSimulation::SceneExporter::PaletteArt = true;
     SimsSimulation::SceneExporter::SurroundingPlants = false;
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();

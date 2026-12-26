@@ -1,6 +1,7 @@
 // C++ only: the client builds its scene from the exporter's structs; it must be the scene the JSON would have given.
 #include <doctest.h>
 
+#include "Base/PaletteImage.hpp"
 #include "Base/Json.hpp"
 #include "LotSceneDump.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
@@ -169,4 +170,17 @@ TEST_SUITE("LotSceneHandoffTests") {
         CHECK(root == SimsSimulation::InMemorySessionAssets::Canonicalize("/lot-scene-handoff-test"));
         SimsSimulation::InMemorySessionAssets::DeleteFile(path);
     }
+}
+
+TEST_CASE("A picture of few colours comes back from its palette form unchanged") {
+    Base::Bytes rgba;
+    for (int i = 0; i < 600; i++) rgba.insert(rgba.end(), {static_cast<std::uint8_t>(i % 7), 2, 3, static_cast<std::uint8_t>(i % 3)});
+    const auto packed = Base::PaletteImage::Pack(rgba.data(), 600);
+    REQUIRE(packed);
+    CHECK(packed->size() < rgba.size() / 2);
+    CHECK(Base::PaletteImage::Unpack(packed->data(), packed->size(), 600) == rgba);
+    CHECK_FALSE(Base::PaletteImage::Unpack(packed->data(), packed->size() - 1, 600));
+    for (int i = 0; i < 600; i++) rgba[static_cast<std::size_t>(i) * 4 + 1] = static_cast<std::uint8_t>(i);
+    for (int i = 0; i < 600; i++) rgba[static_cast<std::size_t>(i) * 4 + 2] = static_cast<std::uint8_t>(i >> 8);
+    CHECK_FALSE(Base::PaletteImage::Pack(rgba.data(), 600));
 }

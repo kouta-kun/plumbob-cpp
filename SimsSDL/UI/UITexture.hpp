@@ -30,8 +30,7 @@ public:
     // cannot be uploaded again, so the renderer keeps its GPU copy for as long as anything else holds the texture.
     void ReleasePixels() {
         Base::Bytes().swap(pixels_);
-        Base::Bytes().swap(indices_);
-        Base::Bytes().swap(palette_);
+        Base::Bytes().swap(packed_);
         released_ = true;
     }
     bool PixelsReleased() const { return released_; }
@@ -48,7 +47,7 @@ private:
     int width_;
     int height_;
     mutable Base::Bytes pixels_;
-    mutable Base::Bytes indices_, palette_;
+    mutable Base::Bytes packed_;
     int version_ = 0;
     bool released_ = false;
 };

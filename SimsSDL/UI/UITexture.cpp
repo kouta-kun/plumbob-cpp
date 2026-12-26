@@ -1,6 +1,7 @@
 #include "SimsSDL/UI/UITexture.hpp"
 
-#include <array>
+#include "Base/PaletteImage.hpp"
+
 #include <cstring>
 #include <utility>
 
@@ -17,38 +18,18 @@ UITexture::UITexture(int width, int height, Base::Bytes pixels)
 
 void UITexture::Pack() {
     const std::size_t count = pixels_.size() / 4;
-    if (count < 1024 || pixels_.size() % 4 != 0) return;  // not worth the trouble
-    constexpr std::size_t Slots = 1024;
-    std::array<std::uint32_t, Slots> colors{};
-    std::array<std::int16_t, Slots> index;
-    index.fill(-1);
-    Base::Bytes indices(count), palette;
-    palette.reserve(256 * 4);
-    for (std::size_t i = 0; i < count; i++) {
-        std::uint32_t color;
-        std::memcpy(&color, pixels_.data() + i * 4, 4);
-        std::size_t slot = (color * 2654435761u) >> 22;
-        while (index[slot] >= 0 && colors[slot] != color) slot = (slot + 1) % Slots;
-        if (index[slot] < 0) {
-            if (palette.size() == 256 * 4) return;  // too many colours: stays as it is
-            colors[slot] = color;
-            index[slot] = static_cast<std::int16_t>(palette.size() / 4);
-            palette.insert(palette.end(), pixels_.data() + i * 4, pixels_.data() + i * 4 + 4);
-        }
-        indices[i] = static_cast<std::uint8_t>(index[slot]);
-    }
-    indices_ = std::move(indices);
-    palette_ = Base::Bytes(palette.begin(), palette.end());
+    if (count < 1024 || count * 4 != pixels_.size() || count != static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_)) return;  // not worth the trouble
+    auto packed = Base::PaletteImage::Pack(pixels_.data(), count);
+    if (!packed) return;  // too many colours: stays as it is
+    packed_ = std::move(*packed);
     Base::Bytes().swap(pixels_);
 }
 
 void UITexture::Unpack() const {
-    if (indices_.empty()) return;
-    pixels_.resize(indices_.size() * 4);
-    for (std::size_t i = 0; i < indices_.size(); i++)
-        std::memcpy(pixels_.data() + i * 4, palette_.data() + std::size_t{indices_[i]} * 4, 4);
-    Base::Bytes().swap(indices_);
-    Base::Bytes().swap(palette_);
+    if (packed_.empty()) return;
+    pixels_ = *Base::PaletteImage::Unpack(packed_.data(), packed_.size(),
+                                          static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_));
+    Base::Bytes().swap(packed_);
 }
 
 void UITexture::Replace(UIRegion region, int, Base::ByteSpan bytes, int bytesPerRow) {
