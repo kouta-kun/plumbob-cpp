@@ -203,7 +203,7 @@ IffFile IffFile::FromFarEntry(std::shared_ptr<const FarArchive> archive, const F
 void IffFile::WriteSkeleton(Base::IndexWriter& out) const {
     std::uint32_t copied = 0;
     for (const auto& chunk : chunks_)
-        if (ReadByScan(chunk.Type) && !ShouldKeepLazy(chunk.Type, chunk.BodyLength()))
+        if (InIndex(chunk.Type, chunk.BodyLength()))
             copied += static_cast<std::uint32_t>(chunk.BodyLength());
     out.U32(static_cast<std::uint32_t>(chunks_.size()));
     out.U32(copied);
@@ -214,7 +214,7 @@ void IffFile::WriteSkeleton(Base::IndexWriter& out) const {
         out.U32(static_cast<std::uint32_t>(chunk.Offset));
         out.U32(static_cast<std::uint32_t>(chunk.BodyLength()));
         out.Text(chunk.Label);
-        if (ReadByScan(chunk.Type) && !ShouldKeepLazy(chunk.Type, chunk.BodyLength())) out.Raw(chunk.Data().Span());
+        if (InIndex(chunk.Type, chunk.BodyLength())) out.Raw(chunk.Data().Span());
     }
 }
 
@@ -242,7 +242,7 @@ IffFile IffFile::FromSkeleton(std::shared_ptr<const FarArchive> archive, const F
         };
         if (length == 0) {
             add(IffChunk::Source::Memory, ChunkOrigin(), 0);
-        } else if (ReadByScan(type) && !ShouldKeepLazy(type, length)) {
+        } else if (InIndex(type, length)) {
             if (used + bodyLength > copied) throw Base::InvalidDataException("index chunk bodies");
             in.Raw({buffer->data() + used, bodyLength});
             add(IffChunk::Source::Memory, packed, static_cast<int>(used));
@@ -361,6 +361,12 @@ std::vector<IffChunk> IffFile::ParseChunks(Base::ByteSpan span, const Base::Read
 
 // The registry scan opens these in every object file, so they are copied while the file is at hand rather than read again.
 bool IffFile::ReadByScan(ResourceType type) { return type == ResourceType::Objd || type == ResourceType::Glob; }
+
+// What an index carries along with the chunk list: what a scan reads, and the catalog names and descriptions, so that
+// listing a catalog page does not go to every object's file.
+bool IffFile::InIndex(ResourceType type, int bodyLength) {
+    return (ReadByScan(type) || type == ResourceType::Ctss) && !ShouldKeepLazy(type, bodyLength);
+}
 
 bool IffFile::ShouldKeepLazy(ResourceType type, int bodyLength) {
     return bodyLength > LazyChunkThresholdBytes || type == ResourceType::Spr2 || type == ResourceType::Spr1 ||

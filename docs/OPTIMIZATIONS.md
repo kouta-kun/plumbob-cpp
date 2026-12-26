@@ -19,6 +19,10 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 | Animation tables and clip files parsed on first use | about 53 MB (lazy clips), 18 MB (per-object tables) | maybe |
 | Search path cache: a missing file no longer defeats it | see MEMORY-PLAN 5d-d | maybe: check the C# for the same miss |
 | Read on demand: character files, UIText.iff, global library, floors.iff, work.iff | part of 117 to 45 MB headless | maybe |
+| Other languages' strings stripped from GameData's IFF files when the disc is built | UIText.iff 2.2 to 0.13 MB, Objects.far 72 to 66 MB; with the next two, lot load 62 to 42 s, 71 to 38 MB read | maybe: an installer or packer could |
+| `animations.idx` (0.6 MB) kept in memory, not read piece by piece | it was 12 MB of reads a load | no |
+| Files laid out on the disc in the order a load reads them | measured with the above | no |
+| Catalog names and descriptions (CTSS) carried in the object index; a catalog page lists entries once, not three times | buy category 14 to 4.6 s and 13 to 3.4 s; index +0.14 MB | maybe: the single listing applies to the C# if it repeats it |
 
 ## Holding less
 
@@ -75,15 +79,8 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 
 ## Under consideration
 
-From the loading profile (PCSX2: lot load 59 s, of which 42 s waits for the disc, 71 MB read in 1143 reads; a buy
-category 13-14 s, of which 8-9 s disc):
-
-- strip the other languages' strings from the game's files when the disc is built (about 90% of UIText.iff's string
-  chunks);
-- keep `animations.idx` (0.3 MB, 12.4 MB read during a load) and UIText.iff (2.2 MB, read three times) in memory or
-  read them once;
-- build the buy catalog's entries when the disc is built (each category reads about 14 MB of Objects.far);
-- order the files on the disc as they are read (427 of the load's reads do not follow on from the one before).
+From the loading profile (PCSX2, after the fixes above: lot load 42 s, of which 28 s waits for the disc): Objects.far
+(17 MB read) and walls.iff (4.4 MB) are most of it, with 11 MB read more than once.
 
 Also: posing on VU1; a cached background for the unchanging part of the view; a resumable simulation tick; sprites
 converted to the GS's format when the disc is built; 16-bit vertex data.

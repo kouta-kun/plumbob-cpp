@@ -60,7 +60,7 @@ std::optional<std::string> ReadSemiGlobal(const IffFile& file) {
 }
 
 constexpr std::uint32_t IndexMagic = 0x58444953;  // "SIDX"
-constexpr std::uint32_t IndexVersion = 1;
+constexpr std::uint32_t IndexVersion = 2;
 const char* const IndexSuffix = ".idx";
 
 CachedArchiveIff Describe(std::string itemName, std::shared_ptr<const IffFile> file) {

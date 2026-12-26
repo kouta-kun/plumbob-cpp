@@ -197,6 +197,7 @@ private:
                                              const std::optional<std::string>& lazyFilePath, int archiveEntryOffset,
                                              const std::string& source);
     static bool ReadByScan(ResourceType type);
+    static bool InIndex(ResourceType type, int bodyLength);
     static bool ShouldKeepLazy(ResourceType type, int bodyLength);  // false: the body must outlive each read
     IffFile Rebuild(const std::vector<IffChunk>& chunks) const;
     void BuildIndex();

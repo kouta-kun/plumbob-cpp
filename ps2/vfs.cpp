@@ -248,6 +248,13 @@ bool MountDisc() {
         }
         at = end + 1;
     }
+    // The animation index is read a piece at a time, again and again, all through a game: it stays in memory.
+    if (const auto found = Nodes.find("game/animations.idx"); found != Nodes.end()) {
+        Node& node = *found->second;
+        node.Memory.resize(node.Size);
+        if (node.Pak >= 0 && ReadPak(node.Pak, node.Offset, node.Memory.data(), node.Size)) node.Pak = -1;
+        else node.Memory.clear();
+    }
     std::printf("disc: %d entries, %d archives\n", static_cast<int>(Nodes.size()), static_cast<int>(Paks.size()));
     return true;
 }

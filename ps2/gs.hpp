@@ -19,5 +19,8 @@ void BusyBegin();
 void BusyPulse();
 void BusyEnd();
 void ShowBusy();
+// The box's art, as straight-alpha RGBA: the panel, and a strip of square spinner frames drawn on its left. Without it
+// the box is plain block letters.
+void SetBusyArt(const unsigned char* panel, int width, int height, const unsigned char* spinner, int side, int frames);
 
 }  // namespace ps2

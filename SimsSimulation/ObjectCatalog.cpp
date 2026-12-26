@@ -292,26 +292,27 @@ Json ObjectCatalog::Page(const ObjectRegistry& registry, std::uint8_t language, 
     };
     const auto inCategory = [&](const ObjectCatalogEntry& item) { return category == -1 || (item.Categories & (1 << category)) != 0; };
 
+    const auto entries = Entries(registry, language, lotType);  // once: the page and the counts share it
     std::vector<ObjectCatalogEntry> items;
-    for (auto& item : Entries(registry, language, lotType)) {
+    for (const auto& item : entries) {
         if (!isVisible(item)) continue;
         const bool matches = !room ? inCategory(item) && (!subsort || matchesSubsort(item, subsortMask))
                                    : (item.RoomSort & roomMask) != 0 && inCategory(item);
-        if (matches) items.push_back(std::move(item));
+        if (matches) items.push_back(item);
     }
     SortForPage(items);
     std::optional<std::array<int, 8>> functionCounts, functionSubsortCounts;
     if (room) functionCounts.emplace().fill(0);
     if (!(room || category < 0 || category > 7)) functionSubsortCounts.emplace().fill(0);
     if (functionCounts) {
-        for (const auto& item : Entries(registry, language, lotType)) {
+        for (const auto& item : entries) {
             if (!isVisible(item) || (item.RoomSort & roomMask) == 0) continue;
             for (int function = 0; function < 8; function++)
                 if ((item.Categories & (1 << function)) != 0) (*functionCounts)[function]++;
         }
     }
     if (functionSubsortCounts) {
-        for (const auto& item : Entries(registry, language, lotType)) {
+        for (const auto& item : entries) {
             if (!isVisible(item) || (item.Categories & (1 << category)) == 0) continue;
             for (std::size_t index = 0; index < FunctionSubsortMasks.size(); index++)
                 if (matchesSubsort(item, FunctionSubsortMasks[index])) (*functionSubsortCounts)[index]++;

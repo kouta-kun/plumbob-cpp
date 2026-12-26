@@ -1032,6 +1032,8 @@ void DrawCursor(float x, float y) {
     arrow(0.0f, {255, 255, 255, 255});
 }
 
+bool g_presented = false;
+
 void Present() {
     using namespace SimsSDL::GL1;
     Send();
@@ -1047,6 +1049,7 @@ void Present() {
     g_gs->ActiveBuffer ^= 1;
     gsKit_setactive(g_gs);
     gsKit_TexManager_nextFrame(g_gs);
+    g_presented = true;
 }
 
 namespace {
@@ -1055,8 +1058,35 @@ std::uint64_t g_busySince = 0, g_busyShown = 0;
 bool g_busy = false, g_busyShowing = false;
 unsigned g_busyStep = 0;
 
+std::uint32_t g_busyPanel = 0, g_busySpinner = 0;
+int g_panelWidth = 0, g_panelHeight = 0, g_spinnerSide = 0, g_spinnerFrames = 1;
+
+void DrawBusyArt() {
+    using namespace SimsSDL::GL1;
+    const float left = static_cast<float>((g_gs->Width - g_panelWidth) / 2);
+    const float top = static_cast<float>((g_gs->Height - g_panelHeight) / 2);
+    const auto picture = [](std::uint32_t name, float x, float y, float w, float h, float u, float uw) {
+        Texture* texture = Find(name);
+        if (!texture) return;
+        float su = 1, sv = 1;
+        Select(*texture, false, false, su, sv);
+        Apply({ZTest::Off, true, true, true});
+        Rectangle(x, y, w, h, u, 0, uw, 1, false, 0.0f, {255, 255, 255, 255}, true, su, sv);
+    };
+    picture(g_busyPanel, left, top, static_cast<float>(g_panelWidth), static_cast<float>(g_panelHeight), 0, 1);
+    const float side = static_cast<float>(g_spinnerSide), inset = (static_cast<float>(g_panelHeight) - side) / 2;
+    const float step = 1.0f / static_cast<float>(g_spinnerFrames);
+    picture(g_busySpinner, left + inset, top + inset, side, side,
+            static_cast<float>(g_busyStep++ % static_cast<unsigned>(g_spinnerFrames)) * step, step);
+}
+
 void DrawBusy() {
     using namespace SimsSDL::GL1;
+    SetScissorRegister(0, 0, g_gs->Width, g_gs->Height);
+    if (g_busyPanel) {
+        DrawBusyArt();
+        return;
+    }
     // Five by seven, a bit to the pixel, the left one highest.
     static constexpr std::uint8_t Letters[7][7] = {
         {16, 16, 16, 16, 16, 16, 31},  // L
@@ -1092,9 +1122,31 @@ void DrawBusy() {
 
 }  // namespace
 
+void SetBusyArt(const unsigned char* panel, int width, int height, const unsigned char* spinner, int side, int frames) {
+    g_busyPanel = SimsSDL::GL1::CreateTexture(width, height, panel);
+    g_busySpinner = SimsSDL::GL1::CreateTexture(side * frames, side, spinner);
+    g_panelWidth = width;
+    g_panelHeight = height;
+    g_spinnerSide = side;
+    g_spinnerFrames = frames;
+}
+
+// Drawn straight onto the picture being shown, which so stays as the last whole frame: swapping the buffers would
+// alternate between the last two.
 void ShowBusy() {
+    using namespace SimsSDL::GL1;
+    // Which buffer is shown is only settled by a first Present.
+    if (!g_presented) Present();
+    Send();  // what is queued belongs to the hidden buffer
+    g_gs->ActiveBuffer ^= 1;
+    gsKit_setactive(g_gs);
     DrawBusy();
-    Present();
+    Send();
+    gsKit_queue_exec(g_gs);  // gsKit_setactive takes effect at once, so this has to be drawn before switching back
+    dmaKit_wait_fast();
+    g_queued = 0;
+    g_gs->ActiveBuffer ^= 1;
+    gsKit_setactive(g_gs);
     g_busyShown = SDL_GetTicks();
 }
 
@@ -1108,7 +1160,7 @@ void BusyBegin() {
 void BusyPulse() {
     if (!g_busy || g_busyShowing) return;
     const std::uint64_t now = SDL_GetTicks();
-    if (now - g_busySince < 500 || now - g_busyShown < 300) return;
+    if (now - g_busySince < 500 || now - g_busyShown < 100) return;
     g_busyShowing = true;
     ShowBusy();
     g_busyShowing = false;

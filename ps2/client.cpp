@@ -24,6 +24,8 @@
 #include <memory>
 #include <string>
 
+#include "SimsSDL/Core/Packs.hpp"
+#include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/GL1.hpp"
 #include "SimsSDL/LiveController.hpp"
 #include "SimsSDL/LotRenderer.hpp"
@@ -202,6 +204,63 @@ struct Mouse {
     }
 };
 
+// The loading box from the game's own art: its dialog frame and font, and a disc that turns.
+void MakeBusyArt(const std::string& game) {
+    using namespace SimsSDL;
+    const GameContent content(game);
+    const SimsBitmap frame(content.Read("UIGraphics/CPanel/Backgrounds/PopupInfoTiles.bmp"));
+    const SimsBitmapFont font(content.Read("UIGraphics/Fonts/variablesans_12.ffn"));
+    constexpr int Width = 176, Height = 64;
+    const int edge = frame.Width() / 3;
+    Base::Bytes panel(Width * Height * 4);
+    // Nine slices: corners as they are, edges and middle repeated.
+    const auto slice = [edge](int at, int length) {
+        return at < edge ? at : at >= length - edge ? 3 * edge - (length - at) : edge + (at - edge) % edge;
+    };
+    for (int y = 0; y < Height; y++)
+        for (int x = 0; x < Width; x++) {
+            const int from = (slice(y, Height) * frame.Width() + slice(x, Width)) * 4;
+            std::memcpy(&panel[(y * Width + x) * 4], &frame.Rgba()[from], 3);
+            panel[(y * Width + x) * 4 + 3] = 255;
+        }
+    const auto text = font.Rasterize("Loading...", 0xC3, 0xCD, 0xCD);
+    const int left = 60, top = (Height - text.Height) / 2;
+    for (int y = 0; y < text.Height; y++)
+        for (int x = 0; x < text.Width; x++) {
+            if (left + x >= Width || top + y < 0 || top + y >= Height) continue;
+            const std::uint8_t* from = &text.Rgba[(y * text.Width + x) * 4];
+            std::uint8_t* to = &panel[((top + y) * Width + left + x) * 4];
+            for (int c = 0; c < 3; c++) to[c] = static_cast<std::uint8_t>((from[c] * from[3] + to[c] * (255 - from[3])) / 255);
+        }
+
+    // A silver disc with two bright sweeps, a frame to each sixteenth of a turn (it looks the same after half).
+    constexpr int Side = 32, Frames = 8;
+    Base::Bytes spinner(Side * Frames * Side * 4);
+    for (int f = 0; f < Frames; f++)
+        for (int y = 0; y < Side; y++)
+            for (int x = 0; x < Side; x++) {
+                int covered = 0;
+                float shine = 0;
+                for (int sy = 0; sy < 2; sy++)
+                    for (int sx = 0; sx < 2; sx++) {
+                        const float dx = x + 0.25f + 0.5f * sx - Side / 2.0f, dy = y + 0.25f + 0.5f * sy - Side / 2.0f;
+                        const float r = std::sqrt(dx * dx + dy * dy);
+                        if (r > 15.0f || r < 4.0f) continue;
+                        const float angle = std::atan2(dy, dx) - f * 3.14159265f / Frames;
+                        const float c = std::cos(angle);
+                        covered++;
+                        shine += c * c * c * c;
+                    }
+                std::uint8_t* to = &spinner[(y * Side * Frames + f * Side + x) * 4];
+                const float light = covered ? shine / covered : 0.0f;
+                to[0] = static_cast<std::uint8_t>(90 + 165 * light);
+                to[1] = static_cast<std::uint8_t>(130 + 125 * light);
+                to[2] = static_cast<std::uint8_t>(170 + 85 * light);
+                to[3] = static_cast<std::uint8_t>(covered * 255 / 4);
+            }
+    ps2::SetBusyArt(panel.data(), Width, Height, spinner.data(), Side, Frames);
+}
+
 void Run(const SimsSDL::LiveOptions& options, bool disc) {
     using namespace SimsSDL;
     Pad pad;
@@ -308,7 +367,7 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         if (!ready && !live->SceneReady()) {
             ps2::BusyEnd();
             ps2::ShowBusy();
-            DelayThread(200000);
+            DelayThread(100000);
             continue;
         }
 
@@ -359,9 +418,6 @@ int main(int argc, char** argv) {
     SimsSimulation::SceneExporter::SurroundingPlants = false;
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();
-    // A first picture, shown while the game loads; twice, for both buffers.
-    ps2::ShowBusy();
-    ps2::ShowBusy();
     Report("start");
 
     const bool disc = argc > 0 && std::strncmp(argv[0], "cdrom", 5) == 0;
@@ -374,6 +430,13 @@ int main(int argc, char** argv) {
     options.Speed = 1;
     // No thread for the simulation: each frame steps it for a while (30 ms) and reads the world.
     options.InlineBudget = 0.030;
+    try {
+        MakeBusyArt(options.Game);
+    } catch (const std::exception& error) {
+        std::printf("no art for the loading box: %s\n", error.what());
+    }
+    // A first picture, shown while the game loads.
+    ps2::ShowBusy();
     try {
         Run(options, disc);
     } catch (const std::exception& error) {

@@ -50,11 +50,54 @@ def make_indexes(tool, scratch, game_files, game_folders):
                   for directory, _, files in os.walk(made) for name in files)
 
 
-def trim_shared(source, out):
-    """A copy of ExpansionShared.far without the expansions' objects and socials: of its .iff files, only work.iff
-    (the careers). The game reads this archive with or without an expansion installed, notices about them and all."""
-    with open(source, 'rb') as far:
-        data = far.read()
+def english_strings(body):
+    """A language-coded string table (format -3) with only the English strings, as the engine picks them
+    (StringTable::Pick: entries of language 0 count, and numbering restarts where the language changes)."""
+    if len(body) < 4 or struct.unpack_from('<h', body)[0] != -3:
+        return body
+    picked, previous, number, at = [], None, 0, 4
+    for _ in range(struct.unpack_from('<h', body, 2)[0]):
+        language = body[at]
+        value_end = body.index(0, at + 1)
+        end = body.index(0, value_end + 1) + 1
+        effective = language or 1
+        if effective != previous:
+            number, previous = 0, effective
+        if effective == 1:
+            entry = b'\x01' + body[at + 1:end]
+            if number < len(picked):
+                picked[number] = entry
+            else:
+                picked.append(entry)
+            number += 1
+        at = end
+    return struct.pack('<hh', -3, len(picked)) + b''.join(picked)
+
+
+def english_iff(data):
+    """An IFF file without the other languages' strings, and without the resource map (the offsets in it would be
+    wrong; the engine reads the chunks in order)."""
+    if not data.startswith(b'IFF FILE '):
+        return data
+    out, at = bytearray(data[:60]) + bytes(4), 64
+    try:
+        while at + 76 <= len(data):
+            kind, size = data[at:at + 4], struct.unpack_from('>I', data, at + 4)[0]
+            if size < 76 or at + size > len(data):
+                return data
+            body = data[at + 76:at + size]
+            if kind in (b'STR#', b'CTSS', b'TTAs'):
+                body = english_strings(body)
+            if kind != b'rsmp':
+                out += kind + struct.pack('>I', 76 + len(body)) + data[at + 8:at + 76] + body
+            at += size
+    except (IndexError, ValueError, struct.error):
+        return data  # a table that does not parse stays as it is, for the engine to report
+    return bytes(out) if at == len(data) else data
+
+
+def rewrite_far(data, keep):
+    """A FAR archive of the entries keep() names, their IFF files English only."""
     at = struct.unpack_from('<I', data, 12)[0]
     count, at = struct.unpack_from('<I', data, at)[0], at + 4
     body, manifest, kept = bytearray(data[:16]), bytearray(), 0
@@ -62,14 +105,57 @@ def trim_shared(source, out):
         size, _, offset, length = struct.unpack_from('<IIII', data, at)
         name = data[at + 16:at + 16 + length]
         at += 16 + length
-        if name.lower().endswith(b'.iff') and name.lower() != b'work.iff':
+        if not keep(name.lower()):
             continue
-        manifest += struct.pack('<IIII', size, size, len(body), length) + name
-        body += data[offset:offset + size]
+        entry = data[offset:offset + size]
+        if name.lower().endswith(b'.iff'):
+            entry = english_iff(entry)
+        manifest += struct.pack('<IIII', len(entry), len(entry), len(body), length) + name
+        body += entry
         kept += 1
     struct.pack_into('<I', body, 12, len(body))
-    with open(out, 'wb') as far:
-        far.write(body + struct.pack('<I', kept) + manifest)
+    return bytes(body) + struct.pack('<I', kept) + bytes(manifest)
+
+
+def shared_keeps(name):
+    """Of ExpansionShared.far's .iff files only work.iff (the careers): the game reads this archive with or without an
+    expansion installed, so the expansions' objects, socials and notices would come with it."""
+    return not name.endswith(b'.iff') or name == b'work.iff'
+
+
+def for_disc(name, source, scratch):
+    """The file to put on the disc for a game file: the game's own, or an English-only copy of it in scratch."""
+    lower = name.lower()
+    if not (lower.startswith(('gamedata/', 'expansionshared/')) and lower.endswith(('.iff', '.far'))):
+        return source
+    with open(source, 'rb') as original:
+        data = original.read()
+    if lower.endswith('.iff'):
+        made = english_iff(data)
+    elif data.startswith(b'FAR!byAZ'):
+        made = rewrite_far(data, shared_keeps if lower.endswith('expansionshared.far') else lambda _: True)
+    else:
+        return source
+    if made == data:
+        return source
+    copy = os.path.join(scratch, 'english', name)
+    os.makedirs(os.path.dirname(copy), exist_ok=True)
+    with open(copy, 'wb') as out:
+        out.write(made)
+    return copy
+
+
+# The archives keep the files in this order, what a lot's load reads first and together: the drive seeks less.
+DISC_ORDER = ('.idx', 'gamedata/uitext.iff', 'uigraphics/', 'gamedata/global/', 'gamedata/objects/', 'gamedata/animation/',
+              'gamedata/', 'work/', 'userdata/')
+
+
+def disc_rank(where):
+    name = where.lower().removeprefix('game/')
+    for rank, part in enumerate(DISC_ORDER):
+        if name.startswith(part) or (part == '.idx' and name.endswith(part)):
+            return rank
+    return len(DISC_ORDER)
 
 
 def main():
@@ -80,7 +166,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as scratch:
         disc = os.path.join(scratch, 'disc')
         os.mkdir(disc)
-        index, game_files, game_folders = [], [], []
+        index, game_files, game_folders, wanted = [], [], [], []
         pak, offset, number = None, 0, -1
 
         def add(where, source):
@@ -113,16 +199,15 @@ def main():
                     if name.lower().endswith(SKIP_SUFFIX) or name.lower().startswith(SKIP_PREFIX):
                         continue
                     source = os.path.join(directory, name)
-                    below_root = os.path.relpath(source, root)
-                    if prefix == 'game' and name.lower() == 'expansionshared.far':
-                        trimmed = os.path.join(scratch, name)
-                        trim_shared(source, trimmed)
-                        source = trimmed
-                    add(f'{where}/{name}', source)
                     if prefix == 'game':
+                        below_root = os.path.relpath(source, root)
+                        source = for_disc(below_root, source, scratch)
                         game_files.append((below_root, source))
+                    wanted.append((f'{where}/{name}', source))
         for name, path in make_indexes(tool, scratch, game_files, game_folders):
-            add(f'game/{name}', path)
+            wanted.append((f'game/{name}', path))
+        for where, source in sorted(wanted, key=lambda file: disc_rank(file[0])):
+            add(where, source)
         pak.close()
         with open(os.path.join(disc, 'FILES.IDX'), 'w', newline='\n') as listing:
             listing.write('\n'.join(index) + '\n')
