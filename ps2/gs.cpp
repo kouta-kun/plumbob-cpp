@@ -883,7 +883,10 @@ void Present() {
     gsKit_queue_exec(g_gs);
     g_queued = 0;
     // gsKit_sync_flip polls for the blank, which would starve the threads below this one; sleep until it instead.
-    PollSema(g_blank);
+    // Every signal a slow frame missed is taken first (the kernel counts past max_count), or the wait would return at
+    // once and this thread would never let go of the processor.
+    while (PollSema(g_blank) >= 0) {
+    }
     WaitSema(g_blank);
     gsKit_display_buffer(g_gs);
     g_gs->ActiveBuffer ^= 1;
