@@ -1,4 +1,30 @@
-# PS2 memory check
+# PS2
+
+## The game client
+
+`ps2/build.sh` builds `ps2/build/sims_ps2.elf` (needs `PS2DEV`/`PS2SDK` with gsKit), and
+
+    python3 ps2/make_iso.py ps2/build/sims_ps2.elf <game> <workspace> ps2/build/sims_ps2.iso
+
+makes a self-booting disc (needs `xorriso`; the workspace needs an imported profile). It holds the game's data, so do
+not share it. It starts in house 5.
+
+PCSX2 settings: Emulation: enable 128 MB RAM, and Fast CDVD (much shorter load). Controllers, USB port 1: HID Mouse,
+with the pointer and both buttons bound. A DualShock in port 1 works too (see `client.cpp` for the buttons).
+
+Without the disc it runs from the host drive with `-gameargs "host:game host:work 5"`; for the mouse there, put
+`usbd.irx` and `ps2mouse.irx` from `$PS2SDK/iop/irx` next to them.
+
+State (2026-12-25, PCSX2): from the disc the lot, Sims and UI panel draw about 150 s after boot, at about 8 frames a
+second; 48 MB of `malloc` in use, RAM used up to 99 MB. Limits:
+
+- No audio. No censor blocks, soft sprite edges or per-pixel sprite depth (depth is written only under Sims).
+- The disc has the base game, `ExpansionShared` without sound, and the profile: a disc over CD size would need a UDF
+  file system, which `xorriso` does not write.
+- Saves and other writes under the disc's workspace stay in memory and are lost at power off.
+- Not checked: the game clock did not advance in a short run after unpausing (from the host drive).
+
+## Memory check
 
 `ps2/main.cpp` loads one lot with no renderer (import, bootstrap, first scene export) and prints `malloc` figures.
 It builds for the PS2 (`ps2/build.sh`, needs `PS2DEV`/`PS2SDK`) and for Linux (CMake target `sims_load`).

@@ -1,0 +1,360 @@
+// The game client on the PS2: what SimsSDL/Program.cpp does with a window, a mouse and a keyboard, done with the GS
+// (ps2/gs.cpp) and a DualShock. The controller (LiveController) and the renderer (LotRenderer) are the desktop's.
+//   sims_ps2 [<game> <workspace> [house]]        house 0 starts at the neighborhood map
+// Left stick: pointer. D-pad and right stick: scroll. Cross: left button. Circle: right button. Triangle: cancel.
+// Square: next Sim. L1/R1: zoom. L2/R2: turn the view. Start: pause. Select: walls up or down. R3: go to the Sim.
+// A USB mouse moves the same pointer; its buttons are Cross and Circle, and its wheel zooms.
+// Booted from the disc (ps2/make_iso.py) the game is read from its archives; otherwise from the two arguments.
+#include <delaythread.h>
+#include <kernel.h>
+#include <libmouse.h>
+#include <libpad.h>
+#include <loadfile.h>
+#include <malloc.h>
+#include <pthread.h>
+#include <sifrpc.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
+
+#include "SimsSDL/GL1.hpp"
+#include "SimsSDL/LiveController.hpp"
+#include "SimsSDL/LotRenderer.hpp"
+#include "SimsSimulation/SceneExporter.hpp"
+#include "ps2/gs.hpp"
+#include "ps2/vfs.hpp"
+
+extern "C" char _end[];  // the end of the program's code, data and bss
+
+Uint64 SDL_GetTicks() {
+    static const auto start = std::chrono::steady_clock::now();
+    return static_cast<Uint64>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+}
+
+// Every thread (the simulation's) gets a stack deep enough for it, and the main one's priority. EE threads of one
+// priority are not time-sliced and waking one does not preempt another, so they change over only where one blocks: at
+// the blank for the main thread, and for the simulation in a sleep, a wait or a file call. newlib's float conversions
+// share their buffers between threads, so one thread must not interrupt another.
+namespace {
+
+constexpr int ThreadPriority = 64;
+constexpr std::size_t WorkerStack = 384 * 1024;
+
+struct Start {
+    void* (*Function)(void*);
+    void* Argument;
+};
+
+void* Trampoline(void* data) {
+    const Start start = *static_cast<Start*>(data);
+    delete static_cast<Start*>(data);
+    ChangeThreadPriority(GetThreadId(), ThreadPriority);
+    return start.Function(start.Argument);
+}
+
+}  // namespace
+
+// std::future needs it and libatomic for the EE has none; interrupts off is enough on the one processor.
+bool TestAndSet(volatile void* flag, int) __asm__("__atomic_test_and_set");
+bool TestAndSet(volatile void* flag, int) {
+    const int on = DIntr();
+    auto* byte = static_cast<volatile unsigned char*>(flag);
+    const bool was = *byte != 0;
+    *byte = 1;
+    if (on) EIntr();
+    return was;
+}
+
+extern "C" int __real_pthread_create(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
+extern "C" int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*function)(void*),
+                                     void* argument) {
+    pthread_attr_t sized;
+    pthread_attr_init(&sized);
+    if (attributes) sized = *attributes;
+    pthread_attr_setstacksize(&sized, WorkerStack);
+    return __real_pthread_create(thread, &sized, Trampoline, new Start{function, argument});
+}
+
+namespace {
+
+constexpr int ScreenWidth = 640, ScreenHeight = 448;
+
+void Report(const char* what) {
+    const auto m = mallinfo();
+    std::printf("MEM %-24s in use %6.2f MB, RAM used up to %6.2f MB (image ends at %.2f MB)\n", what,
+                (m.uordblks + m.hblkhd) / 1048576.0, reinterpret_cast<std::uintptr_t>(sbrk(0)) / 1048576.0,
+                reinterpret_cast<std::uintptr_t>(_end) / 1048576.0);
+    std::fflush(stdout);
+}
+
+struct Pad {
+    bool Ready = false;
+    unsigned Held = 0, Pressed = 0, Released = 0;
+    float LeftX = 0, LeftY = 0, RightX = 0, RightY = 0;
+
+    void Open() {
+        SifInitRpc(0);
+        if (SifLoadModule("rom0:SIO2MAN", 0, nullptr) < 0 || SifLoadModule("rom0:PADMAN", 0, nullptr) < 0) {
+            std::printf("pad: the controller modules did not load\n");
+            return;
+        }
+        static char buffer[256] __attribute__((aligned(64)));
+        padInit(0);
+        Ready = padPortOpen(0, 0, buffer) != 0;
+    }
+
+    // `extra` are buttons held by the mouse.
+    void Read(unsigned extra) {
+        const unsigned before = Held;
+        Held = 0;
+        LeftX = LeftY = RightX = RightY = 0;
+        const int state = Ready ? padGetState(0, 0) : PAD_STATE_DISCONN;
+        if (state == PAD_STATE_STABLE || state == PAD_STATE_FINDCTP1) {
+            static bool analog = false;
+            if (!analog && state == PAD_STATE_STABLE) {
+                padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK);
+                analog = true;
+            }
+            padButtonStatus buttons{};
+            if (padRead(0, 0, &buttons) != 0) {
+                Held = 0xFFFF ^ buttons.btns;
+                if ((buttons.mode >> 4) == PAD_TYPE_DUALSHOCK) {
+                    const auto axis = [](unsigned char raw) {
+                        const float v = (static_cast<float>(raw) - 127.5f) / 127.5f;
+                        return std::abs(v) < 0.25f ? 0.0f : (v - std::copysign(0.25f, v)) / 0.75f;
+                    };
+                    LeftX = axis(buttons.ljoy_h);
+                    LeftY = axis(buttons.ljoy_v);
+                    RightX = axis(buttons.rjoy_h);
+                    RightY = axis(buttons.rjoy_v);
+                }
+            }
+        }
+        Held |= extra;
+        Pressed = Held & ~before;
+        Released = before & ~Held;
+    }
+};
+
+// The mouse is read by its own thread, above the others, so that a click shorter than a slow frame is not missed. The
+// thread does nothing but read and add up: no newlib, which another thread may be in the middle of.
+struct Mouse {
+    volatile int X = 0, Y = 0, Wheel = 0;
+    volatile unsigned Buttons = 0, Clicked = 0;
+
+    static void Poll(void* data) {
+        auto& mouse = *static_cast<Mouse*>(data);
+        for (;;) {
+            PS2MouseData state{};
+            if (PS2MouseRead(&state) >= 0) {
+                DIntr();
+                mouse.X += state.x;
+                mouse.Y += state.y;
+                mouse.Wheel += state.wheel;
+                mouse.Buttons = state.buttons;
+                mouse.Clicked |= state.buttons;
+                EIntr();
+            }
+            DelayThread(10000);
+        }
+    }
+
+    // The drivers come from the disc, or else from the program's own directory.
+    void Open(bool disc) {
+        SifInitRpc(0);
+        const char* const usbd = disc ? "cdrom0:\\USBD.IRX;1" : "host:usbd.irx";
+        const char* const driver = disc ? "cdrom0:\\PS2MOUSE.IRX;1" : "host:ps2mouse.irx";
+        if (SifLoadModule(usbd, 0, nullptr) < 0 || SifLoadModule(driver, 0, nullptr) < 0 || PS2MouseInit() < 0) {
+            std::printf("mouse: the USB drivers did not load\n");
+            return;
+        }
+        PS2MouseSetReadMode(PS2MOUSE_READMODE_DIFF);
+        static unsigned char stack[16 * 1024] __attribute__((aligned(16)));
+        ee_thread_t thread{};
+        thread.func = reinterpret_cast<void*>(&Poll);
+        thread.stack = stack;
+        thread.stack_size = sizeof stack;
+        thread.gp_reg = &_gp;
+        thread.initial_priority = ThreadPriority - 8;
+        StartThread(CreateThread(&thread), this);
+        std::printf("mouse: ready\n");
+    }
+
+    // What has happened since the last call. `buttons` includes clicks already over.
+    void Take(int& x, int& y, int& wheel, unsigned& buttons) {
+        DIntr();
+        x = X;
+        y = Y;
+        wheel = Wheel;
+        buttons = Buttons | Clicked;
+        X = Y = Wheel = 0;
+        Clicked = 0;
+        EIntr();
+    }
+};
+
+void Run(const SimsSDL::LiveOptions& options, bool disc) {
+    using namespace SimsSDL;
+    Pad pad;
+    pad.Open();
+    static Mouse mouse;
+    mouse.Open(disc);
+    GPUContext gpu({}, true);
+    std::unique_ptr<LotRenderer> lot;
+    std::unique_ptr<LiveController> live;
+    const Base::Vector2 canvas{ScreenWidth, ScreenHeight};
+    Base::Vector2 pointer{ScreenWidth / 2.0f, ScreenHeight / 2.0f};
+    const float uiScale = LiveUI::AutomaticUIScale(ScreenWidth, ScreenHeight, 1.0f);
+    std::printf("UI scale %.2f\n", static_cast<double>(uiScale));
+
+    const auto start = [&](const LiveOptions& with, LotZoom zoom) {
+        live.reset();
+        lot = std::make_unique<LotRenderer>(gpu);
+        lot->SetZoom(zoom);
+        lot->UIScale = uiScale;
+        live = std::make_unique<LiveController>(*lot, with);
+        live->WarpPointer = [&pointer](Base::Vector2 at) { pointer = at; };
+    };
+    start(options, LotZoom::Medium);
+    Report("controller started");
+
+    const auto color = gpu.MakeTexture(ScreenWidth, ScreenHeight, GPUContext::ColorFormat,
+                                       SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    const auto depth = gpu.MakeTexture(ScreenWidth, ScreenHeight, GPUContext::DepthFormat,
+                                       SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+
+    long long frames = 0;
+    Uint64 last = SDL_GetTicks(), reported = last;
+    int reportedFrames = 0;
+    Uint64 tickTime = 0, drawTime = 0;
+    bool ready = false;
+    while (!live->QuitRequested()) {
+        if (live->Next()) {
+            const auto next = *live->Next();
+            start(next, lot->Zoom());
+        }
+        const Uint64 now = SDL_GetTicks();
+        const float dt = std::clamp(static_cast<float>(now - last) / 1000.0f, 0.0f, 0.1f);
+        last = now;
+
+        int mouseX = 0, mouseY = 0, wheel = 0;
+        unsigned mouseButtons = 0;
+        mouse.Take(mouseX, mouseY, wheel, mouseButtons);
+        pad.Read((mouseButtons & PS2MOUSE_BTN1 ? PAD_CROSS : 0) | (mouseButtons & PS2MOUSE_BTN2 ? PAD_CIRCLE : 0));
+        const Base::Vector2 before = pointer;
+        pointer.X += mouseX;
+        pointer.Y += mouseY;
+        pointer.X = std::clamp(pointer.X + pad.LeftX * std::abs(pad.LeftX) * 420.0f * dt, 0.0f, canvas.X - 1);
+        pointer.Y = std::clamp(pointer.Y + pad.LeftY * std::abs(pad.LeftY) * 420.0f * dt, 0.0f, canvas.Y - 1);
+        Base::Vector2 scroll{pad.RightX, pad.RightY};
+        if (pad.Held & PAD_LEFT) scroll.X -= 1;
+        if (pad.Held & PAD_RIGHT) scroll.X += 1;
+        if (pad.Held & PAD_UP) scroll.Y -= 1;
+        if (pad.Held & PAD_DOWN) scroll.Y += 1;
+        if (scroll.X != 0 || scroll.Y != 0) live->Pan(scroll * (-520.0f * dt));
+        if (pad.Pressed || pad.Released)
+            std::printf("pad %04x at %.0f,%.0f\n", pad.Held, static_cast<double>(pointer.X), static_cast<double>(pointer.Y));
+
+        if (pad.Pressed & PAD_CROSS) {
+            live->Hover(pointer);
+            live->Press(pointer);
+        }
+        if (pad.Released & PAD_CROSS) live->Release(pointer);
+        if (pad.Pressed & PAD_CIRCLE) live->RightDown(pointer);
+        if (pad.Released & PAD_CIRCLE) live->RightUp(pointer);
+        if (pointer.X != before.X || pointer.Y != before.Y || frames == 0) {
+            if ((pad.Held & PAD_CROSS) && live->PrimaryGesture()) {
+                live->Drag(pointer);
+            } else {
+                live->RightMove(pointer);
+                live->Hover(pointer);
+            }
+        }
+        const auto key = [&](unsigned button, SDL_Keycode code) {
+            if (pad.Pressed & button) live->HandleKeyDown(code, false);
+        };
+        key(PAD_TRIANGLE, SDLK_ESCAPE);
+        key(PAD_SQUARE, SDLK_TAB);
+        key(PAD_L1, SDLK_MINUS);
+        key(PAD_R1, SDLK_EQUALS);
+        key(PAD_L2, SDLK_LEFTBRACKET);
+        key(PAD_R2, SDLK_RIGHTBRACKET);
+        key(PAD_START, SDLK_P);
+        key(PAD_SELECT, SDLK_W);
+        key(PAD_R3, SDLK_RETURN);
+        if (wheel != 0) live->HandleKeyDown(wheel > 0 ? SDLK_EQUALS : SDLK_MINUS, false);
+
+        lot->StepSmoothZoom(dt);
+        const Uint64 beforeTick = SDL_GetTicks();
+        live->Tick(canvas);
+        if (live->Failed()) throw Base::InvalidOperationException(*live->Failed());
+        tickTime += SDL_GetTicks() - beforeTick;
+
+        const Uint64 beforeDraw = SDL_GetTicks();
+        lot->Overlay = live->Ui().Draws(canvas, uiScale, live->Speed());
+        if (!lot->Overlay.empty()) lot->UploadOverlay();
+        GL1::BeginFrame();
+        lot->Encode(nullptr, *color, *depth);
+        GL1::EndFrame();
+        ps2::DrawCursor(pointer.X, pointer.Y);
+        drawTime += SDL_GetTicks() - beforeDraw;
+        ps2::Present();
+
+        frames++;
+        if (!ready && live->SceneReady()) {
+            ready = true;
+            std::printf("scene ready after %llu ms\n", static_cast<unsigned long long>(SDL_GetTicks()));
+            Report("scene ready");
+        }
+        if (now - reported >= 5000) {
+            const auto count = static_cast<int>(frames) - reportedFrames;
+            std::printf("frame %lld: %.1f fps, tick %llu ms, draw %llu ms per frame; speed %d\n", frames,
+                        count * 1000.0 / static_cast<double>(now - reported),
+                        static_cast<unsigned long long>(tickTime / std::max(1, count)),
+                        static_cast<unsigned long long>(drawTime / std::max(1, count)), live->Speed());
+            GL1::PrintReport(stdout, ScreenWidth, ScreenHeight);
+            Report("running");
+            reported = now;
+            reportedFrames = static_cast<int>(frames);
+            tickTime = drawTime = 0;
+        }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    SimsSimulation::SceneExporter::NearArt = false;
+    ChangeThreadPriority(GetThreadId(), ThreadPriority);
+    ps2::InitScreen();
+    // A first picture, shown while the game loads.
+    ps2::DrawCursor(ScreenWidth / 2, ScreenHeight / 2);
+    ps2::Present();
+    Report("start");
+
+    const bool disc = argc > 0 && std::strncmp(argv[0], "cdrom", 5) == 0;
+    if (disc && !ps2::MountDisc()) std::printf("error: the disc's file index could not be read\n");
+    SimsSDL::LiveOptions options;
+    options.Game = disc ? "pak:/game" : argc > 1 ? argv[1] : "host:game";
+    options.Workspace = disc ? "pak:/work" : argc > 2 ? argv[2] : "host:work";
+    options.DataRoot = options.Workspace;
+    options.House = argc > 3 ? std::atoi(argv[3]) : 5;
+    options.Speed = 1;
+    try {
+        Run(options, disc);
+    } catch (const std::exception& error) {
+        std::printf("error: %s\n", error.what());
+        Report("failed");
+    }
+    SleepThread();
+    return 0;
+}

@@ -80,6 +80,9 @@ std::unordered_map<std::string, std::shared_ptr<Entry>, KeyHash, KeyEqual> Files
 std::unordered_map<std::string, std::string, KeyHash, KeyEqual> CanonicalDirectories;
 
 std::string FullPath(const std::string& path) {
+#ifdef _EE
+    if (path.find(':') != std::string::npos) return fs::path(path).lexically_normal().string();  // Base::GetFullPath
+#endif
     std::error_code ec;
     auto absolute = fs::absolute(path, ec);
     return absolute.lexically_normal().string();
@@ -87,6 +90,9 @@ std::string FullPath(const std::string& path) {
 
 // Resolves symbolic links of the part that exists and keeps the rest as written.
 std::string Resolve(const std::string& full) {
+#ifdef _EE
+    if (full.find(':') != std::string::npos) return TrimEnd(full);  // a device path: no links to resolve
+#endif
     std::error_code ec;
     auto resolved = fs::weakly_canonical(fs::path(full), ec);
     if (ec) return full;

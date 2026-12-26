@@ -102,7 +102,12 @@ HitAudioRuntime::HitAudioRuntime(std::string directory, std::string profile, std
       profile_(std::move(profile)),
       gameDirectory_(std::move(game)),
       write_(std::move(write)),
+#ifdef _EE
+      // No sound on the PS2 yet, and the bank's indexes are tens of megabytes: the bank is made as for a missing game.
+      soundBank_(std::nullopt, directory_) {
+#else
       soundBank_(gameDirectory_, directory_) {
+#endif
     try {
         Base::CreateDirectory(directory_);
     } catch (const std::exception&) {

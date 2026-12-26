@@ -13,18 +13,29 @@ public:
     using Base::Exception::Exception;
 };
 
+// GCC 15.2 for the EE stops with an internal error on passing a struct of doubles (the FPU is single precision); a
+// destructor of its own makes the struct be passed by reference. It stays an aggregate.
+#ifdef _EE
+#define SIMS_BY_REFERENCE(T) constexpr ~T() {}
+#else
+#define SIMS_BY_REFERENCE(T)
+#endif
+
 struct CGPoint {
     double X = 0, Y = 0;
+    SIMS_BY_REFERENCE(CGPoint)
     friend bool operator==(const CGPoint&, const CGPoint&) = default;
 };
 
 struct CGSize {
     double Width = 0, Height = 0;
+    SIMS_BY_REFERENCE(CGSize)
     friend bool operator==(const CGSize&, const CGSize&) = default;
 };
 
 struct CGRect {
     double X = 0, Y = 0, Width = 0, Height = 0;
+    SIMS_BY_REFERENCE(CGRect)
 
     CGPoint Origin() const { return {X, Y}; }
     CGSize Size() const { return {Width, Height}; }

@@ -1,0 +1,381 @@
+// The IOP file calls (fileio.h), wrapped (-Wl,--wrap in build.sh) for two reasons. They share buffers and are not safe
+// to make from two threads, so each takes one lock. And paths starting "pak:" are served from the disc's archives:
+// ps2/make_iso.py writes them and the index, FILES.IDX. Writes under "pak:" go to memory and are lost at power off.
+// fileio.h refuses to be included in a program that has newlib, so the calls are declared by the names libcglue uses.
+#include <malloc.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "ps2/vfs.hpp"
+
+extern "C" {
+int __real_fioOpen(const char*, int);
+int __real_fioClose(int);
+int __real_fioRead(int, void*, int);
+int __real_fioWrite(int, const void*, int);
+int __real_fioLseek(int, int, int);
+int __real_fioIoctl(int, int, void*);
+int __real_fioMkdir(const char*);
+int __real_fioRmdir(const char*);
+int __real_fioRemove(const char*);
+int __real_fioDopen(const char*);
+int __real_fioDclose(int);
+int __real_fioDread(int, void*);
+int __real_fioGetstat(const char*, void*);
+}
+
+namespace {
+
+// io_stat_t and io_dirent_t of io_common.h.
+struct Stat {
+    unsigned mode, attr, size;
+    unsigned char times[24];
+    unsigned hisize;
+};
+struct Entry {
+    Stat stat;
+    char name[256];
+    void* privdata;
+};
+constexpr unsigned IsFile = 0x0010, IsDirectory = 0x0020, AllAccess = 0x0007;
+constexpr int ReadOnly = 1, WriteOnly = 2, Append = 0x0100, Create = 0x0200, Truncate = 0x0400;
+constexpr int NoEntry = -2, BadFile = -9, Exists = -17, Invalid = -22;
+constexpr int FirstHandle = 0x10000;  // above the IOP's own
+
+struct Node {
+    std::string Name;  // as written; the map's keys are lower case
+    bool Directory = false;
+    int Pak = -1;  // -1: the contents are in Memory
+    unsigned Offset = 0, Size = 0;
+    std::vector<char> Memory;
+};
+using NodePointer = std::shared_ptr<Node>;
+
+struct Open {
+    NodePointer File;
+    unsigned At = 0;
+    std::vector<NodePointer> List;  // of an open directory
+};
+
+std::recursive_mutex& Lock() {
+    static std::recursive_mutex lock;
+    return lock;
+}
+
+std::map<std::string, NodePointer> Nodes;  // by path below "pak:", lower case, without slashes at the ends
+std::map<int, Open> Handles;
+int NextHandle = FirstHandle;
+std::vector<int> Paks;
+
+// The engine reads many small pieces, and every seek of a disc is slow: whole blocks are kept.
+constexpr unsigned BlockSize = 64 * 1024, BlockCount = 24;
+struct Block {
+    int Pak = -1;
+    unsigned Start = 0, Length = 0, Used = 0;
+    char* Data = nullptr;
+};
+Block Blocks[BlockCount];
+unsigned Clock = 0;
+
+int ReadDisc(int pak, unsigned offset, char* to, unsigned size) {
+    if (__real_fioLseek(Paks[pak], static_cast<int>(offset), 0) < 0) return -1;
+    unsigned done = 0;
+    while (done < size) {
+        const int got = __real_fioRead(Paks[pak], to + done, static_cast<int>(size - done));
+        if (got <= 0) break;
+        done += static_cast<unsigned>(got);
+    }
+    return static_cast<int>(done);
+}
+
+bool ReadPak(int pak, unsigned offset, char* to, unsigned size) {
+    if (size >= BlockSize) return ReadDisc(pak, offset, to, size) == static_cast<int>(size);
+    while (size > 0) {
+        const unsigned start = offset / BlockSize * BlockSize;
+        Block* found = nullptr;
+        Block* oldest = &Blocks[0];
+        for (auto& block : Blocks) {
+            if (block.Pak == pak && block.Start == start) found = &block;
+            if (block.Used < oldest->Used) oldest = &block;
+        }
+        if (!found) {
+            found = oldest;
+            if (!found->Data) found->Data = static_cast<char*>(memalign(64, BlockSize));
+            const int got = found->Data ? ReadDisc(pak, start, found->Data, BlockSize) : -1;
+            found->Pak = got > 0 ? pak : -1;
+            found->Start = start;
+            found->Length = got > 0 ? static_cast<unsigned>(got) : 0;
+        }
+        found->Used = ++Clock;
+        const unsigned at = offset - start;
+        if (at >= found->Length) return false;
+        const unsigned part = std::min(size, found->Length - at);
+        std::memcpy(to, found->Data + at, part);
+        to += part;
+        offset += part;
+        size -= part;
+    }
+    return true;
+}
+
+bool OnDisc(const char* path) { return std::strncmp(path, "pak:", 4) == 0; }
+
+// "pak:/a//B/../c" to "a/c", keeping the case.
+std::string Clean(const char* path) {
+    std::vector<std::string> parts;
+    std::string part;
+    for (const char* c = path + 4;; c++) {
+        if (*c && *c != '/' && *c != '\\') {
+            part += *c;
+            continue;
+        }
+        if (part == "..") {
+            if (!parts.empty()) parts.pop_back();
+        } else if (!part.empty() && part != ".") {
+            parts.push_back(part);
+        }
+        part.clear();
+        if (!*c) break;
+    }
+    std::string joined;
+    for (const auto& p : parts) joined += (joined.empty() ? "" : "/") + p;
+    return joined;
+}
+
+std::string Key(std::string path) {
+    for (auto& c : path)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    return path;
+}
+
+NodePointer Find(const std::string& path) {
+    const auto found = Nodes.find(Key(path));
+    return found == Nodes.end() ? nullptr : found->second;
+}
+
+std::string Parent(const std::string& path) {
+    const auto at = path.find_last_of('/');
+    return at == std::string::npos ? std::string() : path.substr(0, at);
+}
+
+NodePointer Add(const std::string& path, bool directory) {
+    if (auto node = Find(path)) return node;
+    if (!path.empty()) Add(Parent(path), true);
+    auto node = std::make_shared<Node>();
+    node->Name = path.substr(path.find_last_of('/') + 1);
+    node->Directory = directory;
+    Nodes.emplace(Key(path), node);
+    return node;
+}
+
+void Describe(const Node& node, Stat& out) {
+    std::memset(&out, 0, sizeof out);
+    out.mode = (node.Directory ? IsDirectory : IsFile) | AllAccess;
+    out.size = node.Pak < 0 ? node.Memory.size() : node.Size;
+}
+
+int OpenFile(const char* path, int mode) {
+    const std::string name = Clean(path);
+    NodePointer node = Find(name);
+    if (!node) {
+        const auto parent = Find(Parent(name));
+        if (!(mode & Create) || !parent || !parent->Directory) return NoEntry;
+        node = Add(name, false);
+    }
+    if (node->Directory) return Invalid;
+    if (mode & WriteOnly) {
+        if (mode & Truncate) {
+            node->Memory.clear();
+        } else if (node->Pak >= 0) {
+            node->Memory.resize(node->Size);
+            if (!ReadPak(node->Pak, node->Offset, node->Memory.data(), node->Size)) return BadFile;
+        }
+        node->Pak = -1;
+    }
+    Handles[NextHandle] = Open{node, mode & Append ? static_cast<unsigned>(node->Memory.size()) : 0, {}};
+    return NextHandle++;
+}
+
+Open* Handle(int fd) {
+    const auto found = Handles.find(fd);
+    return found == Handles.end() ? nullptr : &found->second;
+}
+
+}  // namespace
+
+namespace ps2 {
+
+bool MountDisc() {
+    const std::lock_guard guard(Lock());
+    const int index = __real_fioOpen("cdrom0:\\FILES.IDX;1", ReadOnly);
+    if (index < 0) return false;
+    const int size = __real_fioLseek(index, 0, 2);
+    __real_fioLseek(index, 0, 0);
+    std::string text(size > 0 ? size : 0, '\0');
+    const bool read = size > 0 && __real_fioRead(index, text.data(), size) == size;
+    __real_fioClose(index);
+    if (!read) return false;
+    Add("", true);
+    // One line a file or empty directory: archive (-1 for a directory), offset, size, path.
+    for (std::size_t at = 0; at < text.size();) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        char* cursor = text.data() + at;
+        const int pak = static_cast<int>(std::strtol(cursor, &cursor, 10));
+        const unsigned offset = std::strtoul(cursor, &cursor, 10);
+        const unsigned length = std::strtoul(cursor, &cursor, 10);
+        const std::string path(cursor + 1, text.data() + end);
+        const auto node = Add(path, pak < 0);
+        if (pak >= 0) {
+            node->Pak = pak;
+            node->Offset = offset;
+            node->Size = length;
+            while (static_cast<int>(Paks.size()) <= pak) {
+                char name[32];
+                std::snprintf(name, sizeof name, "cdrom0:\\P%d.PAK;1", static_cast<int>(Paks.size()));
+                Paks.push_back(__real_fioOpen(name, ReadOnly));
+                if (Paks.back() < 0) return false;
+            }
+        }
+        at = end + 1;
+    }
+    std::printf("disc: %d entries, %d archives\n", static_cast<int>(Nodes.size()), static_cast<int>(Paks.size()));
+    return true;
+}
+
+}  // namespace ps2
+
+extern "C" {
+
+int __wrap_fioOpen(const char* name, int mode) {
+    const std::lock_guard guard(Lock());
+    return OnDisc(name) ? OpenFile(name, mode) : __real_fioOpen(name, mode);
+}
+
+int __wrap_fioClose(int fd) {
+    const std::lock_guard guard(Lock());
+    if (fd < FirstHandle) return __real_fioClose(fd);
+    return Handles.erase(fd) ? 0 : BadFile;
+}
+
+int __wrap_fioRead(int fd, void* buffer, int size) {
+    const std::lock_guard guard(Lock());
+    if (fd < FirstHandle) return __real_fioRead(fd, buffer, size);
+    Open* open = Handle(fd);
+    if (!open || !open->File || size < 0) return BadFile;
+    const Node& node = *open->File;
+    const unsigned length = node.Pak < 0 ? node.Memory.size() : node.Size;
+    const unsigned part = open->At >= length ? 0 : std::min<unsigned>(size, length - open->At);
+    if (part == 0) return 0;
+    if (node.Pak < 0) std::memcpy(buffer, node.Memory.data() + open->At, part);
+    else if (!ReadPak(node.Pak, node.Offset + open->At, static_cast<char*>(buffer), part)) return BadFile;
+    open->At += part;
+    return static_cast<int>(part);
+}
+
+int __wrap_fioWrite(int fd, const void* buffer, int size) {
+    const std::lock_guard guard(Lock());
+    if (fd < FirstHandle) return __real_fioWrite(fd, buffer, size);
+    Open* open = Handle(fd);
+    if (!open || !open->File || open->File->Pak >= 0 || size < 0) return BadFile;
+    auto& memory = open->File->Memory;
+    if (memory.size() < open->At + static_cast<unsigned>(size)) memory.resize(open->At + size);
+    std::memcpy(memory.data() + open->At, buffer, size);
+    open->At += size;
+    return size;
+}
+
+int __wrap_fioLseek(int fd, int offset, int whence) {
+    const std::lock_guard guard(Lock());
+    if (fd < FirstHandle) return __real_fioLseek(fd, offset, whence);
+    Open* open = Handle(fd);
+    if (!open || !open->File) return BadFile;
+    const Node& node = *open->File;
+    const long long length = node.Pak < 0 ? node.Memory.size() : node.Size;
+    const long long to = offset + (whence == 1 ? open->At : whence == 2 ? length : 0);
+    if (to < 0) return Invalid;
+    open->At = static_cast<unsigned>(to);
+    return static_cast<int>(to);
+}
+
+int __wrap_fioIoctl(int fd, int request, void* data) {
+    const std::lock_guard guard(Lock());
+    return fd < FirstHandle ? __real_fioIoctl(fd, request, data) : Invalid;
+}
+
+int __wrap_fioMkdir(const char* name) {
+    const std::lock_guard guard(Lock());
+    if (!OnDisc(name)) return __real_fioMkdir(name);
+    const std::string path = Clean(name);
+    if (Find(path)) return Exists;
+    const auto parent = Find(Parent(path));
+    if (!parent || !parent->Directory) return NoEntry;
+    Add(path, true);
+    return 0;
+}
+
+static int Erase(const char* name) {
+    return Nodes.erase(Key(Clean(name))) ? 0 : NoEntry;
+}
+
+int __wrap_fioRmdir(const char* name) {
+    const std::lock_guard guard(Lock());
+    return OnDisc(name) ? Erase(name) : __real_fioRmdir(name);
+}
+
+int __wrap_fioRemove(const char* name) {
+    const std::lock_guard guard(Lock());
+    return OnDisc(name) ? Erase(name) : __real_fioRemove(name);
+}
+
+int __wrap_fioDopen(const char* name) {
+    const std::lock_guard guard(Lock());
+    if (!OnDisc(name)) return __real_fioDopen(name);
+    const std::string path = Key(Clean(name));
+    const auto node = Find(path);
+    if (!node || !node->Directory) return NoEntry;
+    Open open;
+    const std::string prefix = path.empty() ? path : path + "/";
+    for (auto it = Nodes.lower_bound(prefix); it != Nodes.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+        if (!it->first.empty() && it->first.find('/', prefix.size()) == std::string::npos) open.List.push_back(it->second);
+    Handles[NextHandle] = std::move(open);
+    return NextHandle++;
+}
+
+int __wrap_fioDclose(int fd) {
+    const std::lock_guard guard(Lock());
+    if (fd < FirstHandle) return __real_fioDclose(fd);
+    return Handles.erase(fd) ? 0 : BadFile;
+}
+
+int __wrap_fioDread(int fd, void* out) {
+    const std::lock_guard guard(Lock());
+    if (fd < FirstHandle) return __real_fioDread(fd, out);
+    Open* open = Handle(fd);
+    if (!open) return BadFile;
+    if (open->At >= open->List.size()) return 0;
+    const Node& node = *open->List[open->At++];
+    Entry& entry = *static_cast<Entry*>(out);
+    Describe(node, entry.stat);
+    std::snprintf(entry.name, sizeof entry.name, "%s", node.Name.c_str());
+    return 1;
+}
+
+int __wrap_fioGetstat(const char* name, void* out) {
+    const std::lock_guard guard(Lock());
+    if (!OnDisc(name)) return __real_fioGetstat(name, out);
+    const auto node = Find(Clean(name));
+    if (!node) return NoEntry;
+    Describe(*node, *static_cast<Stat*>(out));
+    return 0;
+}
+
+}  // extern "C"
