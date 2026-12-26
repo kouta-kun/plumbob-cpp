@@ -113,6 +113,7 @@ public:
     const int Count;
     const std::size_t ByteSize;
     std::vector<std::byte> Cpu;  // GL1 only
+    mutable std::vector<float> Bounds;  // PS2 only: a box for each block of terrain vertices, made at the first draw
 
 private:
     std::shared_ptr<GPUDevice> device_;

@@ -62,6 +62,7 @@ GPUTexturePtr GPUContext::MakeTexture(int width, int height, SDL_GPUTextureForma
 GPUBufferPtr GPUContext::MakeBuffer(int count, std::size_t byteSize) { return std::make_shared<GPUBuffer>(count, byteSize); }
 
 void GPUContext::UploadBufferBytes(const GPUBuffer& target, std::span<const std::byte> bytes, bool) {
+    target.Bounds.clear();
     if (!bytes.empty())
         std::memcpy(const_cast<GPUBuffer&>(target).Cpu.data(), bytes.data(), std::min(bytes.size(), target.Cpu.size()));
 }

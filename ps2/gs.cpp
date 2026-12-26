@@ -743,7 +743,32 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             const float tint[3] = {Gamma(q.Tint.X), Gamma(q.Tint.Y), Gamma(q.Tint.Z)};
             Apply({ZTest::Off, blended, false, false});
             const std::size_t count = std::min<std::size_t>(vertexCount, available);
+            // Most of the ground, what is around the lot above all, is nowhere near the screen: a box round each run of
+            // eight tiles (in buffer coordinates, so panning keeps them) passes over the lot of them at once.
+            constexpr std::size_t Block = 48;
+            auto& bounds = g_pass.Storage->Bounds;
+            if (bounds.empty()) {
+                bounds.reserve((available + Block - 1) / Block * 4);
+                for (std::size_t at = 0; at < available; at += Block) {
+                    float low[2] = {vertices[at].Position[0], vertices[at].Position[1]}, high[2] = {low[0], low[1]};
+                    for (std::size_t i = at + 1; i < std::min(at + Block, available); i++)
+                        for (int axis = 0; axis < 2; axis++) {
+                            low[axis] = std::min(low[axis], vertices[i].Position[axis]);
+                            high[axis] = std::max(high[axis], vertices[i].Position[axis]);
+                        }
+                    bounds.insert(bounds.end(), {low[0], low[1], high[0], high[1]});
+                }
+            }
             for (std::size_t i = 0; i + 2 < count; i += 3) {
+                if (i % Block == 0) {
+                    const float* box = &bounds[i / Block * 4];
+                    const float ax = q.Rect.X + box[0] * q.Rect.Z, bx = q.Rect.X + box[2] * q.Rect.Z;
+                    const float ay = q.Rect.Y + box[1] * q.Rect.W, by = q.Rect.Y + box[3] * q.Rect.W;
+                    if (OffScreen({ax, bx, ax}, {ay, by, ay})) {
+                        i += Block - 3;
+                        continue;
+                    }
+                }
                 // Most of the lot is off the screen: position the corners before converting any colour.
                 float x[3], y[3];
                 for (int k = 0; k < 3; k++) {
