@@ -477,8 +477,17 @@ struct SceneExporter {
         // keeps the cached sprite alive while Frame/Legacy point into it
         std::shared_ptr<const void> Owner;
     };
+    // A sprite's palette and frame sizes, without pixels: a fraction of a kilobyte to keep, where reading it again means
+    // the disc and decoding every frame.
+    struct SpriteShape {
+        int PaletteId = -1;
+        std::vector<SimsEngine::Formats::DepthFrame> Frames;
+    };
+    static inline ConcurrentCache<FileId, SpriteShape> spriteShapeCache;
+    static std::shared_ptr<const SpriteShape> CachedSpriteShape(const SimsEngine::Formats::IffFile& file, const SimsEngine::Formats::IffChunk& chunk);
+    // With shapeOnly, an SPR2 part's Frame has its size and no pixels.
     static DgrpPart ReadDgrpPart(const SimsEngine::Formats::IffFile& file, const SimsEngine::Formats::DrawGroupSprite& part,
-                                 std::int16_t objectId, Base::HashSet<std::string>* missingResources);
+                                 std::int16_t objectId, Base::HashSet<std::string>* missingResources, bool shapeOnly = false);
     static ByteArray GetPartRgbaBytes(const SimsEngine::Formats::IffFile& file, const SimsEngine::Formats::DrawGroupSprite& part,
                                       const SimsEngine::Formats::DepthFrame* frame,
                                       const SimsEngine::Formats::IndexedFrame* legacy, int width, int height, int paletteId);

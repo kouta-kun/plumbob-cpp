@@ -239,19 +239,25 @@ std::shared_ptr<const std::vector<PaletteColor>> SceneExporter::PaletteFor(const
 }
 
 SceneExporter::DgrpPart SceneExporter::ReadDgrpPart(const IffFile& file, const DrawGroupSprite& part, std::int16_t objectId,
-                                                    Base::HashSet<std::string>* missingResources) {
+                                                    Base::HashSet<std::string>* missingResources, bool shapeOnly) {
     const std::string prefix = "object:" + std::to_string(objectId) + ":sprite:" + std::to_string(part.SpriteId);
     const IffChunk* sprChunk = file.Find(ResourceType::Spr2, static_cast<std::uint16_t>(part.SpriteId));
     if (sprChunk != nullptr) {
-        auto art = CachedDepthSprite(file, *sprChunk);
-        if (part.Frame < 0 || part.Frame >= static_cast<int>(art->Frames().size())) {
-            if (missingResources)
-                missingResources->Add(prefix + ":frame:" + std::to_string(part.Frame) + ":frames:" +
-                                      std::to_string(art->Frames().size()));
-            return {};
+        const auto Part = [&](const auto& art, const std::vector<DepthFrame>& frames, int paletteId) -> DgrpPart {
+            if (part.Frame < 0 || part.Frame >= static_cast<int>(frames.size())) {
+                if (missingResources)
+                    missingResources->Add(prefix + ":frame:" + std::to_string(part.Frame) + ":frames:" + std::to_string(frames.size()));
+                return {};
+            }
+            const DepthFrame& depthFrame = frames[static_cast<std::size_t>(part.Frame)];
+            return {&depthFrame, nullptr, depthFrame.Width, depthFrame.Height, paletteId, art};
+        };
+        if (shapeOnly) {
+            const auto shape = CachedSpriteShape(file, *sprChunk);
+            return Part(shape, shape->Frames, shape->PaletteId);
         }
-        const DepthFrame& depthFrame = art->Frames()[static_cast<std::size_t>(part.Frame)];
-        return {&depthFrame, nullptr, depthFrame.Width, depthFrame.Height, art->PaletteId(), art};
+        const auto art = CachedDepthSprite(file, *sprChunk);
+        return Part(art, art->Frames(), art->PaletteId());
     }
     const IffChunk* legacyChunk = file.Find(ResourceType::Spr1, static_cast<std::uint16_t>(part.SpriteId));
     if (legacyChunk == nullptr) {

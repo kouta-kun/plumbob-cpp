@@ -2603,16 +2603,24 @@ SceneExporter::BuildResult SceneExporter::Build(
         }
         const DrawGroupImage* nearImage = NearArt ? SelectedImage(*group, direction, camera.Orientation(), 3) : nullptr;
         const DrawGroupImage* farImage = FarArt ? SelectedImage(*group, direction, camera.Orientation(), 1) : nullptr;
-        const auto ReadPart = [&](const DrawGroupSprite& part, bool report) { return ReadDgrpPart(*entry.File, part, id, report ? &missingResources : nullptr); };
-        const auto PartTexture = [&](const DrawGroupSprite& part, const DepthFrame* frame, const IndexedFrame* legacy, int width, int height, int paletteId,
+        // Sizes only: the pixels are read where a texture has yet to be made from them.
+        const auto ReadPart = [&](const DrawGroupSprite& part, bool report) {
+            return ReadDgrpPart(*entry.File, part, id, report ? &missingResources : nullptr, true);
+        };
+        const auto PartTexture = [&](const DrawGroupSprite& part, int width, int height, int paletteId,
                                      const std::vector<std::uint8_t>* overrideRgba = nullptr, int stageTag = 0) -> int {
             const bool doubleAlpha = (part.Flags & 0x10) != 0;
             const int spriteKey = part.SpriteId | (doubleAlpha ? 0x1000000 : 0) | (stageTag << 25);
             const SpriteKey key{guid, spriteKey, part.Frame};
             int existing = 0;
             if (spriteTextures.TryGetValue(key, existing)) return existing;
-            ByteArray bytes = overrideRgba != nullptr ? std::make_shared<const std::vector<std::uint8_t>>(*overrideRgba)
-                                                      : GetPartRgbaBytes(*entry.File, part, frame, legacy, width, height, paletteId);
+            ByteArray bytes;
+            if (overrideRgba != nullptr) {
+                bytes = std::make_shared<const std::vector<std::uint8_t>>(*overrideRgba);
+            } else {
+                const DgrpPart pixels = ReadDgrpPart(*entry.File, part, id, nullptr);
+                bytes = GetPartRgbaBytes(*entry.File, part, pixels.Frame, pixels.Legacy, width, height, paletteId);
+            }
             if (!bytes) return -1;
             const std::string stageSuffix = stageTag > 0 ? "-f" + std::to_string(stageTag) : "";
             const std::string baseName = "sprite-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + ".rgba";
@@ -2631,10 +2639,13 @@ SceneExporter::BuildResult SceneExporter::Build(
             const SpriteKey key{guid, part.SpriteId | (stageTag << 25), part.Frame};
             int existing = 0;
             if (spriteDepthTextures.TryGetValue(key, existing)) return existing;
+            const bool drift = FanSeasons::IsSnowDrift(guid);
+            const DgrpPart pixels = overrideDepth == nullptr || drift ? ReadDgrpPart(*entry.File, part, id, nullptr) : DgrpPart{};
             ByteArray depthBytes = overrideDepth != nullptr ? std::make_shared<const std::vector<std::uint8_t>>(*overrideDepth)
-                                                            : GetPartDepthBytes(*entry.File, part, *frame);
-            if (FanSeasons::IsSnowDrift(guid))
-                depthBytes = std::make_shared<const std::vector<std::uint8_t>>(FanSeasons::LevelSnowDrift(*depthBytes, frame->Alpha, width, height, zoom));
+                                                            : GetPartDepthBytes(*entry.File, part, *pixels.Frame);
+            if (drift)
+                depthBytes = std::make_shared<const std::vector<std::uint8_t>>(
+                    FanSeasons::LevelSnowDrift(*depthBytes, pixels.Frame->Alpha, width, height, zoom));
             const std::string stageSuffix = stageTag > 0 ? "-f" + std::to_string(stageTag) : "";
             const std::string depthName =
                 "sprite-depth-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + ".depth8";
@@ -2660,7 +2671,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             const SimsNative::Plugins::PluginObjectSpriteOverride* spriteOverride = nullptr;
             if (spriteOverrides != nullptr) spriteOverride = spriteOverrides->Find({id, static_cast<int>(index)});
             const int stageTag = spriteOverride != nullptr ? spriteVariant : 0;
-            const int texture = PartTexture(sprite, frame, legacy, width, height, paletteId, spriteOverride != nullptr ? &spriteOverride->MediumRgba : nullptr, stageTag);
+            const int texture = PartTexture(sprite, width, height, paletteId, spriteOverride != nullptr ? &spriteOverride->MediumRgba : nullptr, stageTag);
             if (texture < 0) continue;
             const std::optional<int> depthTexture =
                 PartDepth(sprite, frame, width, height,
@@ -2683,7 +2694,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                 if ((otherPart.Frame != nullptr) != (frame != nullptr)) return std::nullopt;
                 if (!FrameHasPixels(otherPart.Width, otherPart.Height)) return std::nullopt;
                 const int useStageTag = zoomRgbaOverride != nullptr ? stageTag : 0;
-                const int otherTexture = PartTexture(other, otherPart.Frame, otherPart.Legacy, otherPart.Width, otherPart.Height, otherPart.PaletteId,
+                const int otherTexture = PartTexture(other, otherPart.Width, otherPart.Height, otherPart.PaletteId,
                                                      zoomRgbaOverride, useStageTag);
                 if (otherTexture < 0) return std::nullopt;
                 const std::optional<int> otherDepth = PartDepth(other, otherPart.Frame, otherPart.Width, otherPart.Height, zoomDepthOverride, useStageTag, scale);

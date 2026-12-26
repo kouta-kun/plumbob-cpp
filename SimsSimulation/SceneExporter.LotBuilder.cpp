@@ -21,6 +21,21 @@ std::shared_ptr<const DepthSprite> SceneExporter::CachedDepthSprite(const IffFil
     });
     return depthSpriteCache.GetOrAdd({&file, chunk.Id}, [&] { return DepthSprite::Read(file, chunk); });
 }
+std::shared_ptr<const SceneExporter::SpriteShape> SceneExporter::CachedSpriteShape(const IffFile& file, const IffChunk& chunk) {
+    spriteShapeCache.TrimIfNeeded(2048);
+    return spriteShapeCache.GetOrAdd({&file, chunk.Id}, [&] {
+        const auto sprite = CachedDepthSprite(file, chunk);
+        SpriteShape shape;
+        shape.PaletteId = sprite->PaletteId();
+        shape.Frames.reserve(sprite->Frames().size());
+        for (const auto& frame : sprite->Frames()) {
+            DepthFrame& kept = shape.Frames.emplace_back();
+            kept.Width = frame.Width;
+            kept.Height = frame.Height;
+        }
+        return shape;
+    });
+}
 std::shared_ptr<const Sprite> SceneExporter::CachedSprite(const IffFile& file, const IffChunk& chunk) {
     spriteCache.TrimIfNeeded(4096);
     return spriteCache.GetOrAdd({&file, chunk.Id}, [&] { return Sprite::Read(file, chunk); });
