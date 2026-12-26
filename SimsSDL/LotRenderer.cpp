@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
+#include "SimsSDL/Core/CachedPow.hpp"
 #include "SimsSDL/Core/GeometryAndJsonPrimitives.hpp"
 #include "SimsSDL/GL1Macros.hpp"  // after every other include
 
@@ -19,7 +20,7 @@ namespace {
 
 float SrgbChannelToLinear(float c) {
     c = std::clamp(c, 0.0f, 1.0f);
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    return c <= 0.04045f ? c / 12.92f : CachedPow((c + 0.055f) / 1.055f, 2.4f);
 }
 
 Base::Vector4 SrgbTintToLinear(Base::Vector4 srgb) {
@@ -321,11 +322,11 @@ void LotRenderer::ApplyPendingAnimation(SDL_GPUCommandBuffer* command) {
 
 SDL_GPURenderPass* LotRenderer::BeginPass(SDL_GPUCommandBuffer* command, const GPUTexture& color,
                                           const GPUTexture& depth, const GPUTexture* resolveColor) {
-    SDL_FColor clear{0.0f, 0.0f, static_cast<float>(std::pow((82.0 / 255.0 + 0.055) / 1.055, 2.4)), 1.0f};
+    SDL_FColor clear{0.0f, 0.0f, static_cast<float>(CachedPow((82.0 / 255.0 + 0.055) / 1.055, 2.4)), 1.0f};
     if (scene_ && scene_->Lighting && scene_->Lighting->Backdrop) {
         const auto& backdrop = *scene_->Lighting->Backdrop;
         const auto linear = [](std::uint8_t value) {
-            return static_cast<float>(std::pow((value / 255.0 + 0.055) / 1.055, 2.4));
+            return static_cast<float>(CachedPow((value / 255.0 + 0.055) / 1.055, 2.4));
         };
         clear = {linear(backdrop.R), linear(backdrop.G), linear(backdrop.B), 1.0f};
     }

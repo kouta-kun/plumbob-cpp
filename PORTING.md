@@ -87,4 +87,5 @@ multiply-adds in the same places the JIT does (see the comments there); `Quatern
 product use .NET's vectorised term order. The C# gives different low bits on CPUs without FMA, so this is the
 reference behavior for modern hardware. `std::fma` is exact everywhere but slow without hardware support. Run
 `compare.sh` again after touching any of these. Do not rely on the compiler: `-ffp-contract=off` stays on, and
-fusing is spelled out by hand.
+fusing is spelled out by hand. The PS2 is the exception (`Base::MulAdd`): it has no fused operation, and newlib's
+`fmaf` works in software double, so there the low bits differ.

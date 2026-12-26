@@ -7,6 +7,7 @@
 #include <tuple>
 
 #include "Base/File.hpp"
+#include "Base/IndexStream.hpp"
 #include "Base/Number.hpp"
 #include "Base/Path.hpp"
 #include "Base/Sha256.hpp"
@@ -154,10 +155,227 @@ const Formats::Motion* FindRoot(const Animation& animation) {
     return nullptr;
 }
 
-bool HasRootMotionCandidate(const Animation& animation, const AvatarAnimations::CurveFiles& curveFiles) {
-    if (const auto* root = FindRoot(animation))
-        return root->FrameCount > 0 && root->Integers.at(2) >= 0 && curveFiles.ContainsKey(animation.CurveName + ".cfp");
-    return false;
+// What a clip is made of: the animation index keeps these, so that a clip needs no animation file.
+struct ClipParts {
+    struct Root {
+        int Frames, First, Translations, Rotations;
+        std::string CurveName;
+    };
+    std::string Name;
+    int FrameCount = 0;
+    std::vector<AvatarAnimationEvent> Events;
+    std::vector<AvatarAnimationSoundEvent> Sounds;
+    float Distance = 0, Duration = 0;
+    std::optional<AvatarAnimationMarker> MarkerOne, MarkerTwo;
+    std::optional<Root> Motion;  // root motion, when the animation has any; its curve file may still be missing
+};
+
+ClipParts DescribeClip(const Animation& animation) {
+    ClipParts parts;
+    parts.Name = animation.Name;
+    parts.FrameCount = animation.PlaybackFrameCount();
+    auto [events, sounds] = AvatarAnimations::ExtractAnimationEvents(animation);
+    parts.Events = std::move(events);
+    parts.Sounds = std::move(sounds);
+    if (const auto* root = FindRoot(animation); root && root->FrameCount > 0 && root->Integers.at(2) >= 0)
+        parts.Motion = ClipParts::Root{root->FrameCount, root->Integers.at(2), animation.TranslationCount,
+                                       animation.RotationCount, animation.CurveName};
+    parts.MarkerOne = FindLocomotionMarker(animation, "1");
+    parts.MarkerTwo = FindLocomotionMarker(animation, "2");
+    // BCF/CMX animation headers store duration (ms) in Floats[0] and translation distance in Floats[1].
+    parts.Distance = animation.Floats.at(1);
+    parts.Duration = animation.Floats[0];
+    return parts;
+}
+
+AvatarAnimations::ClipPointer MakeClip(ClipParts parts, const std::shared_ptr<const AvatarAnimations::CurveFiles>& curveFiles,
+                                      const std::shared_ptr<DecodedCurves>& decodedCurves) {
+    std::shared_ptr<LazyRootMotion> lazy;
+    if (parts.Motion && curveFiles->ContainsKey(parts.Motion->CurveName + ".cfp")) {
+        lazy = std::make_shared<LazyRootMotion>([root = std::move(*parts.Motion), curveFiles, decodedCurves] {
+            return ReadStandardRootMotionSamples(root.Frames, root.First, root.Translations, root.Rotations, root.CurveName,
+                                                 *curveFiles, *decodedCurves);
+        });
+    }
+    RootMotionSamples samples = lazy ? nullptr : std::make_shared<const std::vector<Base::Vector3>>();
+    return std::make_shared<const AvatarAnimationClip>(
+        parts.Name, parts.FrameCount, std::move(parts.Events),
+        std::optional<std::vector<AvatarAnimationSoundEvent>>(std::move(parts.Sounds)), parts.Distance, Base::Vector3{},
+        std::move(samples), parts.Duration, std::move(parts.MarkerOne), std::move(parts.MarkerTwo), std::move(lazy));
+}
+
+constexpr std::uint32_t IndexMagic = 0x494e4153;  // "SANI"
+constexpr std::uint32_t IndexVersion = 1;
+
+void WriteClip(Base::IndexWriter& out, const ClipParts& parts) {
+    out.Text(parts.Name);
+    out.U32(static_cast<std::uint32_t>(parts.FrameCount));
+    out.F32(parts.Distance);
+    out.F32(parts.Duration);
+    out.U32(static_cast<std::uint32_t>(parts.Events.size()));
+    for (const auto& event : parts.Events) {
+        out.U32(static_cast<std::uint32_t>(event.TimeMilliseconds));
+        out.U16(static_cast<std::uint16_t>(event.Value));
+    }
+    out.U32(static_cast<std::uint32_t>(parts.Sounds.size()));
+    for (const auto& sound : parts.Sounds) {
+        out.U32(static_cast<std::uint32_t>(sound.TimeMilliseconds));
+        out.U8(static_cast<std::uint8_t>((sound.Loop ? 1 : 0) | (sound.Stop ? 2 : 0)));
+        for (const auto* text : {&sound.PackId, &sound.Resource, &sound.Cue, &sound.BoneName}) out.Text(*text);
+    }
+    for (const auto* marker : {&parts.MarkerOne, &parts.MarkerTwo}) {
+        out.U8(*marker ? 1 : 0);
+        if (!*marker) continue;
+        out.F32((*marker)->NormalizedTime);
+        out.Text((*marker)->Bone);
+    }
+    out.U8(parts.Motion ? 1 : 0);
+    if (!parts.Motion) return;
+    for (const int value : {parts.Motion->Frames, parts.Motion->First, parts.Motion->Translations, parts.Motion->Rotations})
+        out.U32(static_cast<std::uint32_t>(value));
+    out.Text(parts.Motion->CurveName);
+}
+
+ClipParts ReadClipParts(Base::IndexReader& in) {
+    const auto Int = [&] { return static_cast<int>(in.U32()); };
+    ClipParts parts;
+    parts.Name = in.Text();
+    parts.FrameCount = Int();
+    parts.Distance = in.F32();
+    parts.Duration = in.F32();
+    parts.Events.resize(in.Count(6));
+    for (auto& event : parts.Events) {
+        event.TimeMilliseconds = Int();
+        event.Value = static_cast<std::int16_t>(in.U16());
+    }
+    parts.Sounds.resize(in.Count(21));
+    for (auto& sound : parts.Sounds) {
+        sound.TimeMilliseconds = Int();
+        const auto flags = in.U8();
+        sound.Loop = (flags & 1) != 0;
+        sound.Stop = (flags & 2) != 0;
+        for (auto* text : {&sound.PackId, &sound.Resource, &sound.Cue, &sound.BoneName}) *text = in.Text();
+    }
+    for (auto* marker : {&parts.MarkerOne, &parts.MarkerTwo}) {
+        if (in.U8() == 0) continue;
+        const float time = in.F32();
+        *marker = AvatarAnimationMarker{time, in.Text()};
+    }
+    if (in.U8() != 0) {
+        const int frames = Int(), first = Int(), translations = Int(), rotations = Int();
+        parts.Motion = ClipParts::Root{frames, first, translations, rotations, in.Text()};
+    }
+    return parts;
+}
+
+// The record at `record - 1` of the index's clip records, or null if it cannot be read.
+AvatarAnimations::ClipPointer ReadClip(const AvatarAnimations::SharedCharacterIndex& index, std::uint32_t record,
+                                      const std::shared_ptr<DecodedCurves>& decodedCurves) {
+    if (record == 0 || !index.IndexFile) return nullptr;
+    try {
+        Base::IndexReader in(*index.IndexFile, index.IndexRecords + record - 1, 256);
+        return MakeClip(ReadClipParts(in), index.Curves, decodedCurves);
+    } catch (const Base::Exception&) {
+        return nullptr;
+    }
+}
+
+// Which files an index is about: their places below the game folder, names and, in archives, sizes.
+std::uint64_t IndexKey(const std::string& gameRoot,
+                       const std::vector<std::pair<CharacterSearchPath::Pointer, const CharacterFile*>>& files) {
+    const std::string full = Base::GetFullPath(gameRoot);
+    std::uint64_t hash = 14695981039346656037ull;
+    const auto feed = [&](std::string_view text) {
+        for (const char c : text) hash = (hash ^ static_cast<std::uint8_t>(c)) * 1099511628211ull;
+        hash = (hash ^ 0) * 1099511628211ull;
+    };
+    for (const auto& [path, file] : files) {
+        const auto source = file->Source();
+        std::string_view below = source;
+        for (const auto* root : {&gameRoot, &full})
+            if (below.starts_with(*root)) {
+                below.remove_prefix(root->size());
+                break;
+            }
+        while (below.starts_with('/')) below.remove_prefix(1);
+        feed(below);
+        feed(file->Name());
+        feed(std::to_string(file->Size()));
+    }
+    return hash;
+}
+
+CharacterData ReadCharacterFile(const CharacterFile& file, const Base::ReadOnlyMemory& bytes) {
+    const std::string source = file.Source() + ":" + file.Name();
+    return IsAnimationExtension(file.Extension(), ".cmx") ? CharacterData::ReadText(bytes, source)
+                                                          : CharacterData::ReadBinary(bytes, source);
+}
+
+void AddName(AvatarAnimations::SharedCharacterIndex& index, const std::string& name, AvatarAnimations::AnimationRef ref) {
+    std::vector<AvatarAnimations::AnimationRef> list;
+    if (!index.AnimationsByName.TryGetValue(name, list)) list.reserve(1);
+    list.push_back(ref);
+    index.AnimationsByName.Set(name, std::move(list));
+}
+
+// Every animation file of the two search paths, once, in order.
+std::vector<std::pair<CharacterSearchPath::Pointer, const CharacterFile*>> AnimationFiles(
+    const CharacterSearchPath::Pointer& skins, const CharacterSearchPath::Pointer& animationPath) {
+    std::set<std::pair<std::string, std::string>> seenFiles;
+    std::vector<std::pair<CharacterSearchPath::Pointer, const CharacterFile*>> files;
+    for (const auto* path : {&skins, &animationPath}) {
+        for (const auto& file : (*path)->Files()) {
+            const auto extension = file.Extension();
+            if (!IsAnimationExtension(extension, ".bcf") && !IsAnimationExtension(extension, ".cmx")) continue;
+            if (!seenFiles.insert({file.Source(), file.Name()}).second) continue;
+            files.emplace_back(*path, &file);
+        }
+    }
+    return files;
+}
+
+// Fills the index from <game>/animations.idx, reading no animation file. False, with nothing changed, when there is no
+// index or it is not about these files.
+bool ReadIndexFile(AvatarAnimations::SharedCharacterIndex& index,
+                   const std::vector<std::pair<CharacterSearchPath::Pointer, const CharacterFile*>>& pending,
+                   bool tolerateUnreadable) {
+    const auto path = Base::Path::Combine(index.GameRoot, AvatarAnimations::IndexName);
+    if (!Base::FileExists(path)) return false;
+    try {
+        auto handle = std::make_unique<const Base::FileHandle>(path);
+        Base::IndexReader in(*handle);
+        if (in.U32() != IndexMagic || in.U32() != IndexVersion || in.U64() != IndexKey(index.GameRoot, pending)) return false;
+        const auto records = in.U32();
+        index.ParsedFiles.reserve(pending.size());
+        for (const auto& [searchPath, file] : pending) {
+            if (in.U8() == 0) {
+                if (tolerateUnreadable) continue;
+                throw Base::InvalidDataException("unreadable file in the index");  // scanning reports it
+            }
+            CharacterData data;
+            if (in.U8() != 0) {
+                Base::Bytes bytes(in.Count());
+                in.Raw(bytes);
+                data = ReadCharacterFile(*file, Base::ReadOnlyMemory(std::move(bytes)));
+                std::vector<Animation>().swap(data.Animations);
+            }
+            const std::size_t position = index.ParsedFiles.size();
+            const auto count = in.Count(8);
+            for (std::size_t at = 0; at < count; at++) {
+                const auto name = in.Text();
+                const auto record = in.U32();
+                AddName(index, name, {position, at, record});
+            }
+            index.ParsedFiles.push_back({searchPath, file, std::move(data), count});
+        }
+        index.IndexRecords = records;
+        index.IndexFile = std::move(handle);
+        return true;
+    } catch (const Base::Exception&) {
+        index.ParsedFiles.clear();
+        index.AnimationsByName.Clear();
+        return false;
+    }
 }
 
 AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, const Content::ObjectRegistry* registry,
@@ -178,33 +396,18 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
     index->Animation = animationPath;
     index->GameRoot = gameRoot;
 
-    std::set<std::pair<std::string, std::string>> seenFiles;
-    std::vector<std::pair<CharacterSearchPath::Pointer, const CharacterFile*>> pending;
-    for (const auto* path : {&skins, &animationPath}) {
-        for (const auto& file : (*path)->Files()) {
-            const auto extension = file.Extension();
-            if (!IsAnimationExtension(extension, ".bcf") && !IsAnimationExtension(extension, ".cmx")) continue;
-            if (!seenFiles.insert({file.Source(), file.Name()}).second) continue;
-            pending.emplace_back(*path, &file);
-        }
-    }
+    const auto pending = AnimationFiles(skins, animationPath);
+    const bool indexed = ReadIndexFile(*index, pending, tolerateUnreadable);
     for (const auto& [path, file] : pending) {
+        if (indexed) break;
         try {
-            const auto bytes = file->Read();
-            const std::string source = file->Source() + ":" + file->Name();
-            auto data = IsAnimationExtension(file->Extension(), ".cmx") ? CharacterData::ReadText(bytes, source)
-                                                                         : CharacterData::ReadBinary(bytes, source);
+            auto data = ReadCharacterFile(*file, file->Read());
             index->ParsedFiles.push_back({path, file, std::move(data), 0});
             // Only the names are kept; the animations of one file at a time are in memory (LoadFile parses them again).
             auto& parsed = index->ParsedFiles.back();
             const std::size_t position = index->ParsedFiles.size() - 1;
-            for (std::size_t at = 0; at < parsed.Data.Animations.size(); at++) {
-                const auto& name = parsed.Data.Animations[at].Name;
-                std::vector<AvatarAnimations::AnimationRef> list;
-                if (!index->AnimationsByName.TryGetValue(name, list)) list.reserve(1);
-                list.push_back({position, at});
-                index->AnimationsByName.Set(name, std::move(list));
-            }
+            for (std::size_t at = 0; at < parsed.Data.Animations.size(); at++)
+                AddName(*index, parsed.Data.Animations[at].Name, {position, at});
             parsed.AnimationCount = parsed.Data.Animations.size();
             std::vector<Animation>().swap(parsed.Data.Animations);
         } catch (const Formats::ResourceFormatException&) {
@@ -238,34 +441,6 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
     return index;
 }
 
-AvatarAnimations::ClipPointer MakeClip(const Animation& animation,
-                                      const std::shared_ptr<const AvatarAnimations::CurveFiles>& curveFiles,
-                                      const std::shared_ptr<DecodedCurves>& decodedCurves) {
-    const int frameCount = animation.PlaybackFrameCount();
-    auto [events, sounds] = AvatarAnimations::ExtractAnimationEvents(animation);
-    // BCF/CMX animation headers store duration (ms) in Floats[0] and translation distance in Floats[1].
-    std::shared_ptr<LazyRootMotion> lazy;
-    if (HasRootMotionCandidate(animation, *curveFiles)) {
-        const auto* root = FindRoot(animation);
-        const int rootFrames = root->FrameCount;
-        const int rootFirst = root->Integers.at(2);
-        const int translations = animation.TranslationCount;
-        const int rotations = animation.RotationCount;
-        const std::string curveName = animation.CurveName;
-        lazy = std::make_shared<LazyRootMotion>([=] {
-            return ReadStandardRootMotionSamples(rootFrames, rootFirst, translations, rotations, curveName, *curveFiles,
-                                                 *decodedCurves);
-        });
-    }
-    auto markerOne = FindLocomotionMarker(animation, "1");
-    auto markerTwo = FindLocomotionMarker(animation, "2");
-    RootMotionSamples samples = lazy ? nullptr : std::make_shared<const std::vector<Base::Vector3>>();
-    return std::make_shared<const AvatarAnimationClip>(
-        animation.Name, frameCount, std::move(events), std::optional<std::vector<AvatarAnimationSoundEvent>>(std::move(sounds)),
-        animation.Floats.at(1), Base::Vector3{}, std::move(samples), animation.Floats[0], std::move(markerOne),
-        std::move(markerTwo), std::move(lazy));
-}
-
 // ReadCatalog, one name at a time: a clip is made when it is first asked for, from the first animation of that name
 // (in file order) whose file can be read. A few parsed files are kept, as one table names many clips of one file.
 class LazyCatalog {
@@ -279,9 +454,10 @@ public:
         const auto* refs = index_->AnimationsByName.Find(name);
         if (!refs) return nullptr;
         for (const auto& ref : *refs) {
+            if ((clip = ReadClip(*index_, ref.Record, decodedCurves_))) break;
             const auto data = Load(ref.File);
             if (!data || ref.Index >= data->Animations.size()) continue;
-            clip = MakeClip(data->Animations[ref.Index], index_->Curves, decodedCurves_);
+            clip = MakeClip(DescribeClip(data->Animations[ref.Index]), index_->Curves, decodedCurves_);
             break;
         }
         clips_.Set(name, clip);
@@ -332,11 +508,7 @@ std::shared_ptr<const CharacterData> AvatarAnimations::SharedCharacterIndex::Loa
     }
     const auto& parsed = ParsedFiles.at(file);
     try {
-        const auto bytes = parsed.File->Read();
-        const std::string source = parsed.File->Source() + ":" + parsed.File->Name();
-        auto data = std::make_shared<const CharacterData>(IsAnimationExtension(parsed.File->Extension(), ".cmx")
-                                                              ? CharacterData::ReadText(bytes, source)
-                                                              : CharacterData::ReadBinary(bytes, source));
+        auto data = std::make_shared<const CharacterData>(ReadCharacterFile(*parsed.File, parsed.File->Read()));
         const std::lock_guard guard(loadedLock_);
         loaded_[file] = data;
         return data;
@@ -345,6 +517,50 @@ std::shared_ptr<const CharacterData> AvatarAnimations::SharedCharacterIndex::Loa
     } catch (const Base::ArgumentException&) {
     }
     return nullptr;
+}
+
+Base::Bytes AvatarAnimations::Index(const std::string& gameRoot, const Content::ObjectRegistry* registry) {
+    const auto shared = GetSharedIndex(gameRoot, registry);
+    // The files a scan would list, unreadable ones included: the same walk as BuildSharedIndex's.
+    const auto pending = AnimationFiles(shared->Skins, shared->Animation);
+    Base::IndexWriter files, records;
+    Base::HashSet<std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> recorded;
+    std::size_t next = 0;  // in shared->ParsedFiles, which has the readable files in the same order
+    for (const auto& [path, file] : pending) {
+        const bool readable = next < shared->ParsedFiles.size() && shared->ParsedFiles[next].File->Source() == file->Source() &&
+                              shared->ParsedFiles[next].File->Name() == file->Name();
+        files.U8(readable ? 1 : 0);
+        if (!readable) continue;
+        const auto& parsed = shared->ParsedFiles[next];
+        const bool hasData = !parsed.Data.Skeletons.empty() || !parsed.Data.Appearances.empty();
+        files.U8(hasData ? 1 : 0);
+        if (hasData) {
+            const auto bytes = file->Read();
+            files.U32(static_cast<std::uint32_t>(bytes.Length()));
+            files.Raw(bytes.Span());
+        }
+        const auto data = parsed.AnimationCount != 0 ? shared->LoadFile(next) : nullptr;
+        next++;
+        files.U32(data ? static_cast<std::uint32_t>(data->Animations.size()) : 0);
+        if (!data) continue;
+        for (const auto& animation : data->Animations) {
+            files.Text(animation.Name);
+            if (!recorded.Add(animation.Name)) {
+                files.U32(0);
+                continue;
+            }
+            files.U32(static_cast<std::uint32_t>(records.Out.size() + 1));
+            WriteClip(records, DescribeClip(animation));
+        }
+    }
+    Base::IndexWriter out;
+    out.U32(IndexMagic);
+    out.U32(IndexVersion);
+    out.U64(IndexKey(gameRoot, pending));
+    out.U32(static_cast<std::uint32_t>(out.Out.size() + 4 + files.Out.size()));
+    out.Raw(files.Out);
+    out.Raw(records.Out);
+    return std::move(out.Out);
 }
 
 AvatarAnimations::IndexPointer AvatarAnimations::GetSharedIndex(const std::string& gameRoot,
@@ -432,7 +648,7 @@ AvatarAnimations::CatalogPointer AvatarAnimations::ReadCatalog(const std::string
       if (!data) continue;
       for (const Animation& animationValue : data->Animations) {
         if (!seenNames.Add(animationValue.Name)) continue;
-        result->Set(animationValue.Name, MakeClip(animationValue, curveFiles, decodedCurves));
+        result->Set(animationValue.Name, MakeClip(DescribeClip(animationValue), curveFiles, decodedCurves));
       }
     }
     Base::MemMark("animations: clip catalog built");

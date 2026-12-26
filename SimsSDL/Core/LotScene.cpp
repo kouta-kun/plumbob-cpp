@@ -407,6 +407,223 @@ bool Finite(T value) {
     return std::isfinite(value);
 }
 
+// LotScene.FromExported: the exporter's structs straight to the client's, with no JSON between them. The exporter keeps
+// its copy (cutaways and animation frames start from it); this builds only the client's.
+using Exporter = SimsSimulation::SceneExporter;
+
+template <class Out, class In, class Convert>
+std::vector<Out> Each(const std::vector<In>& source, Convert convert) {
+    std::vector<Out> result;
+    result.reserve(source.size());
+    for (const auto& item : source) result.push_back(convert(item));
+    return result;
+}
+template <class In, class Convert>
+auto Maybe(const std::optional<In>& source, Convert convert) -> std::optional<decltype(convert(*source))> {
+    if (!source) return std::nullopt;
+    return convert(*source);
+}
+
+std::optional<LotScene::ZoomImage> ToZoomImage(const std::optional<Exporter::ZoomImage>& source) {
+    return Maybe(source, [](const Exporter::ZoomImage& z) {
+        return LotScene::ZoomImage{z.Texture, z.X, z.Y, z.Width, z.Height, z.DepthTexture};
+    });
+}
+
+LotScene::Sprite ToSprite(const Exporter::SceneSprite& s) {
+    LotScene::Sprite out;
+    out.Texture = s.Texture;
+    out.X = s.X;
+    out.Y = s.Y;
+    out.Width = static_cast<float>(s.Width);
+    out.Height = static_cast<float>(s.Height);
+    out.Flip = s.Flip;
+    if (s.ObjectID != 0) out.ObjectID = s.ObjectID;
+    out.Depth = s.Depth;
+    out.Layer = s.Layer;
+    out.DepthTexture = s.DepthTexture;
+    out.DepthNear = s.DepthNear;
+    out.DepthFar = s.DepthFar;
+    out.Wall = Maybe(s.Wall, [](const Exporter::WallSide& w) {
+        return LotScene::WallSide{w.Cut, w.X, w.Y, w.Level, w.Direction, w.Edge, w.Side};
+    });
+    out.Level = s.Level;
+    out.Room = s.Room;
+    out.Junction = Maybe(s.Junction, [](const Exporter::WallJunction& j) {
+        return LotScene::WallJunction{j.X, j.Y, j.Level, j.Flags, j.Frame, j.Down, j.Roofed};
+    });
+    out.ArchitectureDepth = Maybe(s.ArchitectureDepth, [](const Exporter::WallDepth& d) {
+        return LotScene::WallDepth{d.X, d.Y, d.Level, d.Configuration};
+    });
+    out.Near = ToZoomImage(s.Near);
+    out.Far = ToZoomImage(s.Far);
+    out.HideAtFarZoom = s.HideAtFarZoom;
+    out.DynamicShadow = s.DynamicShadow;
+    out.Shadow = s.Shadow;
+    out.ShadowBrightness = s.ShadowBrightness;
+    out.FloorShadow = ToZoomImage(s.FloorShadow);
+    out.FloorShadowNear = ToZoomImage(s.FloorShadowNear);
+    out.FloorShadowFar = ToZoomImage(s.FloorShadowFar);
+    return out;
+}
+
+LotScene::Mesh ToMesh(const Exporter::Mesh& m) {
+    LotScene::Mesh out;
+    out.Texture = m.Texture;
+    out.ObjectID = m.ObjectID;
+    out.Depth = m.Depth;
+    out.Vertices = Each<LotScene::MeshVertex>(m.Vertices, [](const Exporter::Vertex& v) {
+        return LotScene::MeshVertex{v.X, v.Y, v.Z, v.U, v.V, v.Nx, v.Ny, v.Nz};
+    });
+    out.Level = m.Level;
+    out.Room = m.Room;
+    out.Unlit = m.Unlit;
+    out.Floor = Maybe(m.Floor, [](const Exporter::FloorSurface& floor) {
+        return LotScene::FloorSurface{floor.X, floor.Y, floor.Pattern, floor.Half,
+                                      Maybe(floor.Water,
+                                            [](const Exporter::WaterSurface& water) {
+                                                return LotScene::WaterSurface{water.Adjacency, water.Sprite, water.Corners};
+                                            }),
+                                      floor.Level};
+    });
+    out.NearTexture = m.NearTexture;
+    out.FarTexture = m.FarTexture;
+    out.Raised = m.Raised;
+    out.FoundationSide = m.FoundationSide;
+    out.FoundationTop = m.FoundationTop;
+    out.Layer = m.Layer;
+    out.Roof = Maybe(m.Roof, [](const Exporter::RoofSurface& roof) {
+        return LotScene::RoofSurface{roof.Part, roof.Style, roof.Pitch, roof.File};
+    });
+    out.Shadow = m.Shadow;
+    out.ShadowBrightness = m.ShadowBrightness;
+    out.FloorShadow = ToZoomImage(m.FloorShadow);
+    out.FloorShadowNear = ToZoomImage(m.FloorShadowNear);
+    out.FloorShadowFar = ToZoomImage(m.FloorShadowFar);
+    out.Tint = m.Tint;
+    out.Indicator = m.Indicator;
+    return out;
+}
+
+LotScene::TerrainVertex ToTerrainVertex(const Exporter::TerrainVertex& v, float y) {
+    const auto Byte = [](int value) { return static_cast<std::uint8_t>(value); };
+    return LotScene::TerrainVertex{v.X,        y,          Byte(v.R),  Byte(v.G),  Byte(v.B),
+                                   Byte(v.Dr), Byte(v.Dg), Byte(v.Db), Byte(v.Grass)};
+}
+
+SceneLighting ToLighting(const SimsSimulation::SceneLighting::State& state) {
+    using Source = SimsSimulation::SceneLighting;
+    const auto ToRgb = [](const Source::RGB& c) { return SceneLighting::RGB{c.R, c.G, c.B}; };
+    SceneLighting out;
+    out.Outside = ToRgb(state.Outside);
+    out.Rooms = Each<SceneLighting::Room>(state.Rooms, [](const Source::Room& r) {
+        return SceneLighting::Room{r.Id, r.Outside, r.Ambient, r.Daylight, r.R, r.G, r.B};
+    });
+    out.Minutes = state.Minutes;
+    out.Phase = state.Phase;
+    if (state.Lights)
+        out.Lights = Each<SceneLighting::Light>(*state.Lights, [](const Source::Light& l) {
+            return SceneLighting::Light{l.X, l.Y, l.Toward, l.Strength, l.Level, l.Fire};
+        });
+    if (state.Windows)
+        out.Windows = Each<SceneLighting::Window>(*state.Windows, [](const Source::Window& w) {
+            return SceneLighting::Window{w.X, w.Y, w.Level, w.Side};
+        });
+    out.Backdrop = ToRgb(state.Backdrop);
+    return out;
+}
+
+LotScene::OverheadMapData ToMap(const Exporter::OverheadMapRecord& map) {
+    return LotScene::OverheadMapData{map.Width, map.Height, map.SamplesPerTile, map.Pixels};
+}
+
+LotScene FromExported(const Exporter::ExportedLotScene& payload) {
+    LotScene s;
+    s.SchemaVersion = 1;
+    s.House = payload.House;
+    s.Width = payload.Width;
+    s.Height = payload.Height;
+    s.LotWidth = payload.LotSize;
+    s.LotHeight = payload.LotSize;
+    s.FloorDiagonals = Each<std::uint8_t>(payload.FloorDiagonals, [](int d) { return static_cast<std::uint8_t>(d); });
+    s.FloorRooms = payload.FloorRooms;
+    s.FloorLifts = payload.FloorLifts;
+    s.TerrainHeights = payload.TerrainHeights;
+    s.CameraOrientation = payload.CameraOrientation;
+    s.OriginX = payload.OriginX;
+    s.OriginY = payload.OriginY;
+    s.WallMode = payload.WallMode;
+    s.RoofsVisible = payload.RoofsVisible;
+    s.ViewLevel = payload.ViewLevel;
+    s.Stories = payload.Stories;
+    if (payload.Lighting) s.Lighting = ToLighting(*payload.Lighting);
+    s.Textures = Each<LotScene::Texture>(payload.Textures, [](const Exporter::Texture& t) {
+        return LotScene::Texture{t.File, t.Width, t.Height, t.Encoding};
+    });
+    s.Sprites = Each<LotScene::Sprite>(payload.Sprites, ToSprite);
+    s.SoundSources = Each<LotScene::SoundSource>(payload.SoundSources, [](const Exporter::SoundSourceRecord& r) {
+        return LotScene::SoundSource{r.ObjectID, r.Level, r.X, r.Y, r.Z};
+    });
+
+    const std::size_t terrainCount = payload.Terrain.size();
+    const auto lotSize = static_cast<std::size_t>(payload.LotSize);
+    if (!payload.LotThumbnail) {
+        auto& placement = s.PlacementVertices.emplace();
+        placement.reserve(terrainCount);
+        for (std::size_t i = 0; i < terrainCount; i++) {
+            const auto& vertex = payload.Terrain[i];
+            const float overhang = payload.OverhangLift && i / 6 < payload.OverhangLift->size() ? (*payload.OverhangLift)[i / 6] : 0.f;
+            placement.push_back(ToTerrainVertex(vertex, vertex.Y - payload.PlacementLift - overhang));
+        }
+    }
+    // The outer ring of tiles is flattened to one colour per tile.
+    const bool collapseOuterRing = !payload.LotThumbnail && terrainCount == lotSize * lotSize * 6;
+    auto& terrain = s.TerrainVertices.emplace();
+    terrain.reserve(terrainCount);
+    for (std::size_t i = 0; i < terrainCount; i++) {
+        const std::size_t tile = i / 6;
+        const bool edge = collapseOuterRing && (tile % lotSize == 0 || tile % lotSize == lotSize - 1 || tile / lotSize == 0 ||
+                                                tile / lotSize == lotSize - 1);
+        const auto& vertex = payload.Terrain[edge ? tile * 6 : i];
+        terrain.push_back(ToTerrainVertex(vertex, vertex.Y));
+    }
+
+    s.Meshes = Each<LotScene::Mesh>(payload.Meshes, ToMesh);
+    s.CensorRects = Each<LotScene::CensorRect>(payload.CensorRects, [](const Exporter::CensorRect& r) {
+        return LotScene::CensorRect{r.X, r.Y, r.Width, r.Height, r.Depth};
+    });
+    if (payload.OverheadFeedback && !payload.OverheadFeedback->empty())
+        s.OverheadFeedback = Each<OverheadFeedbackDescriptor>(
+            *payload.OverheadFeedback, [](const Exporter::OverheadFeedbackRecord& r) {
+                return OverheadFeedbackDescriptor{r.ObjectID, r.Kind, r.Text, r.BackgroundRgb, r.ForegroundRgb, r.Delta,
+                                                  r.X,        r.Y,    r.Level, r.StackIndex,   r.RemainingTicks};
+            });
+    if (payload.SkillMeters && !payload.SkillMeters->empty())
+        s.SkillMeters = Each<SkillMeterDescriptor>(*payload.SkillMeters, [](const Exporter::SkillMeterRecord& r) {
+            return SkillMeterDescriptor{r.ObjectID, r.SpriteId, r.ProgressTenths, r.X, r.Y, r.Level};
+        });
+    s.Limitations = payload.Limitations;
+    s.OverheadMap = Maybe(payload.OverheadMap, ToMap);
+    s.VoxelMap = Maybe(payload.VoxelMap, ToMap);
+    s.Scenery = Maybe(payload.Scenery, [](const std::vector<std::vector<Exporter::SceneSprite>>& groups) {
+        return Each<std::vector<LotScene::Sprite>>(groups, [](const std::vector<Exporter::SceneSprite>& group) {
+            return Each<LotScene::Sprite>(group, ToSprite);
+        });
+    });
+    s.SceneryTypes = Maybe(payload.SceneryTypes, [](const std::vector<Exporter::SceneryType>& types) {
+        return Each<LotScene::SceneryType>(types, [](const Exporter::SceneryType& t) {
+            return LotScene::SceneryType{t.Guid, t.Name};
+        });
+    });
+    s.NonInteractiveObjectIds = payload.NonInteractiveObjectIds;
+    s.LotThumbnail = payload.LotThumbnail;
+    s.ThumbnailFootprintMinX = payload.ThumbnailFootprintMinX;
+    s.ThumbnailFootprintMaxX = payload.ThumbnailFootprintMaxX;
+    s.ThumbnailFootprintMaxY = payload.ThumbnailFootprintMaxY;
+    s.RoofStories = payload.RoofStories;
+    return s;
+}
+
 }  // namespace
 
 void LotScene::WaterSurface::Validate(std::uint16_t pattern) const {
@@ -496,6 +713,12 @@ LotScene LotScene::FromElement(const Json& json) {
 }
 
 std::pair<LotScene, std::string> LotScene::LoadMetadataWithRoot(const std::string& path) {
+    if (const auto exported = Assets::TryGetPayload<Exporter::ExportedLotScene>(path)) {
+        auto scene = FromExported(*exported);
+        scene.Validate();
+        ValidateTextureMetadata(scene.Textures);
+        return {std::move(scene), Assets::Canonicalize(ParentDirectory(path))};
+    }
     Base::Bytes bytes;
     std::string root;
     if (const auto stored = Assets::TryReadBytes(path)) {

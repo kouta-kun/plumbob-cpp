@@ -20,6 +20,7 @@
 #include <memory>
 #include <vector>
 
+#include "SimsSDL/Core/CachedPow.hpp"
 #include "SimsSDL/GL1.hpp"
 #include "ps2/gs.hpp"
 
@@ -253,6 +254,9 @@ void Apply(const State& state) {
     Write(RegPrim, (state.Sprite ? 6u : 3u) | (1u << 3) | (state.Textured ? 1u << 4 : 0u) | (state.Blend ? 1u << 6 : 0u));
 }
 
+// std::lround without the call (newlib's works on the bits in integers).
+std::int32_t Round(float x) { return static_cast<std::int32_t>(x + std::copysign(0.5f, x)); }
+
 void Point(const Vertex& v, bool textured, float su, float sv) {
     std::uint32_t r = v.Color.R, g = v.Color.G, b = v.Color.B;
     if (textured) {  // 0x80 keeps a texel as it is
@@ -265,8 +269,8 @@ void Point(const Vertex& v, bool textured, float su, float sv) {
     if (textured) Write(RegSt, std::bit_cast<std::uint32_t>(v.U * su) |
                                    (static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(v.V * sv)) << 32));
     // A pixel is sampled at its whole coordinate, so the canvas moves by half of one.
-    const auto x = static_cast<std::uint32_t>(std::lround((v.X - 0.5f) * 16.0f) + g_gs->OffsetX) & 0xFFFF;
-    const auto y = static_cast<std::uint32_t>(std::lround((v.Y - 0.5f) * 16.0f) + g_gs->OffsetY) & 0xFFFF;
+    const auto x = static_cast<std::uint32_t>(Round((v.X - 0.5f) * 16.0f) + g_gs->OffsetX) & 0xFFFF;
+    const auto y = static_cast<std::uint32_t>(Round((v.Y - 0.5f) * 16.0f) + g_gs->OffsetY) & 0xFFFF;
     const auto z = static_cast<std::uint32_t>(std::clamp(1.0f - v.Z, 0.0f, 1.0f) * 65535.0f);
     Write(RegXyz, x | (static_cast<std::uint64_t>(y) << 16) | (static_cast<std::uint64_t>(z) << 32));
 }
@@ -413,7 +417,7 @@ float SrgbOfLinear(float c) {
 std::uint8_t Byte(float c) { return static_cast<std::uint8_t>(std::clamp(c, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
 // A tint is a linear multiplier on linear colour; on sRGB colour the same brightness is about its 1/2.2 power.
-float Gamma(float t) { return t >= 1.0f ? 1.0f : t <= 0.0f ? 0.0f : std::pow(t, 1.0f / 2.2f); }
+float Gamma(float t) { return t >= 1.0f ? 1.0f : t <= 0.0f ? 0.0f : CachedPow(t, 1.0f / 2.2f); }
 
 void SetScissorRegister(int x, int y, int w, int h) {
     const int x1 = std::clamp(x + w - 1, 0, g_gs->Width - 1), y1 = std::clamp(y + h - 1, 0, g_gs->Height - 1);
@@ -490,14 +494,17 @@ void WriteSpriteDepths() {
     }
 }
 
-void Triangles(const std::vector<Vertex>& vertices, bool textured, float su, float sv) {
+// All three corners past the same edge of the screen.
+bool OffScreen(const float (&x)[3], const float (&y)[3]) {
     const float screenW = static_cast<float>(g_gs->Width), screenH = static_cast<float>(g_gs->Height);
+    return (x[0] < 0 && x[1] < 0 && x[2] < 0) || (x[0] > screenW && x[1] > screenW && x[2] > screenW) ||
+           (y[0] < 0 && y[1] < 0 && y[2] < 0) || (y[0] > screenH && y[1] > screenH && y[2] > screenH);
+}
+
+void Triangles(const std::vector<Vertex>& vertices, bool textured, float su, float sv) {
     for (std::size_t i = 0; i + 2 < vertices.size(); i += 3) {
         const Vertex corners[3] = {vertices[i], vertices[i + 1], vertices[i + 2]};
-        const auto all = [&](auto outside) { return outside(corners[0]) && outside(corners[1]) && outside(corners[2]); };
-        if (all([](const Vertex& v) { return v.X < 0; }) || all([&](const Vertex& v) { return v.X > screenW; }) ||
-            all([](const Vertex& v) { return v.Y < 0; }) || all([&](const Vertex& v) { return v.Y > screenH; }))
-            continue;
+        if (OffScreen({corners[0].X, corners[1].X, corners[2].X}, {corners[0].Y, corners[1].Y, corners[2].Y})) continue;
         Triangle(corners, textured, su, sv);
         g_stats.Triangles++;
     }
@@ -735,17 +742,25 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             const bool terrain = program == Program::Terrain;
             const float tint[3] = {Gamma(q.Tint.X), Gamma(q.Tint.Y), Gamma(q.Tint.Z)};
             Apply({ZTest::Off, blended, false, false});
-            g_vertices.clear();
-            for (Uint32 i = 0; i < vertexCount && i < available; i++) {
-                const Terrain& v = vertices[i];
-                const Rgba c = terrain ? Rgba{Byte(v.Color[0] * tint[0]), Byte(v.Color[1] * tint[1]),
-                                              Byte(v.Color[2] * tint[2]), Byte(v.Color[3] * q.Tint.W)}
-                                       : Rgba{Byte(v.Color[0]), Byte(v.Color[1]), Byte(v.Color[2]), Byte(v.Color[3])};
-                g_vertices.push_back({q.Rect.X + v.Position[0] * q.Rect.Z, q.Rect.Y + v.Position[1] * q.Rect.W, 0, 0, 0, c});
-                if (g_vertices.size() == 3) {
-                    Triangles(g_vertices, false, 0, 0);
-                    g_vertices.clear();
+            const std::size_t count = std::min<std::size_t>(vertexCount, available);
+            for (std::size_t i = 0; i + 2 < count; i += 3) {
+                // Most of the lot is off the screen: position the corners before converting any colour.
+                float x[3], y[3];
+                for (int k = 0; k < 3; k++) {
+                    x[k] = q.Rect.X + vertices[i + k].Position[0] * q.Rect.Z;
+                    y[k] = q.Rect.Y + vertices[i + k].Position[1] * q.Rect.W;
                 }
+                if (OffScreen(x, y)) continue;
+                Vertex corners[3];
+                for (int k = 0; k < 3; k++) {
+                    const Terrain& v = vertices[i + k];
+                    const Rgba c = terrain ? Rgba{Byte(v.Color[0] * tint[0]), Byte(v.Color[1] * tint[1]),
+                                                  Byte(v.Color[2] * tint[2]), Byte(v.Color[3] * q.Tint.W)}
+                                           : Rgba{Byte(v.Color[0]), Byte(v.Color[1]), Byte(v.Color[2]), Byte(v.Color[3])};
+                    corners[k] = {x[k], y[k], 0, 0, 0, c};
+                }
+                Triangle(corners, false, 0, 0);
+                g_stats.Triangles++;
             }
             break;
         }

@@ -79,6 +79,11 @@ public:
     const FolderList& Folders() const { return folders_; }
     const FolderList& Archives() const { return archives_; }
     const Errors& Unreadable() const { return unreadable_; }
+    // The object archives this scan read, and the index of one of them (ps2/make_iso.py puts it on the disc beside the
+    // archive, as <archive>.idx, so that a scan there does not read every entry; no C# counterpart). An index that does
+    // not fit its archive is ignored.
+    const std::vector<std::string>& ArchivesRead() const { return archivesRead_; }
+    static Base::Bytes ArchiveIndex(const std::string& path);
     std::vector<std::string> TuningIssues;
     std::uint8_t GameEditionMask() const { return gameEditionMask_; }
     const std::shared_ptr<const Formats::IffFile>& UiText() const { return uiText_; }
@@ -117,6 +122,7 @@ private:
     std::vector<std::shared_ptr<const void>> archiveCachePin_;
     FolderList folders_;
     FolderList archives_;
+    std::vector<std::string> archivesRead_;
     Errors unreadable_;
     std::uint8_t gameEditionMask_ = 0;
     std::shared_ptr<const Formats::IffFile> uiText_;

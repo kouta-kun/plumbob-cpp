@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Base/Collections.hpp"
+#include "Base/File.hpp"
 #include "Base/Text.hpp"
 #include "SimsEngine/Content/CharacterSearchPath.hpp"
 #include "SimsEngine/Content/ObjectRegistry.hpp"
@@ -39,6 +40,7 @@ struct AvatarAnimations {
     struct AnimationRef {
         std::size_t File;   // position in ParsedFiles
         std::size_t Index;  // position in that file's animations
+        std::uint32_t Record = 0;  // of its clip in the animation index, plus 1; 0 for none
     };
 
     class SharedCharacterIndex {
@@ -59,6 +61,9 @@ struct AvatarAnimations {
         // Built on first use from the caller's registry (the index outlives the registry it was made with).
         SimsEngine::Content::CharacterSearchPath::Pointer Textures(const SimsEngine::Content::ObjectRegistry* registry) const;
         std::string GameRoot;
+        // The animation index this was read from (null when the files were scanned) and where its clip records start.
+        std::unique_ptr<const Base::FileHandle> IndexFile;
+        std::int64_t IndexRecords = 0;
 
     private:
         mutable std::mutex loadedLock_;
@@ -94,6 +99,12 @@ struct AvatarAnimations {
     static std::pair<std::vector<SimsEngine::Simulation::AvatarAnimationEvent>,
                      std::vector<SimsEngine::Simulation::AvatarAnimationSoundEvent>>
     ExtractAnimationEvents(const SimsEngine::Formats::Animation& animation);
+
+    // The animation index of the installed files (ps2/make_iso.py puts it on the disc as <game>/animations.idx, so
+    // that neither start-up nor the first use of a clip there parses animation files; no C# counterpart). An index made
+    // for another set of files is ignored.
+    static constexpr const char* IndexName = "animations.idx";
+    static Base::Bytes Index(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
 
     static CatalogPointer ReadCatalog(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
 };

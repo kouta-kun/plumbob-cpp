@@ -241,6 +241,19 @@ bool Negative(const std::optional<int>& value) { return value && *value < 0; }
 
 }  // namespace
 
+template <class T>
+void GameplayPanelState::ReadPart(const Base::Json& json, T& value) {
+    Read(json, value, "part");
+}
+template void GameplayPanelState::ReadPart(const Base::Json&, Career&);
+template void GameplayPanelState::ReadPart(const Base::Json&, Fame&);
+template void GameplayPanelState::ReadPart(const Base::Json&, HousePanel&);
+template void GameplayPanelState::ReadPart(const Base::Json&, Image&);
+template void GameplayPanelState::ReadPart(const Base::Json&, Values32&);
+template void GameplayPanelState::ReadPart(const Base::Json&, std::vector<Action>&);
+template void GameplayPanelState::ReadPart(const Base::Json&, std::vector<InventoryItem>&);
+template void GameplayPanelState::ReadPart(const Base::Json&, std::vector<Relationship>&);
+
 GameplayPanelState GameplayPanelState::FromJson(const Base::Json& json) {
     Object(json, "state");
     GameplayPanelState state;

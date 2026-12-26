@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "Base/Json.hpp"
+#include "SimsSDL/Client/DirectState.hpp"
 #include "SimsSDL/Client/SimulationBridge.hpp"
 #include "SimsSDL/Core/BuildBrushes.hpp"
 #include "SimsSDL/Core/CatalogAndPlacementModels.hpp"
@@ -45,6 +46,9 @@ struct LiveOptions {
     int House = 0;    // 0: the neighborhood screen
     int MapMode = 1;  // which map that screen shows first
     std::optional<int> Speed;
+    // The simulation is stepped from Tick, for about this many seconds, and read directly (SimulationBridge's
+    // RunInline). 0: it runs on its own thread and sends its state.
+    double InlineBudget = 0;
     bool AnswerDialogs = false;  // press the first button of every dialog
     bool EdgeScroll = true;
     bool AutoCenter = true;  // move to a Sim when it is selected
@@ -62,6 +66,9 @@ public:
 
     // Handles what the simulation has sent and anything held down. Call once a frame with the canvas in pixels.
     void Tick(Base::Vector2 canvas);
+    // Inline: the longest of each step the server could not interrupt since the last call (seconds), how long the
+    // world has been read at most, and the clock. Empty when the server runs on its own thread.
+    std::string TakeStepReport();
     bool SceneReady() const { return sceneRevision_ > 0 && pendingViewId_.empty(); }
     // Set when the simulation cannot go on.
     const std::optional<std::string>& Failed() const { return failed_; }
@@ -125,6 +132,8 @@ public:
     bool Wheel(Base::Vector2 point, int steps);
     LiveUI& Ui() { return ui_; }
     int Speed() const { return speed_; }
+    // The game's time as the panel has it, "h:mm"; for logs.
+    std::string Clock() const;
     void RightDown(Base::Vector2 point);
     void RightMove(Base::Vector2 point);
     void RightUp(Base::Vector2 point);
@@ -470,6 +479,10 @@ private:
     void HoverPanel(Base::Vector2 point);
     void UpdatePanel(const Base::Json& message);
     void ApplyState(const Base::Json& state);
+    // Inline only: what ApplyState and UpdatePanel take from messages, read from the world.
+    void ReadDirect();
+    void ReadDirectPanel(DirectState& direct);
+    void ReadDirectEditing(DirectState& direct);
     void ReadDialog(const Base::Json& state);
     void AnswerDialog();
     void Respond(int code, const std::string& text);
@@ -547,6 +560,19 @@ private:
     std::optional<int> chosenSpeed_;  // by --speed or a key
     int selectedSim_ = 0;
     std::optional<Base::Json> panelState_;  // waiting for the scene
+    // Inline: what was last read, and when the panel, the editing state and an unanswered dialog are read again.
+    struct DirectRead {
+        std::optional<DirectState::Values> Values;
+        std::string Dialogs, Roof;
+        std::optional<OriginalGameplayOverlay::Subpanel> Panel;
+        int SelectedSim = 0;
+        std::uint64_t Objects = 0;
+        long long Revision = -1;
+        Uint64 PanelAt = 0, EditingAt = 0, DialogAt = 0;
+        bool PanelStale = true, Editing = false;
+    };
+    DirectRead direct_;
+    double longestRead_ = 0;  // seconds
     std::vector<int> simIds_;
     std::map<int, SimPlace> sims_;
     std::string wallMode_ = "down";

@@ -88,7 +88,9 @@ set(SIMS_SDL_CONTENT_SOURCES
   SimsSDL/UI/OriginalOptionsPanelOverlay.cpp
   SimsSDL/UI/OriginalOutfitPickerOverlay.cpp
   SimsSDL/Core/CatalogAndPlacementModels.cpp
-  SimsSDL/LiveUI.cpp)
+  SimsSDL/LiveUI.cpp
+  SimsSDL/Client/SimulationBridge.cpp
+  SimsSDL/Client/DirectState.cpp)
 add_library(sims_sdl_content STATIC ${SIMS_SDL_CONTENT_SOURCES})
 target_link_libraries(sims_sdl_content PUBLIC sims_simulation)
 
@@ -120,6 +122,10 @@ add_executable(SimsSimulation SimsSimulation/Program.cpp)
 target_link_libraries(SimsSimulation PRIVATE sims_simulation)
 
 # Loads a lot without a renderer and reports memory; ps2/build.sh builds the same program for the PS2.
+# The indexes ps2/make_iso.py puts on the disc.
+add_executable(sims_index tools/index/index.cpp)
+target_link_libraries(sims_index PRIVATE sims_simulation)
+
 add_executable(sims_bake tools/bake/bake.cpp)
 target_link_libraries(sims_bake PRIVATE sims_simulation)
 

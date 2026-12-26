@@ -3,6 +3,7 @@
 #include <cmath>
 #include <map>
 
+#include "SimsSDL/Core/CachedPow.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSDL/GL1Macros.hpp"  // after every other include
 
@@ -12,7 +13,7 @@ namespace {
 
 float SrgbChannelToLinear(float c) {
     c = std::clamp(c, 0.0f, 1.0f);
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    return c <= 0.04045f ? c / 12.92f : CachedPow((c + 0.055f) / 1.055f, 2.4f);
 }
 
 bool IsTranslucentAvatarMesh(const LotScene::Mesh& mesh) {

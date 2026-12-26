@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "Base/IndexStream.hpp"
 #include "Base/Memory.hpp"
 #include "Base/StringPool.hpp"
 #include "SimsEngine/Formats/FarArchive.hpp"
@@ -157,6 +158,12 @@ public:
     static IffFile FromFarEntry(std::shared_ptr<const FarArchive> archive, const FarArchive::Entry& entry,
                                 const std::string& source);
     static IffFile OpenLazyReadOnly(const std::string& path);
+    // For the object index made with the disc (no C# counterpart). WriteSkeleton writes what FromFarEntry keeps of an
+    // entry: the chunk headers and the bodies it copies. FromSkeleton makes the same file from that without reading
+    // the entry; the other bodies are read from the archive when asked for, as always.
+    void WriteSkeleton(Base::IndexWriter& out) const;
+    static IffFile FromSkeleton(std::shared_ptr<const FarArchive> archive, const FarArchive::Entry& entry,
+                                const std::string& source, Base::IndexReader& in);
     static Base::Bytes ReadFileSliceBytes(const std::string& fullPath, int offset, int length);
     static IffFile Open(const std::string& path);
 

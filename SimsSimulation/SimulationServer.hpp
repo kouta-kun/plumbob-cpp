@@ -48,6 +48,10 @@
 #include "SimsSimulation/SimulationServer.SaveState.hpp"
 #include "SimsSimulation/WorldBootstrap.hpp"
 
+namespace SimsSDL {
+class DirectState;
+}
+
 namespace SimsSimulation {
 
 class SimulationServer {
@@ -55,6 +59,16 @@ public:
     // Whether a new server builds the voxel (orthogonal depth shadow) map until the client says otherwise. A client with no
     // pass that reads it sets this to false before Load, so the first export does not build 18 MB for nothing.
     static inline bool DefaultVoxelMap = true;
+
+    // Not in the C#. A client in the same thread that reads the running world between steps (SimsSDL::DirectState)
+    // sets this: State() is then empty and no state is streamed.
+    bool DirectClient = false;
+    // The longest of each thing Step does that cannot be interrupted, in seconds, since they were last taken.
+    struct StepTimes {
+        double Tick = 0, Command = 0, Export = 0, Animation = 0;
+        std::string SlowestCommand;
+    };
+    StepTimes Worst;
     using FilePointer = std::shared_ptr<const SimsEngine::Formats::IffFile>;
     using Family = SimsEngine::Formats::Family;
     using Json = Base::Json;
@@ -74,6 +88,14 @@ public:
 
     // Reads requests from `input` (or standard input) until "quit" or the input ends.
     void Run(std::shared_ptr<LineChannel> input = nullptr);
+    // Run as separate calls, for a client that steps the server from its own loop. Begin announces the server and
+    // exports the lot; Step does one pass of the loop; End releases the audio.
+    void Begin(std::shared_ptr<LineChannel> input);
+    // With a budget (seconds), no further request or tick is started once it is used up, and a tick longer than it
+    // is followed by as long without one, so that the caller's frames go on. A tick, a request and an export are not
+    // interrupted. Returns the seconds until there is more to do, or nothing once the server has quit.
+    std::optional<double> Step(double budget = 0);
+    void End();
     int BatchRun(int requestedTicks);
     bool Handle(const std::string& line);
     World* CurrentWorld() { return world; }
@@ -264,6 +286,7 @@ private:
     static bool IsControllableHuman(const XPerson& person);
     std::int16_t DefaultSelectedSimId() const;
     std::vector<XPerson*> PanelPeople() const;
+    static Json PersonalityOf(const std::vector<std::int16_t>& data);
     static Json Skills(const XPerson& person);
     static Json PetSkills(const XPerson& person);
     int FamilyFriends();
@@ -321,6 +344,10 @@ private:
     SimsEngine::World::LotTiles EffectiveLotTiles(const SimsEngine::Formats::IffFile& currentLot, World* activeWorld);
     Json Buildable();
     Json BuildableLevel2();
+    const std::vector<bool>& BuildableTiles();
+    const std::vector<bool>& BuildableLevel2Tiles();
+    Json Dialogs();
+    Json Inventory(XPerson& person);
     Json StateFloors();
     Json StateWalls();
     std::string Export(bool includeState = true);
@@ -593,11 +620,24 @@ private:
     bool basementCached = false;
     bool furnishingsCurveLoaded = false;
     std::optional<std::uint64_t> lastStreamedObjectsSignature;
+    // Run's locals.
+    struct Loop {
+        std::shared_ptr<LineChannel> Input;
+        std::chrono::steady_clock::time_point Start;
+        double NextUpdate = 0, NextAudioTick = 0, NextScene = 0, TickEnd = 0;
+        int ScheduledSpeed = 0;
+        std::string LastDialogToken;
+        std::optional<std::string> Pending;
+    };
+    Loop loop_;
+    std::string VisibleDialogTokens() const;
+    friend class SimsSDL::DirectState;
     FilePointer buildableLot;
     std::optional<SimsEngine::World::LotTiles> cachedEffectiveTiles;
     std::optional<std::vector<bool>> buildableMask;
     std::optional<std::vector<bool>> buildableLevel2Mask;
     int buildableUpperLevel = 0;
+    std::vector<bool> unbuiltMask;  // what the two tile queries give without a lot
     FilePointer stateFloorsLot;
     std::optional<std::vector<int>> stateFloorsCache;
     int stateFloorsLevel = 0;

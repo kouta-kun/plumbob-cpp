@@ -59,6 +59,47 @@ std::optional<std::string> ReadSemiGlobal(const IffFile& file) {
     return std::nullopt;
 }
 
+constexpr std::uint32_t IndexMagic = 0x58444953;  // "SIDX"
+constexpr std::uint32_t IndexVersion = 1;
+const char* const IndexSuffix = ".idx";
+
+CachedArchiveIff Describe(std::string itemName, std::shared_ptr<const IffFile> file) {
+    CachedArchiveIff cached{std::move(itemName), file, ReadSemiGlobal(*file), {}};
+    for (const auto* chunk : file->OfType(ResourceType::Objd))
+        cached.Objds.push_back(CachedObjd{chunk, Objd::Read(*file, *chunk)});
+    return cached;
+}
+
+// The archive as parsed, from its index; nothing when there is no index or it was made for another file.
+std::optional<ParsedArchive> ReadArchiveIndex(const std::string& path, const std::shared_ptr<FarArchive>& archive) {
+    const auto indexPath = path + IndexSuffix;
+    if (!Base::FileExists(indexPath)) return std::nullopt;
+    try {
+        const Base::FileHandle handle(indexPath);
+        Base::IndexReader in(handle);
+        if (in.U32() != IndexMagic || in.U32() != IndexVersion || in.U64() != static_cast<std::uint64_t>(archive->Length()))
+            return std::nullopt;
+        auto files = std::make_shared<std::vector<CachedArchiveIff>>();
+        ObjectRegistry::Errors bad;
+        for (const auto& item : archive->Entries()) {
+            if (!EndsWith(std::string(item.Name), ".iff")) continue;
+            if (in.U32() != static_cast<std::uint32_t>(item.Offset) || in.U32() != static_cast<std::uint32_t>(item.Size))
+                return std::nullopt;
+            if (in.U8() == 0) {
+                bad.emplace_back(item.Name, in.Text());
+                continue;
+            }
+            const auto source = path + "::" + std::string(item.Name);
+            auto file = std::make_shared<const IffFile>(IffFile::FromSkeleton(archive, item, source, in));
+            files->push_back(Describe(std::string(item.Name), std::move(file)));
+        }
+        if (in.Position() != in.Length()) return std::nullopt;
+        return ParsedArchive{files, bad};
+    } catch (const Base::Exception&) {
+        return std::nullopt;
+    }
+}
+
 ParsedArchive GetOrParseArchiveIffs(const std::string& path, std::optional<std::string>& openError) {
     struct Cached {
         Base::FileStamp Stamp;
@@ -86,6 +127,14 @@ ParsedArchive GetOrParseArchiveIffs(const std::string& path, std::optional<std::
         return {std::make_shared<const std::vector<CachedArchiveIff>>(), {}};
     }
 
+    if (auto indexed = ReadArchiveIndex(path, archive)) {
+        if (exists) {
+            const std::lock_guard guard(lock);
+            cache[fullPath] = Cached{stamp, indexed->Files, indexed->Unreadable};
+        }
+        return std::move(*indexed);
+    }
+
     auto files = std::make_shared<std::vector<CachedArchiveIff>>();
     ObjectRegistry::Errors bad;
     for (const auto& item : archive->Entries()) {
@@ -98,10 +147,7 @@ ParsedArchive GetOrParseArchiveIffs(const std::string& path, std::optional<std::
             bad.emplace_back(item.Name, error.what());
             continue;
         }
-        CachedArchiveIff cached{std::string(item.Name), file, ReadSemiGlobal(*file), {}};
-        for (const auto* chunk : file->OfType(ResourceType::Objd))
-            cached.Objds.push_back(CachedObjd{chunk, Objd::Read(*file, *chunk)});
-        files->push_back(std::move(cached));
+        files->push_back(Describe(std::string(item.Name), std::move(file)));
     }
 
     if (exists) {
@@ -184,6 +230,31 @@ std::shared_ptr<const InteractionTable> ObjectEntry::ReadInteractionTable(const 
     return nullptr;
 }
 
+Base::Bytes ObjectRegistry::ArchiveIndex(const std::string& path) {
+    std::optional<std::string> openError;
+    const auto parsed = GetOrParseArchiveIffs(path, openError);
+    if (openError) throw ResourceFormatException(path, std::nullopt, 0, *openError);
+    const auto archive = FarArchive::Open(path);
+    Base::IndexWriter out;
+    out.U32(IndexMagic);
+    out.U32(IndexVersion);
+    out.U64(static_cast<std::uint64_t>(archive->Length()));
+    std::size_t next = 0, nextBad = 0;
+    for (const auto& item : archive->Entries()) {
+        if (!EndsWith(std::string(item.Name), ".iff")) continue;
+        out.U32(static_cast<std::uint32_t>(item.Offset));
+        out.U32(static_cast<std::uint32_t>(item.Size));
+        if (next < parsed.Files->size() && (*parsed.Files)[next].ItemName == item.Name) {
+            out.U8(1);
+            (*parsed.Files)[next++].File->WriteSkeleton(out);
+        } else {
+            out.U8(0);
+            out.Text(parsed.Unreadable.at(nextBad++).second);
+        }
+    }
+    return std::move(out.Out);
+}
+
 std::shared_ptr<ObjectRegistry> ObjectRegistry::WithRefreshedPeople(const std::optional<std::string>& peopleFolder) const {
     if (!gameRoot_ || gameRoot_->empty()) return ScanPeopleOnly(gameRoot_.value_or(""), peopleFolder);
 
@@ -225,6 +296,7 @@ std::shared_ptr<ObjectRegistry> ObjectRegistry::WithRefreshedPeople(const std::o
         if (item.first != ObjectScan::People) registry->folders_.push_back(item);
     if (peopleFolder && !peopleFolder->empty()) registry->folders_.emplace_back(ObjectScan::People, *peopleFolder);
     registry->archives_ = archives_;
+    registry->archivesRead_ = archivesRead_;
     registry->unreadable_ = unreadable_;
     registry->gameEditionMask_ = gameEditionMask_;
     registry->uiText_ = uiText_;
@@ -370,6 +442,7 @@ std::shared_ptr<ObjectRegistry> ObjectRegistry::ScanCore(const std::string& game
 
     const auto replayCachedArchive = [&](ObjectScan scan, const std::string& archivePath, const ParsedArchive& parsed) {
         registry->archiveCachePin_.push_back(parsed.Files);
+        registry->archivesRead_.push_back(archivePath);
         for (const auto& [itemName, error] : parsed.Unreadable) unreadable.emplace_back(archivePath + "::" + itemName, error);
         for (const auto& cachedFile : *parsed.Files) {
             const auto source = archivePath + "::" + cachedFile.ItemName;

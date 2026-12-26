@@ -39,7 +39,8 @@ Uint64 SDL_GetTicks() {
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
 }
 
-// Every thread (the simulation's) gets a stack deep enough for it, and the main one's priority. EE threads of one
+// The one thread, which loads the lot (the main one steps the simulation afterwards; ps2/linkfile gives it the
+// stack), gets a stack deep enough for that and the main one's priority. EE threads of one
 // priority are not time-sliced and waking one does not preempt another, so they change over only where one blocks: at
 // the blank for the main thread, and for the simulation in a sleep, a wait or a file call. newlib's float conversions
 // share their buffers between threads, so one thread must not interrupt another.
@@ -234,7 +235,7 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
     long long frames = 0;
     Uint64 last = SDL_GetTicks(), reported = last;
     int reportedFrames = 0;
-    Uint64 tickTime = 0, drawTime = 0;
+    Uint64 tickTime = 0, drawTime = 0, longestFrame = 0;
     bool ready = false;
     while (!live->QuitRequested()) {
         if (live->Next()) {
@@ -242,6 +243,7 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
             start(next, lot->Zoom());
         }
         const Uint64 now = SDL_GetTicks();
+        longestFrame = std::max(longestFrame, now - last);
         const float dt = std::clamp(static_cast<float>(now - last) / 1000.0f, 0.0f, 0.1f);
         last = now;
 
@@ -320,6 +322,12 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
                         count * 1000.0 / static_cast<double>(now - reported),
                         static_cast<unsigned long long>(tickTime / std::max(1, count)),
                         static_cast<unsigned long long>(drawTime / std::max(1, count)), live->Speed());
+            std::printf("longest frame %llu ms; %s; clock %s\n", static_cast<unsigned long long>(longestFrame),
+                        live->TakeStepReport().c_str(), live->Clock().c_str());
+            longestFrame = 0;
+            const auto menu = live->MenuLabels();
+            std::printf("dialog %d, menu %d entries%s%s\n", live->DialogUp() ? 1 : 0, static_cast<int>(menu.size()),
+                        menu.empty() ? "" : ", first ", menu.empty() ? "" : menu.front().c_str());
             GL1::PrintReport(stdout, ScreenWidth, ScreenHeight);
             Report("running");
             reported = now;
@@ -349,6 +357,8 @@ int main(int argc, char** argv) {
     options.DataRoot = options.Workspace;
     options.House = argc > 3 ? std::atoi(argv[3]) : 5;
     options.Speed = 1;
+    // No thread for the simulation: each frame steps it for a while (30 ms) and reads the world.
+    options.InlineBudget = 0.030;
     try {
         Run(options, disc);
     } catch (const std::exception& error) {

@@ -1,6 +1,7 @@
 #include "SimsSDL/Client/SimulationBridge.hpp"
 
 #include <filesystem>
+#include <limits>
 #include <ostream>
 #include <streambuf>
 #include <utility>
@@ -186,10 +187,10 @@ void SimulationBridge::Start(const std::string& game, int house) {
                 throw Base::InvalidOperationException("Neighborhood " + std::to_string(neighborhood_) +
                                                       " is not installed in this profile");
 
-            std::ostream output(sink_.get());
+            output_ = std::make_unique<std::ostream>(sink_.get());
             SimsSimulation::SimulationServer::DefaultVoxelMap = false;  // the C++ renderer has no voxel map pass yet
             auto server = SimsSimulation::SimulationServer::Load(game, session_, profile,
-                                                                 static_cast<std::int16_t>(house), output, 1, game);
+                                                                 static_cast<std::int16_t>(house), *output_, 1, game);
             server->DirectAnimationSink = [this](const Exported::DirectAnimationFrame& frame) {
                 auto animation = ToAnimation(frame);
                 std::lock_guard lock(animationSync_);
@@ -202,6 +203,13 @@ void SimulationBridge::Start(const std::string& game, int house) {
                 return !animationWaiting_ ||
                        std::chrono::steady_clock::now() - animationSent_ >= std::chrono::milliseconds(250);
             };
+            if (budget_ > 0) {
+                server->DirectClient = true;
+                server->Begin(input);
+                server_ = std::move(server);
+                loaded_ = true;
+                return;
+            }
             server->Run(input);
         } catch (const std::exception& error) {
             sink_->Add(Base::Json::Object({{"type", "error"}, {"error", std::string(error.what())}}).ToString());
@@ -223,8 +231,28 @@ void SimulationBridge::Flush() {
     while (input_ && !unsent_.empty() && input_->TryWrite(unsent_.front())) unsent_.pop_front();
 }
 
+SimsSimulation::SimulationServer* SimulationBridge::Server() {
+    if (!loaded_) return nullptr;
+    if (thread_.joinable()) thread_.join();  // frees the loader's stack
+    return server_.get();
+}
+
+void SimulationBridge::Step(double budget) {
+    if (!Server()) return;
+    try {
+        if (server_->Step(budget)) return;
+        server_->End();
+    } catch (const std::exception& error) {
+        sink_->Add(Base::Json::Object({{"type", "error"}, {"error", std::string(error.what())}}).ToString());
+    }
+    input_->Complete();
+    loaded_ = false;
+    server_.reset();
+}
+
 std::vector<Base::Json> SimulationBridge::Poll() {
     Flush();
+    if (budget_ > 0) Step(budget_);
     std::vector<Base::Json> messages;
     if (sink_)
         for (const auto& line : sink_->Take()) messages.push_back(Base::Json::Parse(line));
@@ -238,11 +266,23 @@ std::optional<SceneAnimation> SimulationBridge::TakeAnimation() {
 }
 
 void SimulationBridge::Close() {
-    if (!thread_.joinable()) return;
+    if (!input_) return;
+    if (budget_ > 0 && thread_.joinable()) thread_.join();
     Send("quit");
-    Flush();
-    input_->Complete();
-    thread_.join();
+    if (budget_ > 0) {
+        // Everything asked before "quit" (a save among it) is still done.
+        while (server_) {
+            Step(std::numeric_limits<double>::infinity());
+            Flush();
+        }
+    } else {
+        Flush();
+        input_->Complete();
+        thread_.join();
+    }
+    loaded_ = false;
+    server_.reset();
+    output_.reset();
     unsent_.clear();
     input_.reset();
     animation_.reset();

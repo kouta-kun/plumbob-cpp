@@ -3,6 +3,7 @@
 // SimulationBridge.cs: runs the simulation server on its own thread and passes protocol messages both ways. The
 // C# posts to the main thread; here the main thread polls. Content mounting, packs, the external server, frontend
 // audio and the appearance and neighborhood exports are not ported.
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -17,6 +18,10 @@
 #include "SimsSDL/Core/SceneAnimation.hpp"
 #include "SimsSimulation/InputWaiter.hpp"
 
+namespace SimsSimulation {
+class SimulationServer;
+}
+
 namespace SimsSDL {
 
 class SimulationBridge {
@@ -27,6 +32,12 @@ public:
     SimulationBridge(const SimulationBridge&) = delete;
     SimulationBridge& operator=(const SimulationBridge&) = delete;
 
+    // Before Start: the server runs no thread of its own once the lot is loaded. Each Poll steps it on the caller's
+    // thread for about `budget` seconds, and the caller reads the running world from Server() instead of being sent
+    // the state. A tick, a request (opening a lot among them) and a scene export are not interrupted.
+    void RunInline(double budget) { budget_ = budget; }
+    // The server, between calls, once it has loaded and runs inline; null otherwise.
+    SimsSimulation::SimulationServer* Server();
     // Returns at once; the lot loads on the server thread and announces itself with a "hello" message. A failure
     // arrives as an "error" message.
     void Start(const std::string& game, int house);
@@ -45,6 +56,7 @@ private:
     class LineSink;
 
     void Flush();
+    void Step(double budget);
 
     std::string workspace_, dataRoot_, profileId_, session_;
     int neighborhood_;
@@ -52,7 +64,11 @@ private:
     std::shared_ptr<SimsSimulation::LineChannel> input_;
     std::deque<std::string> unsent_;
     std::unique_ptr<LineSink> sink_;
-    std::thread thread_;
+    std::thread thread_;  // the server's, or only its loader when inline
+    double budget_ = 0;   // 0: threaded
+    std::unique_ptr<std::ostream> output_;
+    std::unique_ptr<SimsSimulation::SimulationServer> server_;
+    std::atomic<bool> loaded_{false};
     std::mutex animationSync_;
     std::optional<SceneAnimation> animation_;
     std::chrono::steady_clock::time_point animationSent_{};

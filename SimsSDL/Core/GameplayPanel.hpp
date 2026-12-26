@@ -136,6 +136,9 @@ struct GameplayPanelState {
     // JsonSerializer.Deserialize<GameplayPanelState>: unknown members are ignored; a missing required member or a
     // value of the wrong type throws Base::JsonException.
     static GameplayPanelState FromJson(const Base::Json& state);
+    // One member of it, read the same way. T is one of the member types above (or a vector of one).
+    template <class T>
+    static void ReadPart(const Base::Json& json, T& value);
 
     // Both point into Sims.
     std::vector<const Sim*> Household() const;

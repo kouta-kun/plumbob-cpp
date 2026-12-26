@@ -3,6 +3,8 @@
 
 The files go into a few large archives (P0.PAK, ...) listed in FILES.IDX, which ps2/vfs.cpp serves as "pak:/game"
 and "pak:/work". Only the base game goes on it (see KEEP). Needs xorriso, PS2DEV and PS2SDK.
+The disc also carries indexes of the game's files (tools/index), which spare the console reading them all at start-up.
+The program that makes them is built with CMake into ps2/build/host; SIMS_INDEX names one already built.
 The disc holds the game's own data: it is for its owner only.
 """
 import os
@@ -20,13 +22,56 @@ SKIP = {'sound'}
 SKIP_SUFFIX = ('.exe', '.dll')
 
 
+def index_tool():
+    if 'SIMS_INDEX' in os.environ:
+        return os.environ['SIMS_INDEX']
+    source = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    build = os.path.join(source, 'ps2', 'build', 'host')
+    subprocess.run(['cmake', '-S', source, '-B', build, '-DPLUMBOB_WERROR=OFF'], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(['cmake', '--build', build, '--target', 'sims_index', '--parallel'], check=True,
+                   stdout=subprocess.DEVNULL)
+    return os.path.join(build, 'sims_index')
+
+
+def make_indexes(tool, scratch, game_files, game_folders):
+    """The indexes of exactly the game files the disc gets: (name below the game folder, path) pairs."""
+    stage, made = os.path.join(scratch, 'stage'), os.path.join(scratch, 'made')
+    for folder in game_folders:
+        os.makedirs(os.path.join(stage, folder), exist_ok=True)
+    for name, source in game_files:
+        os.makedirs(os.path.dirname(os.path.join(stage, name)), exist_ok=True)
+        os.symlink(os.path.abspath(source), os.path.join(stage, name))
+    subprocess.run([tool, stage, made], check=True)
+    return sorted((os.path.relpath(os.path.join(directory, name), made), os.path.join(directory, name))
+                  for directory, _, files in os.walk(made) for name in files)
+
+
 def main():
     elf, game, workspace, out = sys.argv[1:]
     out = os.path.abspath(out)
     irx = os.path.join(os.environ['PS2SDK'], 'iop', 'irx')
-    with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as disc:
-        index = []
+    tool = index_tool()
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as scratch:
+        disc = os.path.join(scratch, 'disc')
+        os.mkdir(disc)
+        index, game_files, game_folders = [], [], []
         pak, offset, number = None, 0, -1
+
+        def add(where, source):
+            nonlocal pak, offset, number
+            size = os.path.getsize(source)
+            if pak is None or offset + size > PAK_LIMIT:
+                if pak:
+                    pak.close()
+                number, offset = number + 1, 0
+                pak = open(os.path.join(disc, f'P{number}.PAK'), 'wb')
+            index.append(f'{number} {offset} {size} {where}')
+            with open(source, 'rb') as data:
+                shutil.copyfileobj(data, pak, 1 << 20)
+            padding = -size % 2048
+            pak.write(bytes(padding))
+            offset += size + padding
+
         for root, prefix in ((game, 'game'), (os.path.join(workspace, 'runtime', 'profiles'), 'work/runtime/profiles')):
             for directory, dirs, files in os.walk(root):
                 dirs[:] = sorted(d for d in dirs if (d.lower() in KEEP if directory == game else d.lower() not in SKIP))
@@ -36,22 +81,17 @@ def main():
                 where = prefix if below == '.' else prefix + '/' + below
                 if not dirs and not files:
                     index.append(f'-1 0 0 {where}')
+                    if prefix == 'game':
+                        game_folders.append(below)
                 for name in sorted(files):
                     if name.lower().endswith(SKIP_SUFFIX):
                         continue
                     source = os.path.join(directory, name)
-                    size = os.path.getsize(source)
-                    if pak is None or offset + size > PAK_LIMIT:
-                        if pak:
-                            pak.close()
-                        number, offset = number + 1, 0
-                        pak = open(os.path.join(disc, f'P{number}.PAK'), 'wb')
-                    index.append(f'{number} {offset} {size} {where}/{name}')
-                    with open(source, 'rb') as data:
-                        shutil.copyfileobj(data, pak, 1 << 20)
-                    padding = -size % 2048
-                    pak.write(bytes(padding))
-                    offset += size + padding
+                    add(f'{where}/{name}', source)
+                    if prefix == 'game':
+                        game_files.append((os.path.relpath(source, root), source))
+        for name, path in make_indexes(tool, scratch, game_files, game_folders):
+            add(f'game/{name}', path)
         pak.close()
         with open(os.path.join(disc, 'FILES.IDX'), 'w', newline='\n') as listing:
             listing.write('\n'.join(index) + '\n')

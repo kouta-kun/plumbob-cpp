@@ -34,6 +34,16 @@ struct Quaternion {
     friend bool operator==(const Quaternion&, const Quaternion&) = default;
 };
 
+// a * b + c, fused as .NET does on x64. The PS2 has no fused operation: newlib's fmaf computes it in software double,
+// at six calls each, so there the two float operations are rounded separately (the low bit can differ).
+inline float MulAdd(float a, float b, float c) {
+#ifdef _EE
+    return a * b + c;
+#else
+    return std::fma(a, b, c);
+#endif
+}
+
 // ---- System.Numerics operations. Written as plain scalar code in the same evaluation order as .NET; the `leaf`
 // oracle mode checks them against the real thing.
 
@@ -65,10 +75,10 @@ inline float DistanceSquared(Vector3 a, Vector3 b) { return LengthSquared(a - b)
 inline float Distance(Vector3 a, Vector3 b) { return std::sqrt(DistanceSquared(a, b)); }
 inline Vector3 Normalize(Vector3 a) { return a / Length(a); }
 inline Vector3 Cross(Vector3 a, Vector3 b) {
-    return {std::fma(-a.Z, b.Y, a.Y * b.Z), std::fma(-a.X, b.Z, a.Z * b.X), std::fma(-a.Y, b.X, a.X * b.Y)};
+    return {MulAdd(-a.Z, b.Y, a.Y * b.Z), MulAdd(-a.X, b.Z, a.Z * b.X), MulAdd(-a.Y, b.X, a.X * b.Y)};
 }
 inline Vector3 Lerp(Vector3 a, Vector3 b, float amount) {
-    return {std::fma(a.X, 1.0f - amount, b.X * amount), std::fma(a.Y, 1.0f - amount, b.Y * amount), std::fma(a.Z, 1.0f - amount, b.Z * amount)};
+    return {MulAdd(a.X, 1.0f - amount, b.X * amount), MulAdd(a.Y, 1.0f - amount, b.Y * amount), MulAdd(a.Z, 1.0f - amount, b.Z * amount)};
 }
 
 // .NET 9 vectorises Quaternion.Multiply; the terms are added in its order.
@@ -168,31 +178,31 @@ struct Matrix4x4 {
 
 inline Matrix4x4 operator*(const Matrix4x4& a, const Matrix4x4& b) {
     Matrix4x4 m;
-    m.M11 = std::fma(a.M14, b.M41, std::fma(a.M13, b.M31, std::fma(a.M12, b.M21, a.M11 * b.M11)));
-    m.M12 = std::fma(a.M14, b.M42, std::fma(a.M13, b.M32, std::fma(a.M12, b.M22, a.M11 * b.M12)));
-    m.M13 = std::fma(a.M14, b.M43, std::fma(a.M13, b.M33, std::fma(a.M12, b.M23, a.M11 * b.M13)));
-    m.M14 = std::fma(a.M14, b.M44, std::fma(a.M13, b.M34, std::fma(a.M12, b.M24, a.M11 * b.M14)));
-    m.M21 = std::fma(a.M24, b.M41, std::fma(a.M23, b.M31, std::fma(a.M22, b.M21, a.M21 * b.M11)));
-    m.M22 = std::fma(a.M24, b.M42, std::fma(a.M23, b.M32, std::fma(a.M22, b.M22, a.M21 * b.M12)));
-    m.M23 = std::fma(a.M24, b.M43, std::fma(a.M23, b.M33, std::fma(a.M22, b.M23, a.M21 * b.M13)));
-    m.M24 = std::fma(a.M24, b.M44, std::fma(a.M23, b.M34, std::fma(a.M22, b.M24, a.M21 * b.M14)));
-    m.M31 = std::fma(a.M34, b.M41, std::fma(a.M33, b.M31, std::fma(a.M32, b.M21, a.M31 * b.M11)));
-    m.M32 = std::fma(a.M34, b.M42, std::fma(a.M33, b.M32, std::fma(a.M32, b.M22, a.M31 * b.M12)));
-    m.M33 = std::fma(a.M34, b.M43, std::fma(a.M33, b.M33, std::fma(a.M32, b.M23, a.M31 * b.M13)));
-    m.M34 = std::fma(a.M34, b.M44, std::fma(a.M33, b.M34, std::fma(a.M32, b.M24, a.M31 * b.M14)));
-    m.M41 = std::fma(a.M44, b.M41, std::fma(a.M43, b.M31, std::fma(a.M42, b.M21, a.M41 * b.M11)));
-    m.M42 = std::fma(a.M44, b.M42, std::fma(a.M43, b.M32, std::fma(a.M42, b.M22, a.M41 * b.M12)));
-    m.M43 = std::fma(a.M44, b.M43, std::fma(a.M43, b.M33, std::fma(a.M42, b.M23, a.M41 * b.M13)));
-    m.M44 = std::fma(a.M44, b.M44, std::fma(a.M43, b.M34, std::fma(a.M42, b.M24, a.M41 * b.M14)));
+    m.M11 = MulAdd(a.M14, b.M41, MulAdd(a.M13, b.M31, MulAdd(a.M12, b.M21, a.M11 * b.M11)));
+    m.M12 = MulAdd(a.M14, b.M42, MulAdd(a.M13, b.M32, MulAdd(a.M12, b.M22, a.M11 * b.M12)));
+    m.M13 = MulAdd(a.M14, b.M43, MulAdd(a.M13, b.M33, MulAdd(a.M12, b.M23, a.M11 * b.M13)));
+    m.M14 = MulAdd(a.M14, b.M44, MulAdd(a.M13, b.M34, MulAdd(a.M12, b.M24, a.M11 * b.M14)));
+    m.M21 = MulAdd(a.M24, b.M41, MulAdd(a.M23, b.M31, MulAdd(a.M22, b.M21, a.M21 * b.M11)));
+    m.M22 = MulAdd(a.M24, b.M42, MulAdd(a.M23, b.M32, MulAdd(a.M22, b.M22, a.M21 * b.M12)));
+    m.M23 = MulAdd(a.M24, b.M43, MulAdd(a.M23, b.M33, MulAdd(a.M22, b.M23, a.M21 * b.M13)));
+    m.M24 = MulAdd(a.M24, b.M44, MulAdd(a.M23, b.M34, MulAdd(a.M22, b.M24, a.M21 * b.M14)));
+    m.M31 = MulAdd(a.M34, b.M41, MulAdd(a.M33, b.M31, MulAdd(a.M32, b.M21, a.M31 * b.M11)));
+    m.M32 = MulAdd(a.M34, b.M42, MulAdd(a.M33, b.M32, MulAdd(a.M32, b.M22, a.M31 * b.M12)));
+    m.M33 = MulAdd(a.M34, b.M43, MulAdd(a.M33, b.M33, MulAdd(a.M32, b.M23, a.M31 * b.M13)));
+    m.M34 = MulAdd(a.M34, b.M44, MulAdd(a.M33, b.M34, MulAdd(a.M32, b.M24, a.M31 * b.M14)));
+    m.M41 = MulAdd(a.M44, b.M41, MulAdd(a.M43, b.M31, MulAdd(a.M42, b.M21, a.M41 * b.M11)));
+    m.M42 = MulAdd(a.M44, b.M42, MulAdd(a.M43, b.M32, MulAdd(a.M42, b.M22, a.M41 * b.M12)));
+    m.M43 = MulAdd(a.M44, b.M43, MulAdd(a.M43, b.M33, MulAdd(a.M42, b.M23, a.M41 * b.M13)));
+    m.M44 = MulAdd(a.M44, b.M44, MulAdd(a.M43, b.M34, MulAdd(a.M42, b.M24, a.M41 * b.M14)));
     return m;
 }
 
 // Vector3.Transform(position, matrix) and Vector3.TransformNormal(normal, matrix).
 inline Vector3 Transform(Vector3 v, const Matrix4x4& m) {
-    return {std::fma(v.Z, m.M31, std::fma(v.Y, m.M21, v.X * m.M11)) + m.M41, std::fma(v.Z, m.M32, std::fma(v.Y, m.M22, v.X * m.M12)) + m.M42, std::fma(v.Z, m.M33, std::fma(v.Y, m.M23, v.X * m.M13)) + m.M43};
+    return {MulAdd(v.Z, m.M31, MulAdd(v.Y, m.M21, v.X * m.M11)) + m.M41, MulAdd(v.Z, m.M32, MulAdd(v.Y, m.M22, v.X * m.M12)) + m.M42, MulAdd(v.Z, m.M33, MulAdd(v.Y, m.M23, v.X * m.M13)) + m.M43};
 }
 inline Vector3 TransformNormal(Vector3 v, const Matrix4x4& m) {
-    return {std::fma(v.Z, m.M31, std::fma(v.Y, m.M21, v.X * m.M11)), std::fma(v.Z, m.M32, std::fma(v.Y, m.M22, v.X * m.M12)), std::fma(v.Z, m.M33, std::fma(v.Y, m.M23, v.X * m.M13))};
+    return {MulAdd(v.Z, m.M31, MulAdd(v.Y, m.M21, v.X * m.M11)), MulAdd(v.Z, m.M32, MulAdd(v.Y, m.M22, v.X * m.M12)), MulAdd(v.Z, m.M33, MulAdd(v.Y, m.M23, v.X * m.M13))};
 }
 
 }  // namespace Base

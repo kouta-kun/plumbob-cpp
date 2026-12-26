@@ -43,6 +43,8 @@ public:
     std::string Source() const;
     std::string Extension() const { return Base::Path::GetExtension(Name()); }
     Base::ReadOnlyMemory Read() const;
+    // Of an archive member; -1 for a loose file.
+    int Size() const { return container_->Archive ? ArchiveEntry().Size : -1; }
 
 private:
     const Formats::FarArchive::Entry& ArchiveEntry() const { return *static_cast<const Formats::FarArchive::Entry*>(item_); }

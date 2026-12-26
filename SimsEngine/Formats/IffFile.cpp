@@ -200,6 +200,64 @@ IffFile IffFile::FromFarEntry(std::shared_ptr<const FarArchive> archive, const F
     return file;
 }
 
+void IffFile::WriteSkeleton(Base::IndexWriter& out) const {
+    std::uint32_t copied = 0;
+    for (const auto& chunk : chunks_)
+        if (ReadByScan(chunk.Type) && !ShouldKeepLazy(chunk.Type, chunk.BodyLength()))
+            copied += static_cast<std::uint32_t>(chunk.BodyLength());
+    out.U32(static_cast<std::uint32_t>(chunks_.size()));
+    out.U32(copied);
+    for (const auto& chunk : chunks_) {
+        out.U32(chunk.Type.Code);
+        out.U16(chunk.Id);
+        out.U16(chunk.Flags);
+        out.U32(static_cast<std::uint32_t>(chunk.Offset));
+        out.U32(static_cast<std::uint32_t>(chunk.BodyLength()));
+        out.Text(chunk.Label);
+        if (ReadByScan(chunk.Type) && !ShouldKeepLazy(chunk.Type, chunk.BodyLength())) out.Raw(chunk.Data().Span());
+    }
+}
+
+IffFile IffFile::FromSkeleton(std::shared_ptr<const FarArchive> archive, const FarArchive::Entry& entry,
+                              const std::string& source, Base::IndexReader& in) {
+    const auto count = in.Count(20);
+    const auto copied = in.Count();
+    std::vector<IffChunk> chunks;
+    chunks.reserve(count);
+    const auto buffer = copied > 0 ? std::make_shared<Base::Bytes>(copied) : nullptr;
+    const ChunkOrigin packed(buffer, nullptr), far(archive, nullptr);
+    std::size_t used = 0;
+    for (std::uint32_t index = 0; index < count; index++) {
+        const ResourceType type{in.U32()};
+        const auto id = in.U16();
+        const auto flags = in.U16();
+        const auto offset = in.U32();
+        const auto bodyLength = in.U32();
+        if (std::uint64_t{offset} + ChunkHeaderSize + bodyLength > static_cast<std::uint32_t>(entry.Size))
+            throw Base::InvalidDataException("index chunk outside its entry");
+        const int length = static_cast<int>(bodyLength);
+        auto label = in.Text();
+        const auto add = [&](IffChunk::Source where, const ChunkOrigin& origin, int start) {
+            chunks.push_back(IffChunk(type, id, flags, std::move(label), static_cast<int>(offset), where, origin, start, length));
+        };
+        if (length == 0) {
+            add(IffChunk::Source::Memory, ChunkOrigin(), 0);
+        } else if (ReadByScan(type) && !ShouldKeepLazy(type, length)) {
+            if (used + bodyLength > copied) throw Base::InvalidDataException("index chunk bodies");
+            in.Raw({buffer->data() + used, bodyLength});
+            add(IffChunk::Source::Memory, packed, static_cast<int>(used));
+            used += bodyLength;
+        } else {
+            add(IffChunk::Source::Archive, far, entry.Offset + static_cast<int>(offset) + ChunkHeaderSize);
+            chunks.back().keep_ = !ShouldKeepLazy(type, length);
+        }
+    }
+    IffFile file(source, std::move(chunks));
+    file.lazyArchive_ = std::move(archive);
+    file.lazyEntry_ = entry;
+    return file;
+}
+
 IffFile IffFile::OpenLazyReadOnly(const std::string& path) {
     const auto fullPath = Base::GetFullPath(path);
     const Base::FileHandle handle(fullPath);

@@ -36,6 +36,7 @@ public:
 
     const std::string& Source() const { return source_; }
     const std::vector<Entry>& Entries() const { return entries_; }
+    std::int64_t Length() const { return fileLength_; }
 
     Base::ReadOnlyMemory Read(const Entry& entry) const;
     Base::ReadOnlyMemory ReadSlice(int offset, int length) const;

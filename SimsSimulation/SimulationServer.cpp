@@ -732,7 +732,19 @@ Json SimulationServer::HelloMessage() const {
          {"commands", commands}});
 }
 
-void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
+std::string SimulationServer::VisibleDialogTokens() const {
+    if (world == nullptr) return "";
+    std::vector<const SimulationDialogRecord*> visible;
+    for (const auto& record : world->DialogRecords)
+        if (record->Visible) visible.push_back(record.get());
+    std::stable_sort(visible.begin(), visible.end(),
+                     [](const auto* a, const auto* b) { return a->Blocking && !b->Blocking; });
+    std::string joined;
+    for (std::size_t i = 0; i < visible.size(); i++) joined += (i == 0 ? "" : ",") + visible[i]->Token;
+    return joined;
+}
+
+void SimulationServer::Begin(std::shared_ptr<LineChannel> input) {
     Base::MemMark("server run: hello");
     Write(HelloMessage());
     const auto start = std::chrono::steady_clock::now();
@@ -746,39 +758,51 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
         if (profile_)
             std::cerr << "Native load: first scene export " << std::llround(since(initialExport) * 1000) << " ms\n";
     }
-    if (!input) input = LineChannel::FromStandardInput();
-    auto nextUpdate = since(start);
-    auto nextAudioTick = nextUpdate;
-    auto scheduledSpeed = speed;
-    auto nextScene = nextUpdate + 1;
-    const auto dialogTokens = [this]() -> std::string {
-        if (world == nullptr) return "";
-        std::vector<const SimulationDialogRecord*> visible;
-        for (const auto& record : world->DialogRecords)
-            if (record->Visible) visible.push_back(record.get());
-        std::stable_sort(visible.begin(), visible.end(),
-                         [](const auto* a, const auto* b) { return a->Blocking && !b->Blocking; });
-        std::string joined;
-        for (std::size_t i = 0; i < visible.size(); i++) joined += (i == 0 ? "" : ",") + visible[i]->Token;
-        return joined;
+    loop_ = Loop{};
+    loop_.Input = input ? std::move(input) : LineChannel::FromStandardInput();
+    loop_.Start = start;
+    loop_.NextUpdate = since(start);
+    loop_.NextAudioTick = loop_.NextUpdate;
+    loop_.ScheduledSpeed = speed;
+    loop_.NextScene = loop_.NextUpdate + 1;
+    loop_.LastDialogToken = VisibleDialogTokens();
+}
+
+std::optional<double> SimulationServer::Step(double budget) {
+    if (!running) return std::nullopt;
+    const auto since = [](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
     };
-    auto lastDialogToken = dialogTokens();
-    std::optional<std::string> pending;
-    while (running) {
+    const auto start = loop_.Start;
+    const auto stepStart = since(start);
+    auto* const input = loop_.Input.get();
+    auto& nextUpdate = loop_.NextUpdate;
+    auto& nextAudioTick = loop_.NextAudioTick;
+    auto& nextScene = loop_.NextScene;
+    auto& scheduledSpeed = loop_.ScheduledSpeed;
+    auto& lastDialogToken = loop_.LastDialogToken;
+    auto& pending = loop_.Pending;
+    {
         // Worlds replaced during the last iteration are no longer on the stack.
         retired_.clear();
-#ifdef _EE
-        // The PS2's threads are not time-sliced: a server that cannot keep up would never let the client draw.
-        std::this_thread::sleep_for(std::chrono::microseconds(500));
-#endif
         while (true) {
             if (!pending) pending = input->TryRead();
             if (!pending) break;
+            const auto began = since(start);
+            const auto line = budget > 0 ? *pending : std::string();
             if (!Handle(*pending)) break;
             pending.reset();
             retired_.clear();
+            if (budget > 0) {
+                if (since(start) - began > Worst.Command) {
+                    Worst.Command = since(start) - began;
+                    Worst.SlowestCommand = line.substr(0, 80);
+                }
+                // The rest wait for the next step, in order.
+                if (since(start) - stepStart >= budget) break;
+            }
         }
-        if (input->Completed() && !pending) break;
+        if (input->Completed() && !pending) return std::nullopt;
         auto now = since(start);
         if (speed != scheduledSpeed) {
             scheduledSpeed = speed;
@@ -787,10 +811,13 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
         if (now >= nextUpdate) {
             if (!simulatorBlocked && speed > 0 && world != nullptr) {
                 const auto tickInterval = TickIntervalSeconds(speed);
-                const auto maxBatchTicks = speed >= 10 ? 48 : speed >= 3 ? 6 : 2;
+                // A client's frames can be many ticks apart; there the budget is the limit.
+                const auto maxBatchTicks = speed >= 10 ? 48 : budget > 0 ? (speed >= 3 ? 24 : 8) : speed >= 3 ? 6 : 2;
                 auto batchTicks = 0;
                 const auto batchStartHouse = house;
-                const auto batchDeadline = now + (streaming ? (speed >= 10 ? 0.011 : 0.005) : 0.014);
+                const auto batchDeadline =
+                    budget > 0 ? stepStart + budget : now + (streaming ? (speed >= 10 ? 0.011 : 0.005) : 0.014);
+                auto longestTick = 0.0;
                 while (now >= nextUpdate && batchTicks < maxBatchTicks && !simulatorBlocked && speed > 0 && !pending &&
                        (batchTicks == 0 || !input->HasLine())) {
                     const auto started = std::chrono::steady_clock::now();
@@ -804,11 +831,18 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
                     if (ms > maxTickMs) maxTickMs = ms;
                     ticksTimed++;
                     batchTicks++;
+                    longestTick = std::max(longestTick, ms / 1000.0);
                     nextUpdate += tickInterval;
                     now = since(start);
                     if (house != batchStartHouse || HasBlockingDialog(world) || now >= batchDeadline) break;
                 }
                 if (now - nextUpdate > 0.25) nextUpdate = now;
+                if (budget > 0 && batchTicks > 0) {
+                    loop_.TickEnd = now;
+                    Worst.Tick = std::max(Worst.Tick, longestTick);
+                    // Frames without a tick follow a long one; the animation is drawn on across them.
+                    if (longestTick > budget) nextUpdate = std::max(nextUpdate, now + longestTick);
+                }
             } else {
                 if (!simulatorBlocked && speed == 0 && world != nullptr &&
                     (updates > 0 || (*world)[SimulationGlobal::IsTutorialHouseNoYes] != 0))
@@ -816,10 +850,10 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
                 nextUpdate += TickIntervalSeconds(speed);
                 if (now - nextUpdate > 0.25) nextUpdate = now;
             }
-            const auto currentDialogToken = dialogTokens();
+            const auto currentDialogToken = VisibleDialogTokens();
             if (currentDialogToken != lastDialogToken) {
                 lastDialogToken = currentDialogToken;
-                if (streaming) Write(Json::Object({{"type", "state"}, {"state", State(false)}}));
+                if (streaming && !DirectClient) Write(Json::Object({{"type", "state"}, {"state", State(false)}}));
             }
         }
         if (now >= nextAudioTick) {
@@ -846,8 +880,11 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
             if (!animationState.KeptState || animationState.Revision != revision) Export();
             const auto started = std::chrono::steady_clock::now();
             const auto currentTickInterval = TickIntervalSeconds(speed);
+            // A tick held back by Step's budget is that much further from the last.
+            const auto span = budget > 0 ? std::max(currentTickInterval, nextUpdate - loop_.TickEnd)
+                                         : currentTickInterval;
             const auto subTickAlpha = currentTickInterval > 0
-                ? static_cast<float>(std::clamp(1.0 - (nextUpdate - now) / currentTickInterval, 0.0, 0.999))
+                ? static_cast<float>(std::clamp(1.0 - (nextUpdate - now) / span, 0.0, 0.999))
                 : 0.0f;
             lastSubTickAlpha = subTickAlpha;
             SceneExporter::BuildOptions options;
@@ -876,6 +913,7 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
                 animationTime += animationElapsed;
                 if (elapsedMs > maxAnimationMs) maxAnimationMs = elapsedMs;
                 animationsTimed++;
+                Worst.Animation = std::max(Worst.Animation, elapsedMs / 1000.0);
                 const auto windowSec = std::max(since(profileWindowStart), 1e-6);
                 if (profile_ ? animationsTimed == 120 : windowSec >= 30) {
                     const auto animationMs = std::chrono::duration<double, std::milli>(animationTime).count();
@@ -916,7 +954,7 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
             if (!simulatorBlocked && world != nullptr) {
                 if (FanSeasonsGround::KeyFor(world, house, false) != exportedFanGroundKey) {
                     Export();
-                } else if (speed > 0) {
+                } else if (speed > 0 && !DirectClient) {
                     const auto includeObjects =
                         editingView || ComputeObjectsSignature() != lastStreamedObjectsSignature;
                     Write(Json::Object({{"type", "state"}, {"state", State(false, includeObjects)}}));
@@ -939,18 +977,36 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
             }
             nextScene = now + 1;
         }
-        const auto afterWork = since(start);
-        auto nextDeadline = std::min(nextUpdate, nextAudioTick);
-        if (streaming && speed > 0 && !simulatorBlocked && world != nullptr && lot && registry && nextAnimation < nextDeadline)
-            nextDeadline = nextAnimation;
-        const auto sleepSeconds = nextDeadline - afterWork;
-        if (sleepSeconds > 0 && !input->HasLine()) {
-            const auto blockMs = static_cast<int>((sleepSeconds - BlockingWaitMarginSeconds) * 1000.0);
-            if (blockMs < 1) std::this_thread::sleep_for(std::chrono::duration<double>(sleepSeconds));
-            else input->Wait(std::min(blockMs, 15));
+    }
+    const auto afterWork = since(start);
+    auto nextDeadline = std::min(nextUpdate, nextAudioTick);
+    if (streaming && speed > 0 && !simulatorBlocked && world != nullptr && lot && registry && nextAnimation < nextDeadline)
+        nextDeadline = nextAnimation;
+    if (!running) return std::nullopt;
+    return nextDeadline - afterWork;
+}
+
+void SimulationServer::End() {
+    if (audio) audio->Dispose();
+}
+
+void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
+    Begin(std::move(input));
+    auto& channel = *loop_.Input;
+    while (running) {
+#ifdef _EE
+        // The PS2's threads are not time-sliced: a server that cannot keep up would never let the client draw.
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+#endif
+        const auto sleepSeconds = Step();
+        if (!sleepSeconds) break;
+        if (*sleepSeconds > 0 && !channel.HasLine()) {
+            const auto blockMs = static_cast<int>((*sleepSeconds - BlockingWaitMarginSeconds) * 1000.0);
+            if (blockMs < 1) std::this_thread::sleep_for(std::chrono::duration<double>(*sleepSeconds));
+            else channel.Wait(std::min(blockMs, 15));
         }
     }
-    if (audio) audio->Dispose();
+    End();
 }
 
 int SimulationServer::BatchRun(int requestedTicks) {

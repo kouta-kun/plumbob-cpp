@@ -1,8 +1,10 @@
 #include "SimsSDL/LiveController.hpp"
 #include "Base/MemMark.hpp"
+#include "SimsSimulation/SimulationServer.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -43,6 +45,7 @@ LiveController::LiveController(LotRenderer& renderer, const LiveOptions& options
       content_(options.Game),
       ui_(content_) {
     renderer_.LiveMode = true;
+    bridge_.RunInline(options_.InlineBudget);
     // A click on pause while paused goes on at the last speed.
     ui_.SpeedChosen = [this](int speed) {
         if (!blockingDialog_) SendSpeed(speed == 0 && speed_ == 0 ? lastRunningSpeed_ : speed);
@@ -310,6 +313,147 @@ void LiveController::UpdatePanel(const Base::Json& message) {
         std::fprintf(stderr, "Control panel: %s\n", error.what());
     }
     panelState_.reset();
+}
+
+// --- what is read from an inline server ---------------------------------------------------------------------------
+
+std::string LiveController::Clock() const {
+    const auto* state = const_cast<LiveController*>(this)->ui_.Gameplay().State();
+    if (!state) return "-";
+    char text[16];
+    std::snprintf(text, sizeof text, "%d:%02d", state->Hours, state->Minutes);
+    return text;
+}
+
+std::string LiveController::TakeStepReport() {
+    auto* server = bridge_.Server();
+    if (!server) return {};
+    const auto worst = std::exchange(server->Worst, {});
+    const auto read = std::exchange(longestRead_, 0);
+    char text[240];
+    std::snprintf(text, sizeof text,
+                  "worst: tick %.0f ms, request %.0f ms %s, export %.0f ms, animation %.0f ms, read %.0f ms",
+                  worst.Tick * 1000, worst.Command * 1000, worst.SlowestCommand.c_str(), worst.Export * 1000,
+                  worst.Animation * 1000, read * 1000);
+    return text;
+}
+
+void LiveController::ReadDirect() {
+    auto* server = bridge_.Server();
+    if (!server) return;
+    const auto began = std::chrono::steady_clock::now();
+    DirectState direct(*server);
+    const Uint64 now = SDL_GetTicks();
+
+    // Only changes are applied: a request still waiting its turn must not be undone by the value before it.
+    if (auto values = direct.ReadValues(); !direct_.Values || !(*direct_.Values == values)) {
+        ApplyState(values.ToJson());
+        blockingDialog_ = values.BlockingDialog;
+        ui_.IsModalDialogBlocking = blockingDialog_;
+        direct_.Values = std::move(values);
+        direct_.PanelStale = true;
+    }
+
+    const auto sims = direct.Sims();
+    simIds_.clear();
+    sims_.clear();
+    bool household = false;
+    for (const auto& sim : sims) {
+        if (sim.Household) simIds_.push_back(sim.Id);
+        household = household || sim.Household;
+        sims_[sim.Id] = {sim.X, sim.Y, sim.Level, sim.TooltipName, sim.HideHover};
+    }
+    // ApplyHouseholdState: the lot is up and nobody lives on it.
+    if (creationLot_ && !creation_ && !household && direct_.Values->House == *creationLot_) {
+        OpenHouseholdCreationOverlay(*creationLot_);
+        PrewarmHouseholdAppearanceCatalog();
+    }
+
+    auto dialogs = direct.DialogTokens();
+    // Read again while one is up with nothing to answer it by, as each state would have been.
+    const bool retry = !dialogs.empty() && !dialogOverlay_ && !outfit_ && now - direct_.DialogAt >= 1000;
+    if (dialogs != direct_.Dialogs || retry) {
+        direct_.Dialogs = std::move(dialogs);
+        direct_.DialogAt = now;
+        ReadDialog(direct.Dialogs());
+    }
+
+    ReadDirectPanel(direct);
+    ReadDirectEditing(direct);
+    longestRead_ = std::max(longestRead_,
+                            std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+}
+
+void LiveController::ReadDirectPanel(DirectState& direct) {
+    // The images the panel names are beside the scene.
+    if (!renderer_.Scene()) return;
+    const auto shown = ui_.Gameplay().CurrentSubpanel();
+    const Uint64 now = SDL_GetTicks();
+    const Uint64 interval = speed_ > 0 ? 250 : 1000;
+    if (!direct_.PanelStale && direct_.Panel == shown && direct_.SelectedSim == selectedSim_ &&
+        now - direct_.PanelAt < interval)
+        return;
+    direct_.PanelStale = false;
+    direct_.Panel = shown;
+    direct_.SelectedSim = selectedSim_;
+    direct_.PanelAt = now;
+    try {
+        ui_.Gameplay().Update(direct.Panel(shown), renderer_.SceneRoot());
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Control panel: %s\n", error.what());
+    }
+}
+
+// Objects, buildable tiles and roofs: only buy and build mode (or a held object) look at them.
+void LiveController::ReadDirectEditing(DirectState& direct) {
+    const bool editing = ui_.BuyMode || ui_.BuildMode || selection_.Target().has_value();
+    if (!editing) {
+        direct_.Editing = false;
+        return;
+    }
+    const bool entered = !direct_.Editing || direct_.Revision != sceneRevision_;
+    const Uint64 now = SDL_GetTicks();
+    if (!entered && now - direct_.EditingAt < 250) return;
+    direct_.EditingAt = now;
+    direct_.Editing = true;
+    direct_.Revision = sceneRevision_;
+
+    if (const auto signature = direct.ObjectsSignature(); entered || signature != direct_.Objects) {
+        direct_.Objects = signature;
+        editableObjects_.clear();
+        objectNames_.clear();
+        placedMeta_.clear();
+        for (const auto& entry : direct.Objects()) {
+            if (entry.Id == 0) continue;
+            EditableLotObject object;
+            object.Id = entry.Id;
+            object.Guid = entry.Guid;
+            object.Level = entry.Level;
+            object.Direction = entry.Direction;
+            object.Movable = entry.Movable;
+            object.Sellable = entry.Sellable;
+            if (entry.BuildModeType >= 1 && entry.BuildModeType <= 7) object.CatalogCategory = entry.BuildModeType + 7;
+            object.MultiTileMasterID = entry.MultiTileMasterId;
+            editableObjects_.push_back(object);
+            objectNames_.emplace_back(entry.Id, entry.Name);
+            placedMeta_[entry.Id] = {entry.BuildModeType, entry.ResaleValue, entry.CatalogName};
+        }
+        selection_.Reconcile(editableObjects_);
+        SyncDisposePanel();
+    }
+
+    auto grid = direct.Buildable();
+    auto level1 = BuildableArea::Create(grid.Width, grid.Height, std::move(grid.Level1));
+    auto level2 = BuildableArea::Create(grid.Width, grid.Height, std::move(grid.Level2));
+    if (level1) buildable_ = std::move(level1);
+    if (level2) buildableLevel2_ = std::move(level2);
+    renderer_.SetBuildableAreas(buildable_, buildableLevel2_);
+
+    if (const auto roof = direct.Roof(); !roof.IsNull())
+        if (auto text = roof.ToString(); entered || text != direct_.Roof) {
+            direct_.Roof = std::move(text);
+            ApplyState(roof);
+        }
 }
 
 // --- requests ----------------------------------------------------------------------------------------------------
@@ -799,7 +943,10 @@ void LiveController::Tick(Base::Vector2 canvas) {
     for (const auto& message : bridge_.Poll()) {
         SimulationEvent(message);
         UpdatePanel(message);
+        // An answered request may have changed anything shown.
+        if (options_.InlineBudget > 0 && message.Find("id")) direct_.PanelStale = true;
     }
+    if (options_.InlineBudget > 0) ReadDirect();
     ui_.WallMode = wallMode_;
     ui_.RoofsVisible = RoofsVisible();
     ui_.ViewLevel = ViewLevel();

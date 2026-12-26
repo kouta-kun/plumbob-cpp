@@ -554,6 +554,8 @@ std::vector<XPerson*> SimulationServer::PanelPeople() const {
     return people;
 }
 
+Json SimulationServer::PersonalityOf(const std::vector<std::int16_t>& data) { return Personality(data); }
+
 Json SimulationServer::Skills(const XPerson& person) {
     return Json::Object({{"Cooking", Int(person[PersonData::CookingHouseBrokenSkill])},
                          {"Mechanical", Int(person[PersonData::MechanicalTricksSkill])},
@@ -1293,9 +1295,14 @@ void AppendWallCell(std::string& text, const std::uint8_t* cell) {
 
 }  // namespace
 
-Json SimulationServer::Buildable() {
+Json SimulationServer::Buildable() { return Mask(BuildableTiles()); }
+
+const std::vector<bool>& SimulationServer::BuildableTiles() {
     const auto width = LotWidth(), height = LotHeight();
-    if (!lot) return Mask(std::vector<bool>(static_cast<std::size_t>(width * height), true));
+    if (!lot) {
+        unbuiltMask.assign(static_cast<std::size_t>(width * height), true);
+        return unbuiltMask;
+    }
     const auto tiles = EffectiveLotTiles(*lot, world);
     if (!buildableMask) {
         std::vector<bool> mask(static_cast<std::size_t>(width * height));
@@ -1304,12 +1311,17 @@ Json SimulationServer::Buildable() {
                 mask[static_cast<std::size_t>(y * width + x)] = tiles.InsideLot(x, y) && tiles.Buildable(x, y, 1);
         buildableMask = std::move(mask);
     }
-    return Mask(*buildableMask);
+    return *buildableMask;
 }
 
-Json SimulationServer::BuildableLevel2() {
+Json SimulationServer::BuildableLevel2() { return Mask(BuildableLevel2Tiles()); }
+
+const std::vector<bool>& SimulationServer::BuildableLevel2Tiles() {
     const auto width = LotWidth(), height = LotHeight();
-    if (!lot) return Mask(std::vector<bool>(static_cast<std::size_t>(width * height)));
+    if (!lot) {
+        unbuiltMask.assign(static_cast<std::size_t>(width * height), false);
+        return unbuiltMask;
+    }
     const auto targetLevel = std::clamp(std::max(2, viewLevel), 2, LotGeometry::MaxSupportedStories);
     const auto tiles = EffectiveLotTiles(*lot, world);
     if (!buildableLevel2Mask || buildableUpperLevel != targetLevel) {
@@ -1321,7 +1333,7 @@ Json SimulationServer::BuildableLevel2() {
         buildableUpperLevel = targetLevel;
         buildableLevel2Mask = std::move(mask);
     }
-    return Mask(*buildableLevel2Mask);
+    return *buildableLevel2Mask;
 }
 
 Json SimulationServer::StateFloors() {
@@ -1397,8 +1409,91 @@ Json SimulationServer::StateWalls() {
     return toJson(*stateWallsCache);
 }
 
+Json SimulationServer::Dialogs() {
+    auto dialogs = Json::Array();
+    if (world != nullptr) {
+        std::vector<const SimulationDialogRecord*> visible;
+        for (const auto& record : world->DialogRecords)
+            if (record->Visible) visible.push_back(record.get());
+        std::stable_sort(visible.begin(), visible.end(),
+                         [](const auto* a, const auto* b) { return a->Blocking && !b->Blocking; });
+        for (const auto* found : visible) {
+            const auto& record = *found;
+            auto* caller = dynamic_cast<XPerson*>(record.Owner);
+            std::string title = record.Title;
+            if (record.Kind == 10 && record.Title.empty() && caller != nullptr) {
+                const auto* neighbor = FindNeighbor(*world, (*caller)[PersonData::NeighborId]);
+                if (!Blank(caller->Name)) {
+                    title = *caller->Name;
+                } else if (neighbor != nullptr && !IsInternalUserLabel(neighbor->Name.value_or(""))) {
+                    title = neighbor->Name.value_or("");
+                } else if (caller->TypeRecord && caller->TypeRecord->CatalogName &&
+                           !caller->TypeRecord->CatalogName->empty()) {
+                    title = *caller->TypeRecord->CatalogName;
+                } else {
+                    const auto entry = registry ? registry->Find(PersonGuid(*caller)) : nullptr;
+                    title = entry ? entry->CatalogString(0, language).value_or("") : "";
+                }
+            }
+            Json image;
+            if (images)
+                image = record.Kind == 10 && caller != nullptr ? images->Portrait(*world, caller)
+                                                               : images->DialogImage(record);
+            Json bookAvailability;
+            if (record.BookAvailability) {
+                bookAvailability = Json::Array();
+                for (const auto& item : *record.BookAvailability)
+                    bookAvailability.Add(Json::Object({{"contextItemId", Int(item.ContextItemId)},
+                                                       {"itemId", Int(item.ItemId)},
+                                                       {"made", item.Made}}));
+            }
+            dialogs.Add(Json::Object(
+                {{"token", record.Token},
+                 {"blocking", record.Blocking},
+                 {"caller", Int(record.Owner->Id)},
+                 {"tutorial", world->TutorialOwner != nullptr && record.Owner == world->TutorialOwner},
+                 {"icon", record.Icon != nullptr ? Int(record.Icon->Id) : 0},
+                 {"kind", static_cast<int>(record.Kind)},
+                 {"title", title},
+                 {"message", record.Message},
+                 {"yes", Opt(record.Yes)},
+                 {"no", Opt(record.No)},
+                 {"cancel", Opt(record.Cancel)},
+                 {"image", image},
+                 {"phoneBook", record.Kind == 10 ? PhoneBook(record) : Json()},
+                 {"bookMode", record.BookMode ? Json(static_cast<int>(*record.BookMode)) : Json()},
+                 {"hideBookItem9", Opt(record.HideBookItem9)},
+                 {"hideBookItem4", Opt(record.HideBookItem4)},
+                 {"bookAvailability", bookAvailability}}));
+        }
+    }
+    return dialogs;
+}
+
+Json SimulationServer::Inventory(XPerson& person) {
+    auto inventory = Json::Array();
+    const auto items = world->NeighborInventory(person[PersonData::NeighborId]);
+    for (const auto& item : items->Entries()) {
+        if (item.Key1 == 1 || item.Key1 == 2 || item.Key1 == 3) continue;
+        const auto guid = static_cast<std::uint32_t>(item.Key2);
+        inventory.Add(Json::Object(
+            {{"type", item.Key1},
+             {"guid", guid},
+             {"count", static_cast<int>(item.Count)},
+             {"name", images ? images->ItemName(guid, language)
+                             : "Unknown Item (" + std::to_string(item.Key2) + ")"},
+             {"description", images ? images->ItemDescription(guid, language) : std::string()},
+             {"icon", images ? images->ItemIcon(guid) : Json()}}));
+    }
+    return inventory;
+}
+
 Json SimulationServer::State(bool includeArchitectureGrids, bool includeObjects) {
     if (registry && images) images->SetRegistry(registry);
+    if (DirectClient) {
+        if (world != nullptr && !world->PictureInPicture) world->PictureInPicture = pictureInPicture;
+        return Json::Object();
+    }
     if (includeObjects) lastStreamedObjectsSignature = ComputeObjectsSignature();
     std::optional<int> computedFamilyFriends;
     if (world != nullptr) computedFamilyFriends = FamilyFriends();
@@ -1473,64 +1568,7 @@ Json SimulationServer::State(bool includeArchitectureGrids, bool includeObjects)
     payload.Set("stories", Stories());
     payload.Set("basement", HasBasement());
 
-    auto dialogs = Json::Array();
-    if (world != nullptr) {
-        std::vector<const SimulationDialogRecord*> visible;
-        for (const auto& record : world->DialogRecords)
-            if (record->Visible) visible.push_back(record.get());
-        std::stable_sort(visible.begin(), visible.end(),
-                         [](const auto* a, const auto* b) { return a->Blocking && !b->Blocking; });
-        for (const auto* found : visible) {
-            const auto& record = *found;
-            auto* caller = dynamic_cast<XPerson*>(record.Owner);
-            std::string title = record.Title;
-            if (record.Kind == 10 && record.Title.empty() && caller != nullptr) {
-                const auto* neighbor = FindNeighbor(*world, (*caller)[PersonData::NeighborId]);
-                if (!Blank(caller->Name)) {
-                    title = *caller->Name;
-                } else if (neighbor != nullptr && !IsInternalUserLabel(neighbor->Name.value_or(""))) {
-                    title = neighbor->Name.value_or("");
-                } else if (caller->TypeRecord && caller->TypeRecord->CatalogName &&
-                           !caller->TypeRecord->CatalogName->empty()) {
-                    title = *caller->TypeRecord->CatalogName;
-                } else {
-                    const auto entry = registry ? registry->Find(PersonGuid(*caller)) : nullptr;
-                    title = entry ? entry->CatalogString(0, language).value_or("") : "";
-                }
-            }
-            Json image;
-            if (images)
-                image = record.Kind == 10 && caller != nullptr ? images->Portrait(*world, caller)
-                                                               : images->DialogImage(record);
-            Json bookAvailability;
-            if (record.BookAvailability) {
-                bookAvailability = Json::Array();
-                for (const auto& item : *record.BookAvailability)
-                    bookAvailability.Add(Json::Object({{"contextItemId", Int(item.ContextItemId)},
-                                                       {"itemId", Int(item.ItemId)},
-                                                       {"made", item.Made}}));
-            }
-            dialogs.Add(Json::Object(
-                {{"token", record.Token},
-                 {"blocking", record.Blocking},
-                 {"caller", Int(record.Owner->Id)},
-                 {"tutorial", world->TutorialOwner != nullptr && record.Owner == world->TutorialOwner},
-                 {"icon", record.Icon != nullptr ? Int(record.Icon->Id) : 0},
-                 {"kind", static_cast<int>(record.Kind)},
-                 {"title", title},
-                 {"message", record.Message},
-                 {"yes", Opt(record.Yes)},
-                 {"no", Opt(record.No)},
-                 {"cancel", Opt(record.Cancel)},
-                 {"image", image},
-                 {"phoneBook", record.Kind == 10 ? PhoneBook(record) : Json()},
-                 {"bookMode", record.BookMode ? Json(static_cast<int>(*record.BookMode)) : Json()},
-                 {"hideBookItem9", Opt(record.HideBookItem9)},
-                 {"hideBookItem4", Opt(record.HideBookItem4)},
-                 {"bookAvailability", bookAvailability}}));
-        }
-    }
-    payload.Set("dialogs", dialogs);
+    payload.Set("dialogs", Dialogs());
     payload.Set("pictureInPicture", world != nullptr ? PictureInPictureEvents(*world) : Json::Array());
     auto uiMessages = Json::Array();
     if (world != nullptr) {
@@ -1614,21 +1652,6 @@ Json SimulationServer::State(bool includeArchitectureGrids, bool includeObjects)
         auto attachmentList = Json::Array();
         for (const auto& attachment : attachments) attachmentList.Add(attachment);
 
-        auto inventory = Json::Array();
-        const auto items = world->NeighborInventory(person[PersonData::NeighborId]);
-        for (const auto& item : items->Entries()) {
-            if (item.Key1 == 1 || item.Key1 == 2 || item.Key1 == 3) continue;
-            const auto guid = static_cast<std::uint32_t>(item.Key2);
-            inventory.Add(Json::Object(
-                {{"type", item.Key1},
-                 {"guid", guid},
-                 {"count", static_cast<int>(item.Count)},
-                 {"name", images ? images->ItemName(guid, language)
-                                 : "Unknown Item (" + std::to_string(item.Key2) + ")"},
-                 {"description", images ? images->ItemDescription(guid, language) : std::string()},
-                 {"icon", images ? images->ItemIcon(guid) : Json()}}));
-        }
-
         sims.Add(Json::Object(
             {{"id", Int(person.Id)},
              {"guid", static_cast<std::uint32_t>(person.TypeRecord ? person.TypeRecord->Key : 0)},
@@ -1669,7 +1692,7 @@ Json SimulationServer::State(bool includeArchitectureGrids, bool includeObjects)
              {"fame", FamePanel(person)},
              {"relationships", Relationships(person)},
              {"portrait", images ? images->Portrait(*world, &person) : Json()},
-             {"inventory", inventory},
+             {"inventory", Inventory(person)},
              {"actions", Actions(person)}}));
     }
     payload.Set("sims", sims);
@@ -1678,6 +1701,7 @@ Json SimulationServer::State(bool includeArchitectureGrids, bool includeObjects)
 }
 
 std::string SimulationServer::Export(bool includeState) {
+    const auto exportStarted = std::chrono::steady_clock::now();
     revision++;
     animationSequence = 0;
     exportedCutawaySimKey = CutawaySimKey();
@@ -1702,6 +1726,8 @@ std::string SimulationServer::Export(bool includeState) {
     auto message = Json::Object({{"type", "frame"}, {"revision", revision}, {"scene", scenePath}});
     if (includeState) message.Set("state", State());
     Write(message);
+    Worst.Export = std::max(Worst.Export,
+                            std::chrono::duration<double>(std::chrono::steady_clock::now() - exportStarted).count());
     return scenePath;
 }
 

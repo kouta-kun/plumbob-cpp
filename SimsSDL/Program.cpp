@@ -34,7 +34,7 @@ constexpr const char* Usage =
     "       SimsSDL --game <dir> --workspace <dir> [--house <n>] [--data-root <dir>] [--profile player]\n"
     "               [--neighborhood 1] [--speed 0..3] [--script <file>] [--answer-dialogs]\n"
     "               [--no-edgescroll] [--gl1 [--depth-bits 16|24] [--gl1-report]]\n"
-    "               [--no-autocenter],\n"
+    "               [--no-autocenter] [--inline <milliseconds of simulation a frame>],\n"
     "               and the options above\n";
 
 struct Options {
@@ -88,6 +88,7 @@ Options Parse(int argc, char** argv) {
         }
         else if (name == "--house") options.Live.House = std::stoi(value());
         else if (name == "--speed") options.Live.Speed = std::stoi(value());
+        else if (name == "--inline") options.Live.InlineBudget = std::stod(value()) / 1000.0;
         else if (name == "--script") options.Script = value();
         else if (name == "--answer-dialogs") options.Live.AnswerDialogs = true;
         else if (name == "--no-edgescroll") options.Live.EdgeScroll = false;

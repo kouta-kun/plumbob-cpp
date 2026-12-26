@@ -1786,6 +1786,12 @@ std::optional<Base::Vector2> LiveController::PointOnObject(const std::string& na
         ids.push_back(std::stoi(name));
     } else {
         const auto needle = Lower(name);
+        // Inline, the names are only kept up in buy and build mode.
+        if (auto* server = bridge_.Server(); server && !direct_.Editing) {
+            objectNames_.clear();
+            for (auto& object : DirectState(*server).Objects())
+                objectNames_.emplace_back(object.Id, std::move(object.Name));
+        }
         for (const auto& [id, objectName] : objectNames_)
             if (!needle.empty() && Lower(objectName).find(needle) != std::string::npos) ids.push_back(id);
         std::sort(ids.begin(), ids.end());
