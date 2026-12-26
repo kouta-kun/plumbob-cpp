@@ -342,6 +342,8 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     SimsSimulation::SceneExporter::NearArt = false;
+    SimsSimulation::SceneExporter::FarArt = false;
+    SimsSimulation::SceneExporter::SurroundingPlants = false;
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();
     // A first picture, shown while the game loads.
