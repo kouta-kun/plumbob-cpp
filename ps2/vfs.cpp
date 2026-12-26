@@ -127,6 +127,9 @@ bool ReadPak(int pak, unsigned offset, char* to, unsigned size) {
     return true;
 }
 
+// Blocks in memory that is not the heap's (the overlay's) are the first ones.
+unsigned Lent = 0;
+
 bool OnDisc(const char* path) { return std::strncmp(path, "pak:", 4) == 0; }
 
 // "pak:/a//B/../c" to "a/c", keeping the case.
@@ -257,6 +260,46 @@ bool MountDisc() {
     }
     std::printf("disc: %d entries, %d archives\n", static_cast<int>(Nodes.size()), static_cast<int>(Paks.size()));
     return true;
+}
+
+int FileSize(const char* path) {
+    const std::lock_guard guard(Lock());
+    const int file = __real_fioOpen(path, ReadOnly);
+    if (file < 0) return -1;
+    const int size = __real_fioLseek(file, 0, SEEK_END);
+    __real_fioClose(file);
+    return size;
+}
+
+bool ReadWhole(const char* path, void* to, unsigned size) {
+    const std::lock_guard guard(Lock());
+    const int file = __real_fioOpen(path, ReadOnly);
+    if (file < 0) return false;
+    unsigned done = 0;
+    while (done < size) {
+        const int got = __real_fioRead(file, static_cast<char*>(to) + done, static_cast<int>(size - done));
+        if (got <= 0) break;
+        done += static_cast<unsigned>(got);
+    }
+    __real_fioClose(file);
+    return done == size;
+}
+
+void LendToCache(char* memory, unsigned size) {
+    const std::lock_guard guard(Lock());
+    const unsigned count = std::min(size / BlockSize, BlockCount);
+    for (unsigned i = Lent; i < count; i++) {
+        std::free(Blocks[i].Data);
+        Blocks[i] = Block{};
+    }
+    for (unsigned i = 0; i < count; i++) Blocks[i] = Block{-1, 0, 0, 0, memory + i * BlockSize};
+    Lent = count;
+}
+
+void TakeBackFromCache(char*, unsigned) {
+    const std::lock_guard guard(Lock());
+    for (unsigned i = 0; i < Lent; i++) Blocks[i] = Block{};
+    Lent = 0;
 }
 
 }  // namespace ps2

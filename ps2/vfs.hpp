@@ -5,4 +5,13 @@
 namespace ps2 {
 // Reads the index from the disc. Returns false when there is none.
 bool MountDisc();
+
+// A file that is not in the archives, such as the overlay's: its size (-1 when it cannot be opened), and all of it.
+int FileSize(const char* path);
+bool ReadWhole(const char* path, void* to, unsigned size);
+
+// Memory outside the heap for the disc cache to use in place of its own, until it is taken back. Its contents are
+// lost either way. `memory` is aligned to 64 bytes.
+void LendToCache(char* memory, unsigned size);
+void TakeBackFromCache(char* memory, unsigned size);
 }

@@ -28,6 +28,7 @@
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/GL1.hpp"
 #include "SimsSDL/LiveController.hpp"
+#include "ps2/overlay.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 #include "ps2/gs.hpp"
@@ -298,9 +299,13 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
     int reportedFrames = 0;
     Uint64 tickTime = 0, drawTime = 0, longestFrame = 0;
     bool ready = false;
+    int calm = 0;  // frames of nothing but the house
     while (!live->QuitRequested()) {
         // Whatever takes long is in what comes before the drawing: loading a lot, opening the catalog.
         ps2::BusyBegin();
+        // Here none of the overlay's code is running, and a house being played needs none of it.
+        calm = ready && live->OnlyPlaying() ? calm + 1 : 0;  // not while the loader thread runs
+        if (calm > 30) ps2::overlay::Release();
         if (live->Next()) {
             const auto next = *live->Next();
             start(next, lot->Zoom());
@@ -424,6 +429,7 @@ int main(int argc, char** argv) {
 
     const bool disc = argc > 0 && std::strncmp(argv[0], "cdrom", 5) == 0;
     if (disc && !ps2::MountDisc()) std::printf("error: the disc's file index could not be read\n");
+    ps2::overlay::Init(disc ? "cdrom0:\\OVL.BIN;1" : "host:ovl.bin");
     SimsSDL::LiveOptions options;
     options.Game = disc ? "pak:/game" : argc > 1 ? argv[1] : "host:game";
     options.Workspace = disc ? "pak:/work" : argc > 2 ? argv[2] : "host:work";

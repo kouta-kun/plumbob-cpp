@@ -5,7 +5,8 @@
 set -e
 cd "$(dirname "$0")/.."
 export OUT=ps2/build
-export CXX="$PS2DEV/ee/bin/mips64r5900el-ps2-elf-g++"
+# Through ccache where there is one, so that other build folders and worktrees reuse what has been compiled.
+export CXX="$(command -v ccache || true) $PS2DEV/ee/bin/mips64r5900el-ps2-elf-g++"
 mkdir -p "$OUT/obj"
 # newlib makes int32_t a long, which the engine (int and int32_t are one type to it) does not expect.
 export CXXFLAGS="-std=gnu++20 -O2 -G0 -ffunction-sections -fdata-sections -fwrapv -ffp-contract=off -D_EE -DSIMS_ENGLISH_ONLY \
@@ -32,11 +33,30 @@ else
     # The desktop client, less its SDL_GPU device, OpenGL backend and window program.
     sources=$( common
         find SimsSDL -name '*.cpp' ! -name Program.cpp ! -name GPU.cpp ! -name GL1.cpp ! -name SpirvReflection.cpp
-        ls ps2/client.cpp ps2/gpu.cpp ps2/gs.cpp ps2/vfs.cpp ps2/vu1.cpp )
+        ls ps2/client.cpp ps2/gpu.cpp ps2/gs.cpp ps2/vfs.cpp ps2/vu1.cpp ps2/overlay.cpp )
 fi
-objects=$(echo "$sources" | while read -r f; do echo "$OUT/obj/$(echo "$f" | tr / _).o"; done)
+# The client's code for the neighbourhood screens and for buy and build mode can leave memory (ps2/overlay.hpp).
+export OVERLAY='^-'
+if [ "$1" != load ]; then
+    OVERLAY='SimsSimulation/(Neighborhood(Edits|Export|Families)|HouseholdAppearance(Preview)?)\.cpp'
+    OVERLAY="$OVERLAY|SimsSDL/UI/Original(Neighborhood|HouseholdCreation|FamilyPicker|OutfitPicker|Build|Buy)Overlay"
+    OVERLAY="$OVERLAY|SimsSDL/UI/(OriginalCatalogPopup|RoofShapeIconArt)|SimsSDL/LiveController\.(Neighborhood|HouseholdAndOutfits)"
+    OVERLAY="$OVERLAY|SimsSDL/LiveController\.(BuyBuild|Roofs|WallScaffold|BuildRefusals)"
+    OVERLAY="$OVERLAY|SimsSDL/Core/(HouseholdCreation|NeighborhoodLogic|WallpaperBrush|TerrainBrushRequest)"
+    OVERLAY="$OVERLAY|SimsEngine/World/\w*Tool|SimsSimulation/SimulationServer\.(BuildAndCatalog|WallPreview)"
+    OVERLAY="$OVERLAY|SimsSimulation/(ObjectCatalog|\w*CatalogPage|SceneExporter\.(Ghosts|SceneGhosts))"
+fi
+mkdir -p "$OUT/obj/ovl"
+object() {
+    if echo "$1" | grep -qE "$OVERLAY"; then echo "$OUT/obj/ovl/$(echo "$1" | tr / _).o"
+    else echo "$OUT/obj/$(echo "$1" | tr / _).o"; fi
+}
+# The overlay's objects come last, so that the linker keeps other objects' copies of what both have.
+objects=$( echo "$sources" | grep -vE "$OVERLAY" | while read -r f; do object "$f"; done
+           echo "$sources" | grep -E "$OVERLAY" | while read -r f; do object "$f"; done )
 echo "$sources" |
-    xargs -P "$(nproc)" -n 1 sh -c 'o="$OUT/obj/$(echo "$0" | tr / _).o"
+    xargs -P "$(nproc)" -n 1 sh -c 'if echo "$0" | grep -qE "$OVERLAY"; then d=obj/ovl; else d=obj; fi
+        o="$OUT/$d/$(echo "$0" | tr / _).o"
         # Rebuild when this script or anything the object was built from (-MMD, system headers aside) is newer.
         if [ -f "${o%.o}.d" ] && [ -f "$o" ] &&
             [ -z "$(find ps2/build.sh $(sed "s/^[^ ]*://; s/\\\\$//" "${o%.o}.d") -newer "$o" 2>&1)" ]; then exit 0; fi
@@ -45,6 +65,16 @@ if [ "$1" != load ]; then  # the VU1 program
     "$PS2DEV/dvp/bin/dvp-as" ps2/vu1_avatar.vsm -o "$OUT/obj/vu1_avatar.o"
     objects="$objects $OUT/obj/vu1_avatar.o"
 fi
-$CXX -G0 -Tps2/linkfile -Wl,--gc-sections -Wl,--wrap=stat -Wl,--wrap=lstat $extra -o "$OUT/$name.elf" \
+linkfile=ps2/linkfile
+if [ "$1" != load ]; then
+    python3 -I ps2/overlay_gen.py "$OUT" "$linkfile" $objects
+    linkfile="$OUT/linkfile"
+    $CXX -G0 -c "$OUT/ovl.s" -o "$OUT/obj/ovl_stubs.o"
+    objects="$objects $OUT/obj/ovl_stubs.o @$OUT/ovl.rsp"
+fi
+$CXX -G0 -T"$linkfile" -Wl,--gc-sections -Wl,--wrap=stat -Wl,--wrap=lstat $extra -o "$OUT/$name.elf" \
     $objects -L"$PS2SDK/ee/lib" -L"$PS2SDK/ports/lib" -L"$PS2DEV/gsKit/lib" -lgskit -ldmakit -lpad -lmouse -lz -latomic
 "$PS2DEV/ee/bin/mips64r5900el-ps2-elf-size" "$OUT/$name.elf"
+if [ "$1" != load ]; then  # make_iso.py puts this beside the program on the disc
+    "$PS2DEV/ee/bin/mips64r5900el-ps2-elf-objcopy" -O binary --only-section=.ovl "$OUT/$name.elf" "$OUT/$name.elf.ovl"
+fi

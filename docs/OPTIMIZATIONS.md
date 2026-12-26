@@ -93,6 +93,8 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 | Object sprites kept as indices and a palette (lossless), and their RGBA not cached (PS2) | about 0.4 MB; data in use 31.8 to 31.4 MB, picture unchanged | maybe: any client that uploads palettized textures |
 
 The first two: allocated memory 39.9 to 36.9 MB.
+| Cache of decoded object art 1 MB, not 4 (PS2): it is only read to make a texture that does not exist yet | data after loading about 2.7 MB less; no clear change in pauses over a 10-minute session | no |
+| Code of the neighbourhood screens and buy and build mode (1.6 MB) unloaded while a house is played; its memory holds disc cache blocks, and it is read back from `OVL.BIN` when something calls into it (`ps2/overlay_gen.py` makes the stubs) | data while playing about 1.5 MB less; a disc read on entering those screens | no: a PC has the memory |
 
 ## Simulation
 

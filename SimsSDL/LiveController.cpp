@@ -163,7 +163,7 @@ void LiveController::ApplyState(const Base::Json& state) {
     }
     if (const auto value = Whole(state, "selectedSim")) selectedSim_ = *value;
     ApplyEditingState(state);
-    ApplyHouseholdState(state);
+    if (creationLot_ && !creation_) ApplyHouseholdState(state);  // as above: not otherwise its business
     ReadDialog(state);
 }
 
@@ -172,7 +172,7 @@ void LiveController::ReadDialog(const Base::Json& state) {
     if (!dialogs || !dialogs->IsArray()) return;
     if (dialogs->Items().empty()) {
         CloseDialog();
-        CloseOutfitPicker();
+        if (outfit_ || !pendingOutfitPreviewId_.empty()) CloseOutfitPicker();
         return;
     }
     // Kinds 6 and 9 ask for an outfit or a pet, on a panel of their own.
@@ -262,10 +262,12 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (pie_ && pie_->SelectedSim != selectedSim_) DismissMenu();
     if (!pendingHeadId_.empty() && type == "response" && Text(message, "id") == pendingHeadId_) PieHeadResponse(message);
 
-    EditingResponse(message);
-    MoveInResponse(message);
-    HouseholdResponse(message);
-    OutfitResponse(message);
+    // Each is asked only while it waits for something, so that its code can stay unloaded (ps2/overlay.hpp).
+    if (ShowsCatalogPanel()) EditingResponse(message);
+    if (!pendingMoveIn_.empty()) MoveInResponse(message);
+    if (!pendingCreationId_.empty() || !pendingAppearanceCatalogId_.empty() || !pendingAppearancePreviewId_.empty())
+        HouseholdResponse(message);
+    if (!pendingOutfitChoicesId_.empty() || !pendingOutfitPreviewId_.empty()) OutfitResponse(message);
     SaveResponse(message);
     OptionsResponse(message);
 
@@ -807,7 +809,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
     if (dialogOverlay_ && (blockingDialog_ || (!pie_ && dialogOverlay_->Covers(frame, {point.X, point.Y})))) {
         ui_.HoveredSpeedControl.reset();
         gameplay.ClearInventoryHover();
-        HoverCatalog(local, canvas, true);
+        if (ShowsCatalogPanel()) HoverCatalog(local, canvas, true);
         return;
     }
 
@@ -866,7 +868,7 @@ void LiveController::HoverPanel(Base::Vector2 point) {
         }
     }
     gameplay.SetHoveredPeopleTip(std::move(peopleTip));
-    HoverCatalog(local, canvas, suppress);
+    if (ShowsCatalogPanel()) HoverCatalog(local, canvas, suppress);
     gameplay.HoverInventory(suppress || ui_.PanelMinimized ? CGPoint{-1000, -1000} : local, canvas);
 }
 
@@ -889,7 +891,7 @@ void LiveController::Drag(Base::Vector2 point) {
 
 void LiveController::Release(Base::Vector2 point) {
     ui_.Layers.Release({point.X, point.Y});
-    EditingRelease(point);
+    if (ShowsCatalogPanel() || placementAnchor_) EditingRelease(point);  // only editing holds anything
 }
 
 bool LiveController::Wheel(Base::Vector2 point, int steps) {
@@ -937,7 +939,7 @@ void LiveController::Tick(Base::Vector2 canvas) {
     closedDialogs_.clear();
     if (OnMap()) return TickNeighborhood();
     closedPies_.clear();
-    SyncFamilyPortraits();
+    if (creation_) SyncFamilyPortraits();  // its code may be unloaded otherwise (ps2/overlay.hpp)
     if (pie_) pie_->TickDeadzoneRotation();
     RequestPieHead();
     for (const auto& message : bridge_.Poll()) {
@@ -954,8 +956,15 @@ void LiveController::Tick(Base::Vector2 canvas) {
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
-    EnsureSimlessEditingMode();
-    UpdateEditing();
+    if (simless_) EnsureSimlessEditingMode();
+    if (ui_.BuyMode || ui_.BuildMode || placementAnchor_) {
+        UpdateEditing();
+    } else {
+        // What it would come to with nothing being edited, without its code (ps2/overlay.hpp).
+        ui_.CatalogSelected.reset();
+        renderer_.ShowsPlacement = renderer_.ShowsGhost = renderer_.ShowsBuildCursor = false;
+        builtPreviewFor_.reset();
+    }
     SyncSimulatorView();
 
     const Uint64 now = SDL_GetTicks();

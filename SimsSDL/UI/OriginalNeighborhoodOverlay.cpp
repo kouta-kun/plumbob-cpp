@@ -1,3 +1,4 @@
+#include "SimsSDL/Core/LotScene.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
 
 #include <algorithm>
@@ -291,7 +292,8 @@ SimsBitmapFont TooltipFont(const GameContent& content, const SimsBitmapFont& fon
 // A file the manifest names, which must be in the session.
 std::string ResolveSessionFile(const std::filesystem::path& root, const std::string& path) {
     const std::filesystem::path named(path);
-    const auto resolved = std::filesystem::weakly_canonical(named.is_absolute() ? named : root / named);
+    // ResolveRealPath, not std::filesystem: on the PS2 that would misread a device path.
+    const std::filesystem::path resolved = LotScene::ResolveRealPath((named.is_absolute() ? named : root / named).string());
     const auto prefix = root.string() + "/";
     if (path.empty() || !resolved.string().starts_with(prefix) || !std::filesystem::is_regular_file(resolved))
         throw ContentError("Neighborhood file escapes its session: " + path);
@@ -474,7 +476,7 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
         frameDuration <= 0 || frameDuration > 600 || layers.size() > 16)
         throw ContentError("Invalid neighborhood manifest");
 
-    const auto root = std::filesystem::canonical(sessionPath);
+    const std::filesystem::path root = LotScene::ResolveRealPath(sessionPath);
 
     const auto backgroundData = String(manifest, "backgroundImagePath")
                                     ? Base::ReadAllBytes(ResolveSessionFile(root, *String(manifest, "backgroundImagePath")))

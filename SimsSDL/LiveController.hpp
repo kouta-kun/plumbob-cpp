@@ -89,6 +89,13 @@ public:
     // The house or the neighborhood to show instead of this; the program makes a new controller for it.
     const std::optional<LiveOptions>& Next() const { return next_; }
     bool QuitRequested() const { return quitRequested_; }
+    // A house with nothing over it: no neighbourhood, family, buying or building screen, and no dialog waiting.
+    bool OnlyPlaying() const {
+        return !OnMap() && !neighborhood_ && !creation_ && !outfit_ && !localDialog_ && !neighborhoodExport_.valid() &&
+               !next_ && !ui_.BuyMode && !ui_.BuildMode;
+    }
+    // Whether there is anything for HoverCatalog to hover. It is buy and build mode's code (ps2/overlay.hpp).
+    bool ShowsCatalogPanel() const { return ui_.OptionsMode || ui_.BuyMode || ui_.BuildMode; }
     // For scripts: the map is up and nothing is over it; a dialog waits for an answer.
     bool OnNeighborhoodScreen() const { return neighborhood_ && !localDialog_ && !neighborhoodExport_.valid(); }
     bool DialogUp() const { return localDialog_ || (dialogOverlay_ && !dialogOverlay_->Submitting); }

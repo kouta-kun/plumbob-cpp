@@ -32,7 +32,7 @@ def index_tool():
     source = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     build = os.path.join(source, 'ps2', 'build', 'host')
     subprocess.run(['cmake', '-S', source, '-B', build, '-DPLUMBOB_WERROR=OFF'], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(['cmake', '--build', build, '--target', 'sims_index', '--parallel'], check=True,
+    subprocess.run(['cmake', '--build', build, '--target', 'sims_index', '--parallel', '4'], check=True,
                    stdout=subprocess.DEVNULL)
     return os.path.join(build, 'sims_index')
 
@@ -215,6 +215,8 @@ def main():
             config.write('BOOT2 = cdrom0:\\SIMS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n')
         strip = os.path.join(os.environ['PS2DEV'], 'ee', 'bin', 'mips64r5900el-ps2-elf-strip')
         subprocess.run([strip, '-o', os.path.join(disc, 'SIMS_000.01'), elf], check=True)
+        if os.path.exists(elf + '.ovl'):
+            shutil.copy(elf + '.ovl', os.path.join(disc, 'OVL.BIN'))
         for name in ('usbd', 'ps2mouse'):
             shutil.copy(os.path.join(irx, name + '.irx'), os.path.join(disc, name.upper() + '.IRX'))
         subprocess.run(['xorriso', '-as', 'mkisofs', '-quiet', '-iso-level', '2', '--norock', '-sysid', 'PLAYSTATION',
