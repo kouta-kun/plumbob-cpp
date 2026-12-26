@@ -9,16 +9,20 @@ The disc holds the game's own data: it is for its owner only.
 """
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 
 PAK_LIMIT = 1 << 30  # offsets are 32-bit and signed on the IOP
 # The base game only. A disc above CD size is read as a DVD, which the console's driver does not read without a UDF
-# file system, and xorriso writes none. So the expansions, the other neighbourhoods and the sound are left out.
-KEEP = {'gamedata', 'uigraphics', 'userdata', 'downloads', 'templateuserdata', 'expansionshared'}
-# ExpansionShared.far holds the careers. Its sound bank is most of its size.
-SKIP = {'sound'}
+# file system, and xorriso writes none. So the expansions, the other neighbourhoods, the downloaded content and the sound
+# are left out.
+KEEP = {'gamedata', 'uigraphics', 'userdata', 'templateuserdata', 'expansionshared'}
+# ExpansionShared.far holds the careers (see trim_shared). Its folder's sound bank is large, and SkinsBuy is clothes the expansions sell.
+SKIP = {'sound', 'skinsbuy'}
+# The game counts an expansion as installed if its GameData/Ranger*.iff is there, as it is in a collection's install.
+SKIP_PREFIX = 'ranger'
 SKIP_SUFFIX = ('.exe', '.dll')
 
 
@@ -44,6 +48,28 @@ def make_indexes(tool, scratch, game_files, game_folders):
     subprocess.run([tool, stage, made], check=True)
     return sorted((os.path.relpath(os.path.join(directory, name), made), os.path.join(directory, name))
                   for directory, _, files in os.walk(made) for name in files)
+
+
+def trim_shared(source, out):
+    """A copy of ExpansionShared.far without the expansions' objects and socials: of its .iff files, only work.iff
+    (the careers). The game reads this archive with or without an expansion installed, notices about them and all."""
+    with open(source, 'rb') as far:
+        data = far.read()
+    at = struct.unpack_from('<I', data, 12)[0]
+    count, at = struct.unpack_from('<I', data, at)[0], at + 4
+    body, manifest, kept = bytearray(data[:16]), bytearray(), 0
+    for _ in range(count):
+        size, _, offset, length = struct.unpack_from('<IIII', data, at)
+        name = data[at + 16:at + 16 + length]
+        at += 16 + length
+        if name.lower().endswith(b'.iff') and name.lower() != b'work.iff':
+            continue
+        manifest += struct.pack('<IIII', size, size, len(body), length) + name
+        body += data[offset:offset + size]
+        kept += 1
+    struct.pack_into('<I', body, 12, len(body))
+    with open(out, 'wb') as far:
+        far.write(body + struct.pack('<I', kept) + manifest)
 
 
 def main():
@@ -84,12 +110,17 @@ def main():
                     if prefix == 'game':
                         game_folders.append(below)
                 for name in sorted(files):
-                    if name.lower().endswith(SKIP_SUFFIX):
+                    if name.lower().endswith(SKIP_SUFFIX) or name.lower().startswith(SKIP_PREFIX):
                         continue
                     source = os.path.join(directory, name)
+                    below_root = os.path.relpath(source, root)
+                    if prefix == 'game' and name.lower() == 'expansionshared.far':
+                        trimmed = os.path.join(scratch, name)
+                        trim_shared(source, trimmed)
+                        source = trimmed
                     add(f'{where}/{name}', source)
                     if prefix == 'game':
-                        game_files.append((os.path.relpath(source, root), source))
+                        game_files.append((below_root, source))
         for name, path in make_indexes(tool, scratch, game_files, game_folders):
             add(f'game/{name}', path)
         pak.close()

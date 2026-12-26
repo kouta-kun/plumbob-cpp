@@ -50,6 +50,12 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 | Terrain triangles culled before their colours are converted; cached gamma; inline rounding | terrain 44 to 6 ms in that run's view | no |
 | Terrain grouped into blocks of eight tiles, off-screen blocks skipped | terrain 13.0 to 7.6 ms paused; picture identical | maybe: the ground around the lot is mostly off screen there too, but a GPU cares far less |
 | Render thread sleeps until the next refresh (old blank signals drained first) | stuck clock fixed | no |
+| Sprite depths written only under each Sim's own rectangle (overlapping ones merged), not one box round all of them | about 3-4x alone; with the next two, 18-147 to 1.6-3.9 ms/frame; no depth differences under the Sims | maybe: the PC's fixed-function path could, if it wrote depths after the avatars are known |
+| The soft-edge pass no longer lists each depth sprite a second time | about 2x alone | maybe: check which passes reach the C# depth write |
+| Depth runs packed one to a quadword, depth values from a table per sprite | 1.1-2.5x, measured with the duplicate still there | no |
+| C library locks without kernel semaphores (`ps2/locks.cpp`), as `ps2/mutex.cpp` does for pthreads | lock overhead in an animation update about 12 to 2 ms (separate runs) | no |
+| Sim meshes drawn by VU1 from the client's vertex buffer (`ps2/vu1.cpp`); posing is still done by the EE | Sims 15.3 to 5.6 ms/frame paused; picture identical | no |
+| No frames drawn until the first lot is up: only a loading box | the main thread was drawing an empty screen at the loader's expense; effect not measured | no |
 
 ## Content left out (changes what is seen)
 
@@ -59,16 +65,25 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 | Far-zoom art not exported; the medium art is scaled down | 45.1 to 43.7 MB with the next | no |
 | Decorative plants around the lot | see above | no |
 | Lot enhancements (3+ stories, basements) gated off | not measured | no |
+| Downloaded content, expansion marker files (`Ranger*.iff`) and `SkinsBuy` left off the disc; `ExpansionShared.far` trimmed of all `.iff` but `work.iff` | disc 0.53 to 0.43 GB; expansion notices gone | no |
 
 ## Tried and dropped
 
 | Idea | Why |
 |---|---|
 | Spilling scene textures to disk (saved 17 MB) | the PS2 cannot write temporary files |
-| VU1 for Sim skinning and projection | at most about 10 ms of a 107 ms frame for a large change |
 
 ## Under consideration
 
-Per-Sim boxes and cached strips for sprite depths; the GS writing depth directly; a cached background for the
-unchanging part of the view; a resumable simulation tick; sprites converted to the GS's format when the disc is
-built; 16-bit vertex data.
+From the loading profile (PCSX2: lot load 59 s, of which 42 s waits for the disc, 71 MB read in 1143 reads; a buy
+category 13-14 s, of which 8-9 s disc):
+
+- strip the other languages' strings from the game's files when the disc is built (about 90% of UIText.iff's string
+  chunks);
+- keep `animations.idx` (0.3 MB, 12.4 MB read during a load) and UIText.iff (2.2 MB, read three times) in memory or
+  read them once;
+- build the buy catalog's entries when the disc is built (each category reads about 14 MB of Objects.far);
+- order the files on the disc as they are read (427 of the load's reads do not follow on from the one before).
+
+Also: posing on VU1; a cached background for the unchanging part of the view; a resumable simulation tick; sprites
+converted to the GS's format when the disc is built; 16-bit vertex data.

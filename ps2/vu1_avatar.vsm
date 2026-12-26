@@ -1,0 +1,80 @@
+; Draws a batch of a posed Sim's triangles from VU1: screen position and depth for each vertex, then one packet to the GS.
+; See vu1.cpp for the VIF stream. VU1 data memory, in quadwords:
+;   0  unused            4  colour, as integers, already in the GS's 0..128
+;   1  scale (x, y, z)   5  x: vertex count, a multiple of three
+;   2  offset; w: 65535  6  the GIF tag: ST, RGBAQ, XYZ2 for each vertex
+;   3  texture scale     7  the centre of the area triangles may reach into
+;   8  one over its half extent (z: 0)
+;   9  the vertices, as the client holds them: position, texture coordinates, normal (not read)
+; 521  the packet built here
+        .vu
+        .align 4
+        .global vu1_avatar_code
+        .global vu1_avatar_code_end
+vu1_avatar_code:
+        nop                                     lq      VF01, 1(VI00)
+        nop                                     lq      VF02, 2(VI00)
+        nop                                     lq      VF03, 3(VI00)
+        nop                                     lq      VF04, 4(VI00)
+        nop                                     ilw.x   VI02, 5(VI00)
+        nop                                     lq      VF05, 6(VI00)
+        nop                                     lq      VF06, 7(VI00)
+        nop                                     lq      VF07, 8(VI00)
+        nop                                     iaddiu  VI03, VI00, 9           ; in
+        nop                                     iaddiu  VI04, VI00, 521         ; out
+        nop                                     sqi     VF05, (VI04++)
+triangle:
+        nop                                     lq      VF10, 0(VI03)
+        nop                                     lq      VF11, 1(VI03)
+        mul.xyz         VF12, VF10, VF01        lq      VF13, 3(VI03)
+        add.xyz         VF12, VF12, VF02        lq      VF14, 4(VI03)
+        mul.xy          VF11, VF11, VF03        lq      VF15, 6(VI03)
+        addw.z          VF11, VF00, VF00w       lq      VF16, 7(VI03)
+        mul.xyz         VF17, VF13, VF01        nop
+        add.xyz         VF17, VF17, VF02        nop
+        mul.xy          VF14, VF14, VF03        nop
+        addw.z          VF14, VF00, VF00w       nop
+        mul.xyz         VF18, VF15, VF01        nop
+        add.xyz         VF18, VF18, VF02        nop
+        mul.xy          VF16, VF16, VF03        nop
+        addw.z          VF16, VF00, VF00w       nop
+        ; depth is held to 0..65535
+        maxx.z          VF12, VF12, VF00x       nop
+        maxx.z          VF17, VF17, VF00x       nop
+        maxx.z          VF18, VF18, VF00x       nop
+        miniw.z         VF12, VF12, VF02w       nop
+        miniw.z         VF17, VF17, VF02w       nop
+        miniw.z         VF18, VF18, VF02w       nop
+        ; how far each corner is from the middle of the area, in halves of it
+        sub.xyz         VF19, VF12, VF06        sq      VF11, 0(VI04)
+        sub.xyz         VF20, VF17, VF06        sq      VF04, 1(VI04)
+        sub.xyz         VF21, VF18, VF06        sq      VF14, 3(VI04)
+        mul.xyz         VF19, VF19, VF07        sq      VF04, 4(VI04)
+        mul.xyz         VF20, VF20, VF07        sq      VF16, 6(VI04)
+        mul.xyz         VF21, VF21, VF07        sq      VF04, 7(VI04)
+        clipw.xyz       VF19xyz, VF00w          nop
+        clipw.xyz       VF20xyz, VF00w          nop
+        clipw.xyz       VF21xyz, VF00w          nop
+        ftoi0.xyz       VF12, VF12              nop
+        ftoi0.xyz       VF17, VF17              nop
+        ftoi0.xyz       VF18, VF18              nop
+        nop                                     fcand   VI01, 0x3FFFF           ; any corner outside
+        nop                                     sq.xyz  VF12, 2(VI04)
+        nop                                     sq.xyz  VF17, 5(VI04)
+        nop                                     sq.xyz  VF18, 8(VI04)
+        nop                                     isw.w   VI00, 2(VI04)
+        nop                                     isw.w   VI00, 5(VI04)
+        nop                                     iaddiu  VI01, VI01, 0x7FFF      ; bit 15: do not draw
+        nop                                     isw.w   VI01, 8(VI04)
+        nop                                     iaddiu  VI03, VI03, 9
+        nop                                     iaddiu  VI04, VI04, 9
+        nop                                     isubiu  VI02, VI02, 3
+        nop                                     nop
+        nop                                     ibgtz   VI02, triangle
+        nop                                     nop
+        nop                                     iaddiu  VI05, VI00, 521
+        nop                                     xgkick  VI05
+        nop[e]                                  nop
+        nop                                     nop
+        .align 4
+vu1_avatar_code_end:

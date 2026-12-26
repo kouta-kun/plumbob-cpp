@@ -224,7 +224,9 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         live = std::make_unique<LiveController>(*lot, with);
         live->WarpPointer = [&pointer](Base::Vector2 at) { pointer = at; };
     };
+    ps2::BusyBegin();
     start(options, LotZoom::Medium);
+    ps2::BusyEnd();
     Report("controller started");
 
     const auto color = gpu.MakeTexture(ScreenWidth, ScreenHeight, GPUContext::ColorFormat,
@@ -238,6 +240,8 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
     Uint64 tickTime = 0, drawTime = 0, longestFrame = 0;
     bool ready = false;
     while (!live->QuitRequested()) {
+        // Whatever takes long is in what comes before the drawing: loading a lot, opening the catalog.
+        ps2::BusyBegin();
         if (live->Next()) {
             const auto next = *live->Next();
             start(next, lot->Zoom());
@@ -300,9 +304,18 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         if (live->Failed()) throw Base::InvalidOperationException(*live->Failed());
         tickTime += SDL_GetTicks() - beforeTick;
 
+        // Until the first lot is up there is nothing to draw, and drawing would only hold up the thread loading it.
+        if (!ready && !live->SceneReady()) {
+            ps2::BusyEnd();
+            ps2::ShowBusy();
+            DelayThread(200000);
+            continue;
+        }
+
         const Uint64 beforeDraw = SDL_GetTicks();
         lot->Overlay = live->Ui().Draws(canvas, uiScale, live->Speed());
         if (!lot->Overlay.empty()) lot->UploadOverlay();
+        ps2::BusyEnd();
         GL1::BeginFrame();
         lot->Encode(nullptr, *color, *depth);
         GL1::EndFrame();
@@ -346,9 +359,9 @@ int main(int argc, char** argv) {
     SimsSimulation::SceneExporter::SurroundingPlants = false;
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();
-    // A first picture, shown while the game loads.
-    ps2::DrawCursor(ScreenWidth / 2, ScreenHeight / 2);
-    ps2::Present();
+    // A first picture, shown while the game loads; twice, for both buffers.
+    ps2::ShowBusy();
+    ps2::ShowBusy();
     Report("start");
 
     const bool disc = argc > 0 && std::strncmp(argv[0], "cdrom", 5) == 0;

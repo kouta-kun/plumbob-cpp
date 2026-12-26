@@ -16,6 +16,7 @@ struct Mutex {
     int owner;
     int count;
     int kind;
+    int waiting;  // threads in pthread_mutex_lock, which a newcomer does not get ahead of
 };
 
 // The object behind a handle; a static initialiser (-1, -2, -3) gets one at first use.
@@ -25,7 +26,7 @@ Mutex* Object(pthread_mutex_t* handle) {
     if (value == 0) return nullptr;
     auto* made = static_cast<Mutex*>(std::malloc(sizeof(Mutex)));
     if (!made) return nullptr;
-    *made = {0, 0, value == -2 ? PTHREAD_MUTEX_RECURSIVE : value == -3 ? PTHREAD_MUTEX_ERRORCHECK : PTHREAD_MUTEX_NORMAL};
+    *made = {0, 0, value == -2 ? PTHREAD_MUTEX_RECURSIVE : value == -3 ? PTHREAD_MUTEX_ERRORCHECK : PTHREAD_MUTEX_NORMAL, 0};
     const int on = DIntr();
     if (reinterpret_cast<long>(*handle) == value) {
         *handle = reinterpret_cast<pthread_mutex_t>(made);
@@ -38,14 +39,14 @@ Mutex* Object(pthread_mutex_t* handle) {
 }
 
 // 0 when taken, else EBUSY or EDEADLK.
-int Take(Mutex& mutex) {
+int Take(Mutex& mutex, bool waited) {
     const int self = GetThreadId();
     const int on = DIntr();
     int result = 0;
-    if (mutex.count == 0) {
+    if (mutex.count == 0 && (waited || mutex.waiting == 0)) {
         mutex.owner = self;
         mutex.count = 1;
-    } else if (mutex.owner != self || mutex.kind == PTHREAD_MUTEX_NORMAL) {
+    } else if (mutex.count == 0 || mutex.owner != self || mutex.kind == PTHREAD_MUTEX_NORMAL) {
         result = EBUSY;
     } else if (mutex.kind == PTHREAD_MUTEX_RECURSIVE) {
         mutex.count++;
@@ -65,7 +66,7 @@ int pthread_mutex_init(pthread_mutex_t* handle, const pthread_mutexattr_t* attri
     if (attributes) pthread_mutexattr_gettype(const_cast<pthread_mutexattr_t*>(attributes), &kind);
     auto* made = static_cast<Mutex*>(std::malloc(sizeof(Mutex)));
     if (!made) return ENOMEM;
-    *made = {0, 0, kind};
+    *made = {0, 0, kind, 0};
     *handle = reinterpret_cast<pthread_mutex_t>(made);
     return 0;
 }
@@ -84,14 +85,25 @@ int pthread_mutex_destroy(pthread_mutex_t* handle) {
 
 int pthread_mutex_trylock(pthread_mutex_t* handle) {
     Mutex* mutex = Object(handle);
-    return mutex ? Take(*mutex) : EINVAL;
+    return mutex ? Take(*mutex, false) : EINVAL;
 }
 
 int pthread_mutex_lock(pthread_mutex_t* handle) {
     Mutex* mutex = Object(handle);
     if (!mutex) return EINVAL;
-    int result;
-    while ((result = Take(*mutex)) == EBUSY) DelayThread(100);
+    int result = Take(*mutex, false);
+    if (result != EBUSY) return result;
+    // A thread that releases and takes again without ever blocking in between would otherwise keep it for good: waking
+    // a waiter of the same priority does not preempt it.
+    const auto count = [mutex](int by) {
+        const int on = DIntr();
+        mutex->waiting += by;
+        if (on) EIntr();
+    };
+    count(1);
+    do DelayThread(100);
+    while ((result = Take(*mutex, true)) == EBUSY);
+    count(-1);
     return result;
 }
 

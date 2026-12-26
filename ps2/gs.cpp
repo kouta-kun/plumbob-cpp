@@ -4,11 +4,13 @@
 //
 // Textures are kept in main memory as 4 or 8 bit indices with a palette (straight alpha). A picture with more than 256
 // colours is reduced to 256 by median cut. As in GL1.cpp there is no per-pixel shader: depth sprites draw in list order,
-// and their depth is written only under the avatars, as runs of equal depth, just before those are drawn.
+// and their depth is written only under the avatars (a rectangle each), as runs of equal depth, just before those are
+// drawn.
 #include <gsKit.h>
 #include <gsInline.h>
 #include <gsTexManager.h>
 #include <dmaKit.h>
+#include <delaythread.h>
 #include <kernel.h>
 #include <malloc.h>
 
@@ -23,6 +25,7 @@
 #include "SimsSDL/Core/CachedPow.hpp"
 #include "SimsSDL/GL1.hpp"
 #include "ps2/gs.hpp"
+#include "ps2/vu1.hpp"
 
 namespace SimsSDL::GL1 {
 
@@ -395,9 +398,17 @@ struct PassState {
 PassState g_pass;
 
 struct Deferred {
-    std::vector<Vertex> Vertices;
+    std::vector<Vertex> Vertices;  // empty when VU1 draws them from the client's buffer
     std::uint32_t Texture;
     const SamplerState* Sampler;
+    ps2::vu1::Draw Vu;  // Count 0: not for VU1
+    float Box[4] = {1e9f, 1e9f, -1e9f, -1e9f};  // on the screen: left, top, right, bottom
+    void Cover(float x, float y) {
+        Box[0] = std::min(Box[0], x);
+        Box[1] = std::min(Box[1], y);
+        Box[2] = std::max(Box[2], x);
+        Box[3] = std::max(Box[3], y);
+    }
 };
 std::vector<Deferred> g_deferred;
 struct DepthSprite {
@@ -424,16 +435,71 @@ void SetScissorRegister(int x, int y, int w, int h) {
     Write(RegScissor, GS_SETREG_SCISSOR(std::clamp(x, 0, x1), x1, std::clamp(y, 0, y1), y1));
 }
 
+// GS sprites of two XYZ2 each, packed one to a quadword (REGLIST).
+std::uint64_t g_runs[1024 * 2];
+std::size_t g_runCount = 0;
+
+void SendRuns() {
+    if (!g_runCount) return;
+    Send();
+    auto* out = static_cast<u64*>(
+        gsKit_heap_alloc(g_gs, static_cast<int>(g_runCount), static_cast<int>(g_runCount * 16), GIF_AD));
+    *out++ = GIF_TAG(g_runCount, 1, 0, 0, 1, 2);
+    *out++ = RegXyz | (RegXyz << 4);
+    std::memcpy(out, g_runs, g_runCount * 16);
+    g_queued += g_runCount * 16 + 32;
+    g_runCount = 0;
+    if (g_queued > 768 * 1024) {
+        gsKit_queue_exec(g_gs);
+        g_queued = 0;
+    }
+}
+
+// The pixels [x0, x1) of row y at one Z.
+void Run(int x0, int x1, int y, std::uint16_t z) {
+    if (g_runCount == 1024) SendRuns();
+    const auto corner = [z](int x, int row) {
+        return std::uint64_t{static_cast<std::uint32_t>(x * 16 - 8 + g_gs->OffsetX) & 0xFFFF} |
+               (std::uint64_t{static_cast<std::uint32_t>(row * 16 - 8 + g_gs->OffsetY) & 0xFFFF} << 16) |
+               (static_cast<std::uint64_t>(z) << 32);
+    };
+    g_runs[g_runCount * 2] = corner(x0, y);
+    g_runs[g_runCount * 2 + 1] = corner(x1, y + 1);
+    g_runCount++;
+}
+
+struct Area {
+    int x0, y0, x1, y1;
+};
+
+// The screen rectangles the waiting avatars cover: one for each draw, those that overlap joined, so no two share a
+// pixel. One rectangle round them all would take in everything between two Sims who stand apart.
+void AvatarAreas(std::vector<Area>& areas) {
+    areas.clear();
+    for (const auto& item : g_deferred) {
+        const auto [minX, minY, maxX, maxY] = item.Box;
+        Area a{std::max(static_cast<int>(std::floor(minX)), 0), std::max(static_cast<int>(std::floor(minY)), 0),
+               std::min(static_cast<int>(std::ceil(maxX)), g_gs->Width),
+               std::min(static_cast<int>(std::ceil(maxY)), g_gs->Height)};
+        if (a.x1 <= a.x0 || a.y1 <= a.y0) continue;
+        for (std::size_t i = 0; i < areas.size();) {
+            const Area& b = areas[i];
+            if (a.x0 >= b.x1 || b.x0 >= a.x1 || a.y0 >= b.y1 || b.y0 >= a.y1) {
+                i++;
+                continue;
+            }
+            a = {std::min(a.x0, b.x0), std::min(a.y0, b.y0), std::max(a.x1, b.x1), std::max(a.y1, b.y1)};
+            areas.erase(areas.begin() + static_cast<std::ptrdiff_t>(i));
+            i = 0;  // grown, it may reach one already passed
+        }
+        areas.push_back(a);
+    }
+}
+
 // The depth sprites' depth where the waiting avatars are.
 void WriteSpriteDepths() {
-    float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
-    for (const auto& item : g_deferred)
-        for (const auto& v : item.Vertices) {
-            minX = std::min(minX, v.X);
-            maxX = std::max(maxX, v.X);
-            minY = std::min(minY, v.Y);
-            maxY = std::max(maxY, v.Y);
-        }
+    static std::vector<Area> areas;
+    AvatarAreas(areas);
     bool applied = false;
     std::vector<int> columns, depthColumns;
     for (const auto& sprite : g_depthSprites) {
@@ -442,56 +508,56 @@ void WriteSpriteDepths() {
         const auto& mask = sprite.Depth->Mask;
         const int dw = sprite.Depth->Width, dh = sprite.Depth->Height;
         if (!color || mask.empty() || q.Rect.Z <= 0 || q.Rect.W <= 0) continue;
-        const int x0 = std::max({static_cast<int>(std::floor(q.Rect.X)), static_cast<int>(std::floor(minX)), 0});
-        const int y0 = std::max({static_cast<int>(std::floor(q.Rect.Y)), static_cast<int>(std::floor(minY)), 0});
-        const int x1 = std::min({static_cast<int>(std::ceil(q.Rect.X + q.Rect.Z)), static_cast<int>(std::ceil(maxX)), g_gs->Width});
-        const int y1 = std::min({static_cast<int>(std::ceil(q.Rect.Y + q.Rect.W)), static_cast<int>(std::ceil(maxY)), g_gs->Height});
-        if (x1 <= x0 || y1 <= y0) continue;
-        bool opaque[256] = {};
-        for (int i = 0; i < (color->Narrow ? 16 : 256); i++)
-            opaque[i] = (color->Clut[color->Narrow ? i : Swizzled(i)] >> 24) >= 126;
+        const Area whole{static_cast<int>(std::floor(q.Rect.X)), static_cast<int>(std::floor(q.Rect.Y)),
+                         static_cast<int>(std::ceil(q.Rect.X + q.Rect.Z)), static_cast<int>(std::ceil(q.Rect.Y + q.Rect.W))};
         const bool flip = q.CanvasPadding.Z > 0.0f;
-        columns.clear();
-        depthColumns.clear();
-        for (int x = x0; x < x1; x++) {
-            float u = (static_cast<float>(x) + 0.5f - q.Rect.X) / q.Rect.Z;
-            if (flip) u = 1.0f - u;
-            columns.push_back(std::clamp(static_cast<int>(u * static_cast<float>(color->Width)), 0, color->Width - 1));
-            depthColumns.push_back(std::clamp(static_cast<int>(u * static_cast<float>(dw)), 0, dw - 1));
-        }
-        const float near = q.DepthInterval.X, step = (q.DepthInterval.Y - near) / 254.0f;
-        if (!applied) {
-            Apply({ZTest::Only, false, false, true});
-            applied = true;
-        }
-        for (int y = y0; y < y1; y++) {
-            const float v = (static_cast<float>(y) + 0.5f - q.Rect.Y) / q.Rect.W;
-            const int cy = std::clamp(static_cast<int>(v * static_cast<float>(color->Height)), 0, color->Height - 1);
-            const int dy = std::clamp(static_cast<int>(v * static_cast<float>(dh)), 0, dh - 1);
-            const auto* depths = &mask[static_cast<std::size_t>(dy) * dw];
-            int start = -1, level = 0;
-            const auto finish = [&](int end) {
-                if (start < 0) return;
-                const float z = near + step * static_cast<float>(level);
-                Point({static_cast<float>(start), static_cast<float>(y), z, 0, 0, {}}, false, 0, 0);
-                Point({static_cast<float>(end), static_cast<float>(y + 1), z, 0, 0, {}}, false, 0, 0);
-                start = -1;
-            };
-            for (int x = x0; x < x1; x++) {
-                if (!opaque[IndexAt(*color, columns[x - x0], cy)]) {
-                    finish(x);
-                    continue;
+        bool opaque[256];
+        std::uint16_t z[128];  // by level: the depth map's value halved
+        bool met = false;
+        for (const Area& box : areas) {
+            const int x0 = std::max(whole.x0, box.x0), y0 = std::max(whole.y0, box.y0);
+            const int x1 = std::min(whole.x1, box.x1), y1 = std::min(whole.y1, box.y1);
+            if (x1 <= x0 || y1 <= y0) continue;
+            if (!met) {
+                met = true;
+                for (int i = 0; i < (color->Narrow ? 16 : 256); i++)
+                    opaque[i] = (color->Clut[color->Narrow ? i : Swizzled(i)] >> 24) >= 126;
+                const float near = q.DepthInterval.X, step = (q.DepthInterval.Y - near) / 254.0f;
+                for (int l = 0; l < 128; l++)
+                    z[l] = static_cast<std::uint16_t>(
+                        std::clamp(1.0f - (near + step * static_cast<float>(l * 2)), 0.0f, 1.0f) * 65535.0f);
+                if (!applied) {
+                    Apply({ZTest::Only, false, false, true});
+                    applied = true;
                 }
-                const int here = depths[depthColumns[x - x0]] & ~1;
-                if (start >= 0 && here != level) finish(x);
-                if (start < 0) {
+            }
+            columns.clear();
+            depthColumns.clear();
+            for (int x = x0; x < x1; x++) {
+                float u = (static_cast<float>(x) + 0.5f - q.Rect.X) / q.Rect.Z;
+                if (flip) u = 1.0f - u;
+                columns.push_back(std::clamp(static_cast<int>(u * static_cast<float>(color->Width)), 0, color->Width - 1));
+                depthColumns.push_back(std::clamp(static_cast<int>(u * static_cast<float>(dw)), 0, dw - 1));
+            }
+            for (int y = y0; y < y1; y++) {
+                const float v = (static_cast<float>(y) + 0.5f - q.Rect.Y) / q.Rect.W;
+                const int cy = std::clamp(static_cast<int>(v * static_cast<float>(color->Height)), 0, color->Height - 1);
+                const int dy = std::clamp(static_cast<int>(v * static_cast<float>(dh)), 0, dh - 1);
+                const auto* depths = &mask[static_cast<std::size_t>(dy) * dw];
+                int start = x0, level = -1;  // of the run at hand; -1: clear
+                for (int x = x0; x < x1; x++) {
+                    const int here =
+                        opaque[IndexAt(*color, columns[x - x0], cy)] ? depths[depthColumns[x - x0]] >> 1 : -1;
+                    if (here == level) continue;
+                    if (level >= 0) Run(start, x, y, z[level]);
                     start = x;
                     level = here;
                 }
+                if (level >= 0) Run(start, x1, y, z[level]);
             }
-            finish(x1);
         }
     }
+    SendRuns();
 }
 
 // All three corners past the same edge of the screen.
@@ -519,7 +585,19 @@ void FlushDeferred() {
         float su = 1, sv = 1;
         Select(*texture, item.Sampler ? item.Sampler->Linear : true, item.Sampler && item.Sampler->Repeat, su, sv);
         Apply({ZTest::TestWrite, true, true, false});
-        Triangles(item.Vertices, true, su, sv);
+        if (item.Vu.Count) {
+            // VU1 reaches the GS by its own path: the state and the depths queued here have to be there first.
+            Send();
+            gsKit_queue_exec(g_gs);
+            dmaKit_wait_fast();
+            g_queued = 0;
+            item.Vu.TextureScale[0] = su;
+            item.Vu.TextureScale[1] = sv;
+            ps2::vu1::Submit(item.Vu);
+            g_stats.Triangles += item.Vu.Count / 3;
+        } else {
+            Triangles(item.Vertices, true, su, sv);
+        }
         g_stats.DrawCalls++;
     }
     g_deferred.clear();
@@ -699,7 +777,9 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
         case Program::SpriteDepth:
         case Program::SurfaceInfoSprite: {
             if (pipeline->Depth == DepthMode::MeshEdge || !texture) return;
-            if (program == Program::SpriteDepth && g_pass.Texture2)
+            // The soft edge pass (its interval's cutoff is negative) draws the same sprites again: their depth is
+            // listed already.
+            if (program == Program::SpriteDepth && g_pass.Texture2 && q.DepthInterval.Z >= 0)
                 g_depthSprites.push_back({q, g_pass.Texture->GLName, g_pass.Texture2});
             const Rgba color = program == Program::Ghost
                                    ? Rgba{255, 255, 255, Byte(q.CanvasPadding.W)}
@@ -802,6 +882,37 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             const auto base = std::bit_cast<std::uint32_t>(q.DepthInterval.X);
             const float yaw = q.DepthInterval.Y;
             const Rgba color{Byte(Gamma(q.Tint.X)), Byte(Gamma(q.Tint.Y)), Byte(Gamma(q.Tint.Z)), Byte(q.Tint.W)};
+            // Sims standing as posed go to VU1, which reads the buffer itself (by DMA, so it has to be on a quadword).
+            if (program == Program::Avatar && pipeline->Depth == DepthMode::Mesh && yaw == 0.0f && texture &&
+                base < available) {
+                const Avatar* first = vertices + base;
+                const int count = static_cast<int>(std::min<std::size_t>(vertexCount, available - base) / 3 * 3);
+                if (count && reinterpret_cast<std::uintptr_t>(first) % 16 == 0) {
+                    Deferred item{{}, g_pass.Texture->GLName, g_pass.Sampler, {}};
+                    for (int i = 0; i < count; i++)
+                        item.Cover(q.Rect.X + first[i].Position[0] * q.Rect.Z, q.Rect.Y + first[i].Position[1] * q.Rect.W);
+                    auto& vu = item.Vu;
+                    vu.Vertices = first;
+                    vu.Count = count;
+                    // As Point() does it: sixteenths, half a pixel back (and a half to round), depth reversed.
+                    vu.Scale[0] = q.Rect.Z * 16.0f;
+                    vu.Scale[1] = q.Rect.W * 16.0f;
+                    vu.Scale[2] = -65535.0f;
+                    vu.Offset[0] = (q.Rect.X - 0.5f) * 16.0f + static_cast<float>(g_gs->OffsetX) + 0.5f;
+                    vu.Offset[1] = (q.Rect.Y - 0.5f) * 16.0f + static_cast<float>(g_gs->OffsetY) + 0.5f;
+                    vu.Offset[2] = 65535.0f;
+                    for (int c = 0; c < 3; c++)
+                        vu.Colour[c] = (static_cast<std::uint32_t>((&color.R)[c]) * 128 + 127) / 255;
+                    vu.Colour[3] = (color.A * 128u + 127) / 255;
+                    const float half[2] = {static_cast<float>(g_gs->Width) / 2, static_cast<float>(g_gs->Height) / 2};
+                    vu.Centre[0] = static_cast<float>(g_gs->OffsetX) + half[0] * 16.0f;
+                    vu.Centre[1] = static_cast<float>(g_gs->OffsetY) + half[1] * 16.0f;
+                    vu.HalfExtent[0] = (half[0] + 700.0f) * 16.0f;
+                    vu.HalfExtent[1] = (half[1] + 700.0f) * 16.0f;
+                    g_deferred.push_back(std::move(item));
+                    break;
+                }
+            }
             const float cosine = std::cos(yaw), sine = std::sin(yaw);
             g_vertices.clear();
             for (Uint32 i = 0; i < vertexCount && base + i < available; i++) {
@@ -824,7 +935,9 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             }
             if (!texture || g_vertices.empty()) return;
             if (program == Program::Avatar && pipeline->Depth == DepthMode::Mesh) {
-                g_deferred.push_back({g_vertices, g_pass.Texture->GLName, g_pass.Sampler});
+                Deferred item{g_vertices, g_pass.Texture->GLName, g_pass.Sampler, {}};
+                for (const auto& v : g_vertices) item.Cover(v.X, v.Y);
+                g_deferred.push_back(std::move(item));
                 return;
             }
             const ZTest z = pipeline->Depth == DepthMode::Mesh   ? ZTest::TestWrite
@@ -880,6 +993,8 @@ GSGLOBAL* InitScreen() {
     using namespace SimsSDL::GL1;
     dmaKit_init(D_CTRL_RELE_OFF, D_CTRL_MFD_OFF, D_CTRL_STS_UNSPEC, D_CTRL_STD_OFF, D_CTRL_RCYC_8, 1 << DMA_CHANNEL_GIF);
     dmaKit_chan_init(DMA_CHANNEL_GIF);
+    dmaKit_chan_init(DMA_CHANNEL_VIF1);
+    ps2::vu1::Init();
     g_gs = gsKit_init_global_custom(1024 * 1024, 64 * 1024);
     g_gs->Mode = GS_MODE_NTSC;
     g_gs->Interlace = GS_INTERLACED;
@@ -932,6 +1047,76 @@ void Present() {
     g_gs->ActiveBuffer ^= 1;
     gsKit_setactive(g_gs);
     gsKit_TexManager_nextFrame(g_gs);
+}
+
+namespace {
+
+std::uint64_t g_busySince = 0, g_busyShown = 0;
+bool g_busy = false, g_busyShowing = false;
+unsigned g_busyStep = 0;
+
+void DrawBusy() {
+    using namespace SimsSDL::GL1;
+    // Five by seven, a bit to the pixel, the left one highest.
+    static constexpr std::uint8_t Letters[7][7] = {
+        {16, 16, 16, 16, 16, 16, 31},  // L
+        {14, 17, 17, 17, 17, 17, 14},  // O
+        {14, 17, 17, 31, 17, 17, 17},  // A
+        {30, 17, 17, 17, 17, 17, 30},  // D
+        {14, 4, 4, 4, 4, 4, 14},       // I
+        {17, 25, 21, 19, 17, 17, 17},  // N
+        {14, 17, 16, 23, 17, 17, 15},  // G
+    };
+    constexpr float Pixel = 4, Width = 10 * 6 * Pixel, Height = 7 * Pixel;
+    const float left = (static_cast<float>(g_gs->Width) - Width) / 2, top = (static_cast<float>(g_gs->Height) - Height) / 2;
+    SetScissorRegister(0, 0, g_gs->Width, g_gs->Height);
+    Apply({ZTest::Off, false, false, true});
+    const auto box = [](float x, float y, float w, float h, Rgba color) {
+        Rectangle(x, y, w, h, 0, 0, 0, 0, false, 0.0f, color, false, 0, 0);
+    };
+    box(left - 24, top - 20, Width + 48, Height + 40, {20, 24, 80, 255});
+    const int dots = static_cast<int>(g_busyStep++ % 4);
+    for (int c = 0; c < 7 + dots; c++) {
+        const float x = left + static_cast<float>(c) * 6 * Pixel;
+        if (c >= 7) {
+            box(x, top + 6 * Pixel, Pixel, Pixel, {255, 255, 255, 255});
+            continue;
+        }
+        for (int row = 0; row < 7; row++)
+            for (int bit = 0; bit < 5; bit++)
+                if (Letters[c][row] & (16 >> bit))
+                    box(x + static_cast<float>(bit) * Pixel, top + static_cast<float>(row) * Pixel, Pixel, Pixel,
+                        {255, 255, 255, 255});
+    }
+}
+
+}  // namespace
+
+void ShowBusy() {
+    DrawBusy();
+    Present();
+    g_busyShown = SDL_GetTicks();
+}
+
+void BusyBegin() {
+    g_busySince = SDL_GetTicks();
+    g_busy = true;
+}
+
+// Any thread may be the one at work (the lot is loaded on one of its own, while the main thread waits for it); the
+// drawing thread itself draws nothing until BusyEnd, which lets a box being shown finish first.
+void BusyPulse() {
+    if (!g_busy || g_busyShowing) return;
+    const std::uint64_t now = SDL_GetTicks();
+    if (now - g_busySince < 500 || now - g_busyShown < 300) return;
+    g_busyShowing = true;
+    ShowBusy();
+    g_busyShowing = false;
+}
+
+void BusyEnd() {
+    g_busy = false;
+    while (g_busyShowing) DelayThread(1000);
 }
 
 }  // namespace ps2

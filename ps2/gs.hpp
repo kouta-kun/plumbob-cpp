@@ -12,4 +12,12 @@ void DrawCursor(float x, float y);
 // Sends the frame, waits for the vertical blank and shows it. Other threads run while it waits.
 void Present();
 
+// A "loading" box for frames that take long. Between BusyBegin and BusyEnd (no drawing in between), BusyPulse, called
+// wherever the work passes often (file reads), shows it once the work has gone on a while, and keeps its dots moving.
+// Any thread may call it, while the drawing thread waits or works without drawing. ShowBusy shows it at once.
+void BusyBegin();
+void BusyPulse();
+void BusyEnd();
+void ShowBusy();
+
 }  // namespace ps2

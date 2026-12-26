@@ -2,6 +2,7 @@
 // to make from two threads, so each takes one lock. And paths starting "pak:" are served from the disc's archives:
 // ps2/make_iso.py writes them and the index, FILES.IDX. Writes under "pak:" go to memory and are lost at power off.
 // fileio.h refuses to be included in a program that has newlib, so the calls are declared by the names libcglue uses.
+#include "ps2/gs.hpp"
 #include <malloc.h>
 
 #include <algorithm>
@@ -256,6 +257,7 @@ bool MountDisc() {
 extern "C" {
 
 int __wrap_fioOpen(const char* name, int mode) {
+    ps2::BusyPulse();
     const std::lock_guard guard(Lock());
     return OnDisc(name) ? OpenFile(name, mode) : __real_fioOpen(name, mode);
 }
@@ -267,6 +269,7 @@ int __wrap_fioClose(int fd) {
 }
 
 int __wrap_fioRead(int fd, void* buffer, int size) {
+    ps2::BusyPulse();
     const std::lock_guard guard(Lock());
     if (fd < FirstHandle) return __real_fioRead(fd, buffer, size);
     Open* open = Handle(fd);
@@ -282,8 +285,9 @@ int __wrap_fioRead(int fd, void* buffer, int size) {
 }
 
 int __wrap_fioWrite(int fd, const void* buffer, int size) {
-    const std::lock_guard guard(Lock());
+    // The log and host files need none of ours, and a thread printing must not wait out another's reads.
     if (fd < FirstHandle) return __real_fioWrite(fd, buffer, size);
+    const std::lock_guard guard(Lock());
     Open* open = Handle(fd);
     if (!open || !open->File || open->File->Pak >= 0 || size < 0) return BadFile;
     auto& memory = open->File->Memory;
