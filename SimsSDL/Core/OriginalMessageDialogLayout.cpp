@@ -177,6 +177,7 @@ Result Solve(const Input& input) {
 
     struct Shape {
         double Height, Aspect;
+        SIMS_BY_REFERENCE(Shape)
     };
     const auto evaluate = [&](int span) {
         const int fullW = std::max(40, span);

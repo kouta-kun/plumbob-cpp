@@ -78,6 +78,10 @@ std::string ResourceReader::Latin1(Base::ByteSpan bytes) { return Base::Encoding
 const Base::Encoding& ResourceReader::GetCodePageEncoding(int codepage) { return Base::Encoding::GetEncoding(codepage); }
 
 const Base::Encoding& ResourceReader::EncodingForLanguage(std::uint8_t language) {
+#ifdef SIMS_ENGLISH_ONLY
+    static_cast<void>(language);
+    return GetCodePageEncoding(1252);
+#else
     switch (language) {
         case 12: return GetCodePageEncoding(1255);
         case 13: return GetCodePageEncoding(1251);
@@ -89,6 +93,7 @@ const Base::Encoding& ResourceReader::EncodingForLanguage(std::uint8_t language)
         case 20: return GetCodePageEncoding(949);
         default: return GetCodePageEncoding(1252);
     }
+#endif
 }
 
 std::string ResourceReader::Decode(Base::ByteSpan bytes, std::uint8_t language) {

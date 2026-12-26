@@ -767,6 +767,10 @@ void SimulationServer::Run(std::shared_ptr<LineChannel> input) {
     while (running) {
         // Worlds replaced during the last iteration are no longer on the stack.
         retired_.clear();
+#ifdef _EE
+        // The PS2's threads are not time-sliced: a server that cannot keep up would never let the client draw.
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+#endif
         while (true) {
             if (!pending) pending = input->TryRead();
             if (!pending) break;

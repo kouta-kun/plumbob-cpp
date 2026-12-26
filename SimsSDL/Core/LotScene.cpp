@@ -898,9 +898,13 @@ std::string LotScene::ResourceKey(const std::string& path) {
 }
 
 std::string LotScene::ResolveRealPath(const std::string& path) {
+#ifdef _EE
+    auto result = Base::GetFullPath(path);  // device paths have no links, and std::filesystem would misread them
+#else
     std::error_code error;
     const auto resolved = std::filesystem::weakly_canonical(Base::GetFullPath(path), error);
     auto result = error ? Base::GetFullPath(path) : resolved.string();
+#endif
     while (result.size() > 1 && result.ends_with('/')) result.pop_back();
     return result;
 }
