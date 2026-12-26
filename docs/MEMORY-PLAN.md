@@ -328,6 +328,51 @@ These need a different asset flow, so decide them only once steps 0-7 are done.
 - [ ] 8b. Stream sprites and animations with a fixed-size cache.
 - [ ] 8c. Cross-compile the libraries with the PS2 toolchain (`~/.sdk/ps2`, GCC 15.2) and see what fails to build.
 
+## The 32 MB budget (investigated 2026-12-25)
+
+Measured with `sims_load`, house 5 unless said otherwise. "Running" is after some thousands of simulation ticks;
+every earlier figure in this file is for a freshly loaded lot, which is far lower.
+
+| Measurement | MB |
+|---|---|
+| 64-bit, loaded / running | 46 / 107 |
+| 32-bit, loaded / running | 38 / 88 (PS2 loaded: 38.3 in use, heap peak 42.7) |
+| 32-bit running, only the lot's own objects present (what an object index would give) | 78 |
+| 81 houses, 64-bit: loaded median / max | 43 / 64 |
+| 81 houses, 64-bit: running median / max (house 85; house 48 reaches 144) | 109 / 136 |
+| PS2 program image: -O2 / -Os English-only / -Os -flto | 9.8 / 7.1 / 6.4 (LTO build crashes in a directory scan) |
+
+Running, house 5, lot's objects only, 64-bit live: audio 47.7, scene export 20.8, objects 3.8, animations 3.8,
+lot state 2.9, FAR indexes 2.6, search tables 1.5, other 1.6.
+
+### Plan and estimated result (32-bit; the targets are estimates)
+
+| Item | Now | Target | How |
+|---|---|---|---|
+| Audio index | about 40 | 1.5 | the parsed HOT/HIT tables (about 2-3 MB of text) as packed sorted arrays, or an index built offline and read per event |
+| Scene export | about 17 | 8 | drop the decoded source cache, no second copies of terrain/meshes/overhead map, 8-bit sprites |
+| Animation, FAR and search indexes | 6.7 | 1 | prebuilt hash-only tables |
+| Objects | 3.2 | 2.5 | object index, loading only what is in use |
+| Lot state and other | 4 | 4 | |
+| Allocator slack | | 2 | |
+| **Engine heap** | **78** | **about 19** | |
+
+Program 7.1 + renderer and UI code about 1.5 (the PS2 client image is 1.6 MB above the headless one) + renderer
+buffers and UI art about 3 (not measured) + engine heap 19 = **about 31 of 32 MB** for an average lot.
+
+So: no feature has to be cut to get a typical house close to 32 MB on paper, but there is no margin, and the
+biggest lots (30 MB more than house 5 today, 64-bit, not broken down) are not expected to fit without limits.
+The load-time peak (about 11 MB above the loaded figure on PS2) has to come down too.
+
+Cuts the user accepted (2026-12-25): far zoom, downloaded/custom content, the decorative plants drawn around the
+lot, a limit on Sims per lot, and base game only. A limit on objects per lot only if it has to be.
+
+Done since: far-zoom art and the surrounding plants are no longer exported by the client and loader (house 5 load,
+64-bit: 45.1 to 43.7 MB), and the sound tables store each string and record once (index plus VM, 64-bit: 61.4 to
+11.9 MB). The other cuts are not implemented.
+
+Do not use heaptrack on long runs of this: `heaptrack_interpret` exhausted the machine's memory.
+
 ## Estimates (not measured)
 
 | After | Live heap with a lot loaded | Load peak |

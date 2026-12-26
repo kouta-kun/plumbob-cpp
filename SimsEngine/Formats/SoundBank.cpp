@@ -375,11 +375,11 @@ void OrderByIgnoreCase(std::vector<std::string>& items) {
 
 // .Where(predicate).OrderBy(p => p.Symbol, OrdinalIgnoreCase)
 template <typename Predicate>
-std::vector<const SoundBank::PatchInfo*> OrderedBySymbol(const std::vector<SoundBank::PatchInfo>& patches,
+std::vector<const SoundBank::PatchInfo*> OrderedBySymbol(const std::vector<const SoundBank::PatchInfo*>& patches,
                                                          Predicate predicate) {
     std::vector<const SoundBank::PatchInfo*> result;
-    for (const auto& p : patches)
-        if (predicate(p)) result.push_back(&p);
+    for (const auto* p : patches)
+        if (predicate(*p)) result.push_back(p);
     std::stable_sort(result.begin(), result.end(), [](const auto* a, const auto* b) {
         return CompareOrdinalIgnoreCase(a->Symbol, b->Symbol) < 0;
     });
@@ -420,6 +420,16 @@ std::unique_lock<std::recursive_mutex> SoundBank::LockIndexed() {
             auto hotFiles = IndexFarArchivesAndDiskFiles(*gameDirectory_);
             IndexHotFiles(hotFiles);
             IndexMusic(*gameDirectory_);
+            farEntries_.Finish();
+            eventMappings_.Finish();
+            fullEventMappings_.Finish();
+            patches_.Finish();
+            patchesBySymbol_.Finish();
+            allPatches_.shrink_to_fit();
+            for (const auto& module : ownedModules_) {
+                module->Patches().Finish();
+                module->PatchesBySymbol().Finish();
+            }
         }
     }
     return lock;
@@ -467,27 +477,31 @@ std::vector<std::string> SoundBank::IndexFarArchivesAndDiskFiles(const std::stri
         try {
             const auto archive = FarArchive::Open(farPath);
             archives_.push_back(archive);
+            const auto index = static_cast<std::uint16_t>(archives_.size() - 1);
             for (const auto& entry : archive->Entries()) {
-                const auto norm = TrimStart(Replace(std::string(entry.Name), '\\', '/'), '/');
-                farEntries_.insert_or_assign(norm, FarAsset{archive, entry});
+                // Every name below is a suffix of this one.
+                const auto norm = strings_.Add(TrimStart(Replace(std::string(entry.Name), '\\', '/'), '/'));
+                const FarRef added{index, false, &entry};
+                farEntries_.Add(norm, FarRef{index, true, &entry});
 
-                const auto fileName = GetFileName(norm);
-                farEntries_.try_emplace(fileName, FarAsset{archive, entry});
+                auto slash = norm.size();
+                while (slash > 0 && !IsSeparator(norm[slash - 1])) slash--;
+                farEntries_.Add(norm.substr(slash), added);
 
                 for (const char* prefix : StrippedArchivePrefixes) {
                     if (StartsWithIgnoreCase(norm, prefix)) {
                         const auto stripped = norm.substr(std::string_view(prefix).size());
-                        farEntries_.try_emplace(stripped, FarAsset{archive, entry});
+                        farEntries_.Add(stripped, added);
                     }
                 }
 
                 if (StartsWithIgnoreCase(norm, "downloads/")) {
                     const auto afterDownloads = norm.substr(std::string_view("downloads/").size());
-                    farEntries_.try_emplace(afterDownloads, FarAsset{archive, entry});
+                    farEntries_.Add(afterDownloads, added);
                     const auto slashIdx = afterDownloads.find('/');
                     if (slashIdx != std::string::npos && slashIdx + 1 < afterDownloads.size()) {
                         const auto afterSubfolder = afterDownloads.substr(slashIdx + 1);
-                        farEntries_.try_emplace(afterSubfolder, FarAsset{archive, entry});
+                        farEntries_.Add(afterSubfolder, added);
                     }
                 }
             }
@@ -552,18 +566,13 @@ void SoundBank::IndexHotFiles(std::vector<std::string>& hotFiles) {
         for (const auto& [tid, trk] : mod->Tracks()) snapshot.emplace_back(tid, trk);
         for (const auto& [tid, trk] : snapshot) {
             if (trk.EntryOffset.has_value() || trk.Tkd.empty()) continue;
-            const auto rawSub = TrimStart(trk.Tkd, '@');
+            const auto rawSub = TrimStart(std::string(trk.Tkd), '@');
             const auto subName = StartsWithIgnoreCase(rawSub, "tkd_") ? rawSub.substr(4) : rawSub;
             if (const auto* resolved = FindOrNull(globalTkdSubroutines, subName)) {
                 HotTrackDef updated = trk;
                 updated.EntryOffset = resolved->Offset;
                 updated.CodeBank = resolved->Bank;
                 mod->Tracks().Set(tid, updated);
-                // The C#'s ReferenceEquals: records of different modules differ in Bank, so equality is enough.
-                const auto* existing = hotTracks_.Find(tid);
-                if (existing != nullptr && *existing == trk) {
-                    hotTracks_.Set(tid, updated);
-                }
             }
         }
     }
@@ -630,6 +639,7 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
         ownedModules_.push_back(std::make_unique<HitBankModule>(GetFileNameWithoutExtension(hotFilePath),
                                                                 hitBytes.value_or(Base::Bytes{})));
         HitBankModule* module = ownedModules_.back().get();
+        bank->Module = module;
         IgnoreCaseMap<int> equates{
             {"kSndobPlay", 1},
             {"kSndobStop", 2},
@@ -689,9 +699,8 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
         };
         const auto mapEvent = [&](const std::string& evName, HitEventAction action, std::optional<int> trackId,
                                   std::optional<int> musicMode) {
-            const HitEventMapping mapping{evName, action, trackId, musicMode, module};
-            module->EventMappings().Set(evName, mapping);
-            fullEventMappings_.insert_or_assign(evName, mapping);
+            const auto name = strings_.Add(evName);
+            fullEventMappings_.Add(name, HitEventMapping{name, action, trackId, musicMode, module});
         };
 
         for (const auto& rawLine : lines) {
@@ -725,11 +734,11 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
                 const auto second = valParts.size() > 1 ? TryParseInt(Trimmed(valParts[1])) : std::nullopt;
 
                 if ((EqualsOrdinalIgnoreCase(action, "kSetMusicMode") || actionCode == 36) && second) {
-                    eventMappings_.insert_or_assign(evName, EventMapping{std::nullopt, second, bank});
+                    eventMappings_.Add(strings_.Add(evName), EventMapping{std::nullopt, second, bank});
                     mapEvent(evName, HitEventAction::SetMusicMode, std::nullopt, second);
                 } else if (EqualsOrdinalIgnoreCase(action, "kPlayPiano") || actionCode == 43) {
                     const int pianoTrk = second && *second > 0 ? *second : 1906;
-                    eventMappings_.insert_or_assign(evName, EventMapping{pianoTrk, std::nullopt, bank});
+                    eventMappings_.Add(strings_.Add(evName), EventMapping{pianoTrk, std::nullopt, bank});
                     mapEvent(evName, HitEventAction::PlayPiano, pianoTrk, std::nullopt);
                 } else if (EqualsOrdinalIgnoreCase(action, "kSndobCancelNote") ||
                            (valParts.size() == 1 && actionCode == 19)) {
@@ -743,7 +752,7 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
                            (valParts.size() == 1 && actionCode == 31)) {
                     mapEvent(evName, HitEventAction::TurnOffTv, std::nullopt, std::nullopt);
                 } else if (second) {
-                    eventMappings_.insert_or_assign(evName, EventMapping{second, std::nullopt, bank});
+                    eventMappings_.Add(strings_.Add(evName), EventMapping{second, std::nullopt, bank});
                     const auto evAction = actionCode == 2     ? HitEventAction::SndobStop
                                           : actionCode == 3   ? HitEventAction::SndobKill
                                           : actionCode == 30  ? HitEventAction::TurnOnTv
@@ -751,7 +760,7 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
                                                               : HitEventAction::SndobPlay;
                     mapEvent(evName, evAction, second, std::nullopt);
                 } else if (const auto directTrkId = TryParseInt(action)) {
-                    eventMappings_.insert_or_assign(evName, EventMapping{directTrkId, std::nullopt, bank});
+                    eventMappings_.Add(strings_.Add(evName), EventMapping{directTrkId, std::nullopt, bank});
                     mapEvent(evName, HitEventAction::SndobPlay, directTrkId, std::nullopt);
                 }
             } else if (section == "track" && hasEquals) {
@@ -813,18 +822,14 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
                         const bool is3d = boolCol(4);
                         const bool isHeadRelative = boolCol(5);
 
-                        const PatchInfo patch{*patchId, sym, path, isLoop};
-                        bank->Patches.insert_or_assign(*patchId, patch);
-                        bank->PatchesBySymbol.insert_or_assign(sym, patch);
-                        patches_.insert_or_assign(*patchId, patch);
-                        patchesBySymbol_.insert_or_assign(sym, patch);
+                        patchArena_.push_back(HotPatchDef{*patchId, strings_.Add(sym), strings_.Add(path), isLoop, isStreamed,
+                                                          preload, is3d, isHeadRelative});
+                        const HotPatchDef* patch = &patchArena_.back();
+                        patches_.Link(*patchId, patch);
+                        patchesBySymbol_.Add(patch->Symbol, patch);
                         allPatches_.push_back(patch);
-
-                        const HotPatchDef hotPatch{*patchId, sym, path, isLoop, isStreamed, preload, is3d,
-                                                   isHeadRelative};
-                        module->Patches().Set(*patchId, hotPatch);
-                        module->PatchesBySymbol().Set(sym, hotPatch);
-                        hotPatches_.Set(*patchId, hotPatch);
+                        module->Patches().Link(*patchId, patch);
+                        module->PatchesBySymbol().Add(patch->Symbol, patch);
                     }
                 }
             } else if (section == "globalhitlist" && hasEquals) {
@@ -847,7 +852,6 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
                         }
                     }
                     if (list.size() > 0) {
-                        bank->HitLists.insert_or_assign(*hitId, list);
                         hitLists_.insert_or_assign(*hitId, list);
                         module->GlobalHitLists().Set(*hitId, list);
                     }
@@ -891,10 +895,10 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
             if (!pending.PatchRaw.empty()) {
                 if (!TryParseIntOrHex(pending.PatchRaw, patchId)) {
                     const auto pSym = TrimStart(pending.PatchRaw, '@');
-                    if (const auto* bp = FindOrNull(bank->PatchesBySymbol, pSym))
-                        patchId = bp->PatchId;
-                    else if (const auto* gp = FindOrNull(patchesBySymbol_, pSym))
-                        patchId = gp->PatchId;
+                    if (const auto* bp = module->PatchesBySymbol().Find(pSym))
+                        patchId = (*bp)->PatchId;
+                    else if (const auto* gp = patchesBySymbol_.Find(pSym))
+                        patchId = (*gp)->PatchId;
                 }
             }
 
@@ -930,29 +934,32 @@ void SoundBank::ParseHotFile(const std::string& hotFilePath,
                 }
             }
 
-            const TrackInfo trackInfo{pending.TrackId, pending.Symbol, pending.Group,
-                                      patchId,         pending.Tkd,    isLooped,
-                                      reg5,            reg6,           reg7,
+            const auto symbol = strings_.Add(pending.Symbol);
+            const auto group = strings_.Add(pending.Group);  // three values only, but not worth a case
+            const auto tkd = strings_.Add(pending.Tkd);
+            const TrackInfo trackInfo{pending.TrackId, symbol, group,
+                                      patchId,         tkd,    isLooped,
+                                      reg5,            reg6,   reg7,
                                       pending.IsPositionalObjectTrack, loopPatchId, killedTrackId,
                                       bank};
-            bank->Tracks.insert_or_assign(pending.TrackId, trackInfo);
-            tracks_.Set(pending.TrackId, trackInfo);
+            const auto stored = bank->Tracks.insert_or_assign(pending.TrackId, trackInfo).first;
+            tracks_.Set(pending.TrackId, &stored->second);
 
             const HotTrackDef hotTrack{
                 pending.TrackId,
-                pending.Symbol,
-                pending.Group,
+                symbol,
+                group,
                 pending.InitialVol,
                 pending.DuckPriority,
                 pending.Spl,
                 patchId,
-                pending.Tkd,
+                tkd,
                 resolvedOffset,
                 isLooped,
                 pending.IsPositionalObjectTrack,
                 module};
             module->Tracks().Set(pending.TrackId, hotTrack);
-            hotTracks_.Set(pending.TrackId, hotTrack);
+            hotTracks_.Set(pending.TrackId, module);
         }
         hitBankModules_.push_back(module);
     } catch (...) {
@@ -1012,11 +1019,9 @@ void SoundBank::IndexMusic(const std::string& gameDirectory) {
                         const auto relPath = Replace(GetRelativePath(gameDirectory, filePath), '\\', '/');
                         const auto sym = "RadioStationAutoPatch_" + GetFileNameWithoutExtension(filePath) + "_" +
                                          std::to_string(pid);
-                        const HotPatchDef hotPatch{pid, sym, relPath, false};
-                        hotPatches_.Set(pid, hotPatch);
-                        const PatchInfo patchInfo{pid, sym, relPath, false};
-                        patches_.insert_or_assign(pid, patchInfo);
-                        patchesBySymbol_.insert_or_assign(sym, patchInfo);
+                        patchArena_.push_back(HotPatchDef{pid, strings_.Add(sym), strings_.Add(relPath), false});
+                        patches_.Link(pid, &patchArena_.back());
+                        patchesBySymbol_.Add(patchArena_.back().Symbol, &patchArena_.back());
                         subPatchIds.push_back(pid);
                     }
                     const int subListId = nextAutoPatchId_++;
@@ -1197,16 +1202,17 @@ SoundBank::HitSubroutineInfo SoundBank::AnalyzeHitSubroutine(Base::ByteSpan hit,
 
 const SoundBank::TrackInfo* SoundBank::ResolveMappedTrack(const std::string& name) const {
     const TrackInfo* track = nullptr;
-    const auto* mapping = FindOrNull(eventMappings_, name);
+    const auto* mapping = eventMappings_.Find(name);
     if (mapping != nullptr && mapping->TrackId) {
         const int trkId = *mapping->TrackId;
         if (mapping->Bank != nullptr) track = FindOrNull(std::as_const(mapping->Bank->Tracks), trkId);
-        if (track == nullptr) track = tracks_.Find(trkId);
+        if (track == nullptr)
+            if (const auto* global = tracks_.Find(trkId)) track = *global;
     }
     if (track == nullptr) {
         for (const auto& [id, t] : tracks_) {
-            if (EqualsOrdinalIgnoreCase(t.Symbol, name)) {
-                track = &t;
+            if (EqualsOrdinalIgnoreCase(t->Symbol, name)) {
+                track = t;
                 break;
             }
         }
@@ -1216,16 +1222,16 @@ const SoundBank::TrackInfo* SoundBank::ResolveMappedTrack(const std::string& nam
 
 const SoundBank::PatchInfo* SoundBank::GetPatchForTrack(const TrackInfo* track, int patchId) const {
     if (track != nullptr && track->Bank != nullptr) {
-        if (const auto* bankPatch = FindOrNull(std::as_const(track->Bank->Patches), patchId)) return bankPatch;
+        if (const auto* bankPatch = track->Bank->Module->Patches().Find(patchId)) return bankPatch;
     }
-    return FindOrNull(patches_, patchId);
+    return patches_.Find(patchId);
 }
 
 bool SoundBank::TryGetHitListForTrack(const TrackInfo* track, int hitListId,
                                       const std::vector<int>*& listIds) const {
     listIds = nullptr;
     if (track != nullptr && track->Bank != nullptr)
-        listIds = FindOrNull(std::as_const(track->Bank->HitLists), hitListId);
+        listIds = std::as_const(*track->Bank->Module).GlobalHitLists().Find(hitListId);
     if (listIds == nullptr) listIds = FindOrNull(hitLists_, hitListId);
     return listIds != nullptr;
 }
@@ -1234,16 +1240,22 @@ const SoundBank::TrackInfo* SoundBank::GetSubTrackForTrack(const TrackInfo* trac
     if (track != nullptr && track->Bank != nullptr) {
         if (const auto* bankTrack = FindOrNull(std::as_const(track->Bank->Tracks), subTrackId)) return bankTrack;
     }
-    return tracks_.Find(subTrackId);
+    const auto* global = tracks_.Find(subTrackId);
+    return global == nullptr ? nullptr : *global;
 }
 
 const SoundBank::PatchInfo* SoundBank::GetPatchBySymbolForTrack(const TrackInfo* track,
-                                                                const std::string& symbol) const {
+                                                                std::string_view symbol) const {
     if (track != nullptr && track->Bank != nullptr) {
-        if (const auto* bankPatch = FindOrNull(std::as_const(track->Bank->PatchesBySymbol), symbol))
-            return bankPatch;
+        if (const auto* bankPatch = track->Bank->Module->PatchesBySymbol().Find(symbol)) return *bankPatch;
     }
-    return FindOrNull(patchesBySymbol_, symbol);
+    const auto* global = patchesBySymbol_.Find(symbol);
+    return global == nullptr ? nullptr : *global;
+}
+
+const HotTrackDef* SoundBank::GlobalTrack(int trackId) const {
+    const auto* module = hotTracks_.Find(trackId);
+    return module == nullptr ? nullptr : std::as_const(**module).Tracks().Find(trackId);
 }
 
 int SoundBank::HitInstructionLength(std::uint8_t op) {
@@ -1280,7 +1292,7 @@ std::optional<std::string> SoundBank::GetKilledTrackSymbol(const std::string& na
     if (track != nullptr && track->KilledTrackId) {
         const auto* target = GetSubTrackForTrack(track, *track->KilledTrackId);
         if (target != nullptr && !IsNullOrWhiteSpace(target->Symbol)) {
-            return target->Symbol;
+            return std::string(target->Symbol);
         }
     }
     return std::nullopt;
@@ -1341,14 +1353,14 @@ std::optional<SoundResolution> SoundBank::ResolveVoice(const std::string& name, 
     }
 
     auto candidates = OrderedBySymbol(allPatches_,
-                                      [&](const PatchInfo& p) { return MatchesDemographic(p.Symbol, name, code); });
+                                      [&](const PatchInfo& p) { return MatchesDemographic(std::string(p.Symbol), name, code); });
 
     if (candidates.empty() && code == u'k') {
         candidates = OrderedBySymbol(allPatches_,
-                                     [&](const PatchInfo& p) { return MatchesDemographic(p.Symbol, name, u'f'); });
+                                     [&](const PatchInfo& p) { return MatchesDemographic(std::string(p.Symbol), name, u'f'); });
         if (candidates.empty()) {
             candidates = OrderedBySymbol(
-                allPatches_, [&](const PatchInfo& p) { return MatchesDemographic(p.Symbol, name, u'm'); });
+                allPatches_, [&](const PatchInfo& p) { return MatchesDemographic(std::string(p.Symbol), name, u'm'); });
         }
     }
 
@@ -1450,13 +1462,13 @@ bool SoundBank::MatchesDemographic(const std::string& symbol, const std::string&
 std::unique_ptr<HitVm> SoundBank::CreateVm(std::function<int(int, int)> getSourceDataField,
                                            std::shared_ptr<Random> rng) {
     const auto lock = LockIndexed();
-    return std::make_unique<HitVm>(hitBankModules_, &autoHitLists_, &hotPatches_, std::move(getSourceDataField), std::move(rng));
+    return std::make_unique<HitVm>(hitBankModules_, &autoHitLists_, &patches_, std::move(getSourceDataField), std::move(rng));
 }
 
 const HitEventMapping* SoundBank::GetEventMapping(const std::string& name) {
     if (isMock_ || IsNullOrWhiteSpace(name)) return nullptr;
     const auto lock = LockIndexed();
-    return FindOrNull(fullEventMappings_, name);
+    return fullEventMappings_.Find(name);
 }
 
 std::optional<int> SoundBank::GetMusicMode(const std::string& name) {
@@ -1482,7 +1494,7 @@ std::optional<int> SoundBank::GetMusicMode(const std::string& name) {
     if (is("bkground_family")) return 8;
     if (is("bkground_fade")) return 9;
     const auto lock = LockIndexed();
-    const auto* mapping = FindOrNull(eventMappings_, name);
+    const auto* mapping = eventMappings_.Find(name);
     if (mapping != nullptr && mapping->MusicMode) return *mapping->MusicMode;
     return std::nullopt;
 }
@@ -1490,7 +1502,7 @@ std::optional<int> SoundBank::GetMusicMode(const std::string& name) {
 const HotTrackDef* SoundBank::GetTrackForEvent(const std::string& name) {
     if (isMock_ || IsNullOrWhiteSpace(name)) return nullptr;
     const auto lock = LockIndexed();
-    if (const auto* mapping = FindOrNull(fullEventMappings_, name)) {
+    if (const auto* mapping = fullEventMappings_.Find(name)) {
         if (mapping->Action == HitEventAction::KillInstance || mapping->Action == HitEventAction::KillAll ||
             mapping->Action == HitEventAction::SndobCancelNote || mapping->Action == HitEventAction::SetMusicMode ||
             mapping->Action == HitEventAction::TurnOffTv)
@@ -1500,11 +1512,13 @@ const HotTrackDef* SoundBank::GetTrackForEvent(const std::string& name) {
             if (mapping->Bank != nullptr) {
                 if (const auto* bankTrack = std::as_const(*mapping->Bank).Tracks().Find(tid)) return bankTrack;
             }
-            if (const auto* globalTrack = hotTracks_.Find(tid)) return globalTrack;
+            if (const auto* globalTrack = GlobalTrack(tid)) return globalTrack;
         }
     }
-    for (const auto& [id, t] : hotTracks_)
-        if (EqualsOrdinalIgnoreCase(t.Symbol, name)) return &t;
+    for (const auto& [id, module] : hotTracks_) {
+        const auto* t = std::as_const(*module).Tracks().Find(id);
+        if (t != nullptr && EqualsOrdinalIgnoreCase(t->Symbol, name)) return t;
+    }
     return nullptr;
 }
 
@@ -1519,14 +1533,14 @@ std::optional<SoundResolution> SoundBank::ResolvePatchById(int patchId, const st
         patch = bank->Patches().Find(patchId);
     }
     if (patch == nullptr && trackId) {
-        if (const auto* mappedTrack = hotTracks_.Find(*trackId)) {
+        if (const auto* mappedTrack = GlobalTrack(*trackId)) {
             if (mappedTrack->Bank != nullptr) patch = std::as_const(*mappedTrack->Bank).Patches().Find(patchId);
         }
     }
-    if (patch == nullptr) patch = hotPatches_.Find(patchId);
+    if (patch == nullptr) patch = patches_.Find(patchId);
     if (patch == nullptr) return std::nullopt;
 
-    const auto normAsset = TrimStart(Replace(patch->AssetPath, '\\', '/'), '/');
+    const auto normAsset = TrimStart(Replace(std::string(patch->AssetPath), '\\', '/'), '/');
     std::optional<std::string> diskPath;
     if (const auto* dp = FindOrNull(diskFiles_, normAsset); dp != nullptr && FileExists(*dp)) {
         diskPath = *dp;
@@ -1541,7 +1555,7 @@ std::optional<SoundResolution> SoundBank::ResolvePatchById(int patchId, const st
             foundMp3 = FindAsset(normAsset);
             if (!foundMp3) return std::nullopt;
         }
-        const auto destName = Sanitize(patch->Symbol) + "_" + std::to_string(patchId) + ".mp3";
+        const auto destName = Sanitize(std::string(patch->Symbol)) + "_" + std::to_string(patchId) + ".mp3";
         const auto destFile = Combine(sessionAudioDirectory_, destName);
         if (!FileExists(destFile)) {
             try {
@@ -1572,7 +1586,7 @@ std::optional<SoundResolution> SoundBank::ResolvePatchById(int patchId, const st
         data = Base::ReadAllBytes(*diskPath);
 
     if (!data || data->empty()) return std::nullopt;
-    auto raw = DecodeRawAudio(patch->Symbol + "_" + std::to_string(patchId), *data, group, isLoop,
+    auto raw = DecodeRawAudio(std::string(patch->Symbol) + "_" + std::to_string(patchId), *data, group, isLoop,
                               isPositionalObjectTrack);
     const int sourceRate = SourceSampleRate(*data);
     if (raw) {
@@ -1640,7 +1654,7 @@ std::optional<SoundResolution> SoundBank::ResolveMusic(const std::string& name, 
 std::optional<SoundResolution> SoundBank::ResolveStationOrPiano(const std::string& name,
                                                                 std::optional<int> pianoSkillLevel) {
     std::optional<int> trackId;
-    if (const auto* mapping = FindOrNull(eventMappings_, name); mapping != nullptr && mapping->TrackId)
+    if (const auto* mapping = eventMappings_.Find(name); mapping != nullptr && mapping->TrackId)
         trackId = *mapping->TrackId;
 
     std::optional<std::string> stationKey;
@@ -1763,7 +1777,7 @@ std::optional<SoundResolution> SoundBank::ResolveStationOrPiano(const std::strin
         const auto addPatches = [&](int hitId) {
             if (const auto* pIds = FindOrNull(hitLists_, hitId)) {
                 for (const int pid : *pIds) {
-                    if (const auto* p = FindOrNull(patches_, pid)) pianoPatches.push_back(p);
+                    if (const auto* p = patches_.Find(pid)) pianoPatches.push_back(p);
                 }
             }
         };
@@ -1774,8 +1788,8 @@ std::optional<SoundResolution> SoundBank::ResolveStationOrPiano(const std::strin
             for (int hitId = 1210; hitId <= 1220; hitId++) addPatches(hitId);
         }
         if (pianoPatches.empty()) {
-            for (const auto& p : allPatches_)
-                if (StartsWithIgnoreCase(p.Symbol, "PianoL")) pianoPatches.push_back(&p);
+            for (const auto* p : allPatches_)
+                if (StartsWithIgnoreCase(p->Symbol, "PianoL")) pianoPatches.push_back(p);
             std::stable_sort(pianoPatches.begin(), pianoPatches.end(),
                              [](const auto* a, const auto* b) { return a->PatchId < b->PatchId; });
         }
@@ -1928,12 +1942,12 @@ std::optional<SoundResolution> SoundBank::ResolveHotEvent(const std::string& nam
         if (patch == nullptr) patch = GetPatchBySymbolForTrack(track, track->Symbol);
     }
 
-    if (patch == nullptr) patch = FindOrNull(patchesBySymbol_, name);
+    if (patch == nullptr) patch = GetPatchBySymbolForTrack(nullptr, name);
 
     if (patch == nullptr) {
         const auto firstPatch = [this](const auto& predicate) -> const PatchInfo* {
-            for (const auto& p : allPatches_)
-                if (predicate(p)) return &p;
+            for (const auto* p : allPatches_)
+                if (predicate(*p)) return p;
             return nullptr;
         };
         if (StartsWithIgnoreCase(name, "vox") || EndsWithIgnoreCase(name, "vox")) {
@@ -1942,8 +1956,8 @@ std::optional<SoundResolution> SoundBank::ResolveHotEvent(const std::string& nam
 
         if (patch == nullptr && (ContainsIgnoreCase(name, "mourn") ||
                                  (track != nullptr && ContainsIgnoreCase(track->Symbol, "mourn")))) {
-            patch = FindOrNull(patchesBySymbol_, "vox_cry_hardf1");
-            if (patch == nullptr) patch = FindOrNull(patchesBySymbol_, "vox_cry_hardm1");
+            patch = GetPatchBySymbolForTrack(nullptr, "vox_cry_hardf1");
+            if (patch == nullptr) patch = GetPatchBySymbolForTrack(nullptr, "vox_cry_hardm1");
             if (patch == nullptr)
                 patch = firstPatch([](const PatchInfo& p) { return ContainsIgnoreCase(p.Symbol, "cry_hard"); });
         }
@@ -1951,7 +1965,7 @@ std::optional<SoundResolution> SoundBank::ResolveHotEvent(const std::string& nam
 
     if (patch != nullptr) {
         const bool isVoxGroup = StartsWithIgnoreCase(name, "vox") || EndsWithIgnoreCase(name, "vox");
-        const std::string group = track != nullptr ? track->Group : (isVoxGroup ? "VOX" : "FX");
+        const std::string group = std::string(track != nullptr ? track->Group : std::string_view(isVoxGroup ? "VOX" : "FX"));
         const bool isPositional =
             track != nullptr ? track->IsPositionalObjectTrack : !EqualsOrdinalIgnoreCase(group, "MUSIC");
         const auto res =
@@ -1985,27 +1999,28 @@ bool SoundBank::IsDirectAssetNameLooped(const std::string& name) {
     return EndsWithIgnoreCase(stem, "loop") || EndsWithIgnoreCase(stem, "_lp");
 }
 
-std::optional<SoundBank::FarAsset> SoundBank::FindAsset(const std::string& relativePath) const {
-    const auto norm = TrimStart(Replace(relativePath, '\\', '/'), '/');
-    if (const auto* entry = FindOrNull(farEntries_, norm)) return *entry;
+std::optional<SoundBank::FarAsset> SoundBank::FindAsset(std::string_view relativePath) const {
+    const auto norm = TrimStart(Replace(std::string(relativePath), '\\', '/'), '/');
+    const auto asset = [this](const FarRef& ref) { return FarAsset{archives_[ref.Archive], *ref.Entry}; };
+    if (const auto* entry = farEntries_.Find(norm)) return asset(*entry);
 
     const auto nameOnly = GetFileName(norm);
-    if (const auto* entry = FindOrNull(farEntries_, nameOnly)) return *entry;
+    if (const auto* entry = farEntries_.Find(nameOnly)) return asset(*entry);
 
     for (const char* prefix : StrippedArchivePrefixes) {
         if (StartsWithIgnoreCase(norm, prefix)) {
             const auto stripped = norm.substr(std::string_view(prefix).size());
-            if (const auto* entry = FindOrNull(farEntries_, stripped)) return *entry;
+            if (const auto* entry = farEntries_.Find(stripped)) return asset(*entry);
         }
     }
 
     if (StartsWithIgnoreCase(norm, "downloads/")) {
         const auto afterDownloads = norm.substr(std::string_view("downloads/").size());
-        if (const auto* entry = FindOrNull(farEntries_, afterDownloads)) return *entry;
+        if (const auto* entry = farEntries_.Find(afterDownloads)) return asset(*entry);
         const auto slashIdx = afterDownloads.find('/');
         if (slashIdx != std::string::npos && slashIdx + 1 < afterDownloads.size()) {
             const auto afterSubfolder = afterDownloads.substr(slashIdx + 1);
-            if (const auto* entry = FindOrNull(farEntries_, afterSubfolder)) return *entry;
+            if (const auto* entry = farEntries_.Find(afterSubfolder)) return asset(*entry);
         }
     }
 
@@ -2018,14 +2033,14 @@ std::optional<SoundResolution> SoundBank::DecodePatch(const PatchInfo& patch, co
     const auto found = FindAsset(patch.AssetPath);
     if (found) {
         data = found->Archive->Read(found->Entry).ToArray();
-    } else if (const auto* diskPath = FindOrNull(diskFiles_, Replace(patch.AssetPath, '\\', '/'));
+    } else if (const auto* diskPath = FindOrNull(diskFiles_, Replace(std::string(patch.AssetPath), '\\', '/'));
                diskPath != nullptr && FileExists(*diskPath)) {
         data = Base::ReadAllBytes(*diskPath);
     }
 
     if (!data || data->empty()) return std::nullopt;
 
-    return DecodeRawAudio(patch.Symbol, *data, group, isLoop, isPositionalObjectTrack);
+    return DecodeRawAudio(std::string(patch.Symbol), *data, group, isLoop, isPositionalObjectTrack);
 }
 
 std::optional<SoundResolution> SoundBank::DecodeRawAudio(const std::string& name, Base::ByteSpan data,
@@ -2143,7 +2158,7 @@ std::string SoundBank::Sanitize(const std::string& name) {
 
 void SoundBank::Dispose() {
     archives_.clear();
-    farEntries_.clear();
+    farEntries_.Clear();
     diskFiles_.clear();
     resolutionCache_.clear();
 }

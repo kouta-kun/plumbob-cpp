@@ -588,9 +588,10 @@ void HitAudioRuntime::SetMusicModeActive(bool active) {
 }
 
 bool HitAudioRuntime::ShouldPauseHitThreadLocked(HitVm::TrackThread& thread) {
-    const bool isVox = Is(thread.Track.Group, "VOX") || soundBank_.IsDemographicVoxEvent(thread.EventName);
+    const std::string group(thread.Track.Group);
+    const bool isVox = Is(group, "VOX") || soundBank_.IsDemographicVoxEvent(thread.EventName);
     const bool isPositional = isVox || thread.Track.IsPositionalObjectTrack;
-    const bool isModeMusic = IsModeMusicEvent(thread.EventName, thread.Track.Group, isPositional);
+    const bool isModeMusic = IsModeMusicEvent(thread.EventName, group, isPositional);
     int ownerId = thread.VoiceOwnerId;
     int sourceOwnerId = thread.SourceObjectId > 0 ? thread.SourceObjectId : (ownerId > 0 ? ownerId : 0);
     bool fromSimulation = false;
@@ -600,7 +601,7 @@ bool HitAudioRuntime::ShouldPauseHitThreadLocked(HitVm::TrackThread& thread) {
         if (sourceOwnerId <= 0 && context.OwnerId > 0) sourceOwnerId = context.OwnerId;
         fromSimulation = context.FromSimulation;
     }
-    return ShouldPauseForSimulation(thread.EventName, thread.Track.Group, isModeMusic, ownerId, sourceOwnerId, fromSimulation);
+    return ShouldPauseForSimulation(thread.EventName, group, isModeMusic, ownerId, sourceOwnerId, fromSimulation);
 }
 
 void HitAudioRuntime::SetSimulationPaused(bool paused, bool blockingDialog) {

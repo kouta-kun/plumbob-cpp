@@ -597,7 +597,8 @@ SceneExporter::BuildResult SceneExporter::Build(
     };
     const auto FloorShadowAtFn = [&](std::optional<int> shadowId, int shadowBrightness, int roomLightByte, int zoom, float x, float y,
                                      float altitude = 0) -> std::optional<ZoomImage> {
-        if (!shadowId || *shadowId < 0 || *shadowId > 255 || (zoom == 3 && !NearArt)) return std::nullopt;
+        if (!shadowId || *shadowId < 0 || *shadowId > 255 || (zoom == 3 && !NearArt) || (zoom == 1 && !FarArt))
+            return std::nullopt;
         const int attenuation = std::clamp(shadowBrightness - roomLightByte + 0xff, -255, 0xf8);
         const std::optional<int> textureIndex = FloorShadowTexture(*shadowId, attenuation, zoom);
         if (!textureIndex) return std::nullopt;
@@ -1402,12 +1403,12 @@ SceneExporter::BuildResult SceneExporter::Build(
                         texture = WaterTexture(pattern, variant, cornerMask, 1);
                         if (texture < 0) return;
                         nearTexture = NearArt ? WaterTexture(pattern, variant, cornerMask, 2) : -1;
-                        farTexture = WaterTexture(pattern, variant, cornerMask, 0);
+                        farTexture = FarArt ? WaterTexture(pattern, variant, cornerMask, 0) : -1;
                     } else {
                         texture = FloorTexture(pattern, 1);
                         if (texture < 0) return;
                         nearTexture = NearArt ? FloorTexture(pattern, 2) : -1;
-                        farTexture = FloorTexture(pattern, 0);
+                        farTexture = FarArt ? FloorTexture(pattern, 0) : -1;
                     }
                     const LotFoundation* storyFoundation = StoryFoundation(floorLevel);
                     const float lift = storyFoundation != nullptr ? storyFoundation->HalfLift(tileX, tileY, half) : 0.f;
@@ -1504,7 +1505,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     return (owner[0] & (side == 0 ? 1 : 2)) != 0 && IsSolidWallStyle(side == 0 ? WallStyle0(owner) : WallStyle1(owner));
                 };
                 const int nearTop = NearArt ? FloorTexture(FoundationTopPattern, 2) : -1;
-                const int farTop = FloorTexture(FoundationTopPattern, 0);
+                const int farTop = FarArt ? FloorTexture(FoundationTopPattern, 0) : -1;
                 FoundationTop topTextures;
                 topTextures.Texture = FloorTexture(FoundationTopPattern, 1);
                 if (nearTop >= 0) topTextures.Near = nearTop;
@@ -1943,7 +1944,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     const auto Zoom = [&](std::uint16_t pattern, const WallStyleArt& wallStyle, int zoom, float scale,
                                           const std::array<std::array<int, 4>, 4>& rectangles, int configuration, int artFace, bool isDown2,
                                           bool sealTop = false) -> std::optional<ZoomImage> {
-                        if (zoom == 2 && !NearArt) return std::nullopt;
+                        if ((zoom == 2 && !NearArt) || (zoom == 0 && !FarArt)) return std::nullopt;
                         const int art = WallTexture(pattern, wallStyle, artFace, isDown2, zoom, sealTop);
                         if (art < 0) return std::nullopt;
                         const auto& medium = WallRectangles()[static_cast<std::size_t>(artFace)];
@@ -2061,7 +2062,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                             return WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop);
                         };
                         const auto DiagZoom = [&](int zoom, float scale, const std::array<std::array<int, 4>, 4>& rectangles, int configuration) -> std::optional<ZoomImage> {
-                            if (zoom == 2 && !NearArt) return std::nullopt;
+                            if ((zoom == 2 && !NearArt) || (zoom == 0 && !FarArt)) return std::nullopt;
                             const int art = DiagTexture(zoom);
                             if (art < 0) return std::nullopt;
                             const auto& medium = WallRectangles()[static_cast<std::size_t>(face)];
@@ -2198,7 +2199,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                         const float depthBias = 0.01f + ((flags & 0xa0) != 0 ? 0.02f : 0.f) + (mixedDown ? 0.02f : 0.f);
                         const auto interval = camera.SpriteDepthCamera(static_cast<float>(spec.EndU) + depthBias, static_cast<float>(spec.EndV) + depthBias, endAltitude);
                         const auto CapZoom = [&](int zoom, float scale, int widthPx, const std::array<std::array<int, 4>, 4>& rects, int config) -> std::optional<ZoomImage> {
-                            if (zoom == 2 && !NearArt) return std::nullopt;
+                            if ((zoom == 2 && !NearArt) || (zoom == 0 && !FarArt)) return std::nullopt;
                             const int full = WallTexture(pattern, capStyle, spec.ArtFace, isDown3, zoom, sealCapTop);
                             if (full < 0) return std::nullopt;
                             const auto& r = rects[static_cast<std::size_t>(spec.ArtFace)];
@@ -2252,7 +2253,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                             return isDown4 ? LoweredJunctionDepth(zoom, frameIndex, useDownSheet, configuration, art) : ArchitectureDepthFn(configuration, art);
                         };
                         const auto JunctionZoom = [&](int zoom, float scale, std::pair<int, int> destination, int configuration) -> std::optional<ZoomImage> {
-                            if (zoom == 2 && !NearArt) return std::nullopt;
+                            if ((zoom == 2 && !NearArt) || (zoom == 0 && !FarArt)) return std::nullopt;
                             const int art = JunctionTexture(zoom, frameIndex, useDownSheet);
                             if (art < 0) return std::nullopt;
                             return ZoomImage{art, static_cast<float>(destination.first) / scale - static_cast<float>(JunctionOrigin.first),
@@ -2601,7 +2602,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             return;
         }
         const DrawGroupImage* nearImage = NearArt ? SelectedImage(*group, direction, camera.Orientation(), 3) : nullptr;
-        const DrawGroupImage* farImage = SelectedImage(*group, direction, camera.Orientation(), 1);
+        const DrawGroupImage* farImage = FarArt ? SelectedImage(*group, direction, camera.Orientation(), 1) : nullptr;
         const auto ReadPart = [&](const DrawGroupSprite& part, bool report) { return ReadDgrpPart(*entry.File, part, id, report ? &missingResources : nullptr); };
         const auto PartTexture = [&](const DrawGroupSprite& part, const DepthFrame* frame, const IndexedFrame* legacy, int width, int height, int paletteId,
                                      const std::vector<std::uint8_t>* overrideRgba = nullptr, int stageTag = 0) -> int {
@@ -2749,8 +2750,9 @@ SceneExporter::BuildResult SceneExporter::Build(
             if (NearArt)
                 emitted.Near = Zoom(nearImage, 2.f, spriteOverride != nullptr && spriteOverride->NearRgba ? &*spriteOverride->NearRgba : nullptr,
                                     spriteOverride != nullptr && spriteOverride->NearDepth ? &*spriteOverride->NearDepth : nullptr);
-            emitted.Far = Zoom(farImage, 0.5f, spriteOverride != nullptr && spriteOverride->FarRgba ? &*spriteOverride->FarRgba : nullptr,
-                               spriteOverride != nullptr && spriteOverride->FarDepth ? &*spriteOverride->FarDepth : nullptr);
+            if (FarArt)
+                emitted.Far = Zoom(farImage, 0.5f, spriteOverride != nullptr && spriteOverride->FarRgba ? &*spriteOverride->FarRgba : nullptr,
+                                   spriteOverride != nullptr && spriteOverride->FarDepth ? &*spriteOverride->FarDepth : nullptr);
             emitted.Shadow = shadowId;
             emitted.ShadowBrightness = shadowBrightness;
             emitted.FloorShadow = fsMed;
@@ -4314,7 +4316,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     }
     std::optional<std::vector<std::vector<SceneSprite>>> scenery;
     std::optional<std::vector<SceneryType>> sceneryTypes;
-    if (!lotThumbnail) {
+    if (!lotThumbnail && SurroundingPlants) {
         if (prevStatic != nullptr && prevStatic->HasCachedScenery) {
             scenery = prevStatic->CachedScenery;
             sceneryTypes = prevStatic->CachedSceneryTypes;

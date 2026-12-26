@@ -1,11 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -125,10 +127,84 @@ struct HitReg {
 
 class HitBankModule;
 
+// The sound tables' strings, each stored once. The records below hold views into it (or into literals).
+class StringPool {
+public:
+    std::string_view Add(std::string_view text) {
+        if (text.empty()) return {};
+        if (text.size() > left_) {
+            left_ = std::max<std::size_t>(text.size(), 16384);
+            blocks_.push_back(std::make_unique<char[]>(left_));
+            at_ = blocks_.back().get();
+        }
+        char* out = at_;
+        std::copy(text.begin(), text.end(), out);
+        at_ += text.size();
+        left_ -= text.size();
+        return {out, text.size()};
+    }
+
+private:
+    std::vector<std::unique_ptr<char[]>> blocks_;
+    char* at_ = nullptr;
+    std::size_t left_ = 0;
+};
+
+// A map kept as one sorted array: a few bytes an entry, against several times that for a hash map. Entries are
+// appended and then sorted by the first lookup; of equal keys the last wins, unless Replaces says otherwise.
+struct LastWins {
+    template <typename V>
+    static bool Replaces(const V&) { return true; }
+};
+
+template <typename K, typename V, typename Less = std::less<K>, typename Policy = LastWins>
+class FlatMap {
+public:
+    void Add(const K& key, const V& value) {
+        entries_.emplace_back(key, value);
+        sorted_ = false;
+    }
+    const V* Find(const K& key) const {
+        Sort();
+        const auto at = std::lower_bound(entries_.begin(), entries_.end(), key,
+                                         [](const auto& entry, const K& k) { return Less{}(entry.first, k); });
+        return at == entries_.end() || Less{}(key, at->first) ? nullptr : &at->second;
+    }
+    // After this nothing changes until the next Add, so that lookups are safe from any thread.
+    void Finish() {
+        Sort();
+        entries_.shrink_to_fit();
+    }
+    void Clear() { entries_ = {}; }
+
+private:
+    void Sort() const {
+        if (sorted_) return;
+        std::stable_sort(entries_.begin(), entries_.end(),
+                         [](const auto& a, const auto& b) { return Less{}(a.first, b.first); });
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < entries_.size(); i++) {
+            if (kept > 0 && !Less{}(entries_[kept - 1].first, entries_[i].first)) {
+                if (Policy::Replaces(entries_[i].second)) entries_[kept - 1].second = entries_[i].second;
+            } else {
+                entries_[kept++] = entries_[i];
+            }
+        }
+        entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(kept), entries_.end());
+        sorted_ = true;
+    }
+
+    mutable std::vector<std::pair<K, V>> entries_;
+    mutable bool sorted_ = true;
+};
+
+template <typename V>
+using SymbolMap = FlatMap<std::string_view, V, Base::OrdinalIgnoreCaseLess>;
+
 struct HotPatchDef {
     int PatchId = 0;
-    std::string Symbol;
-    std::string AssetPath;
+    std::string_view Symbol;
+    std::string_view AssetPath;
     bool IsLoop = false;
     bool IsStreamed = false;
     bool Preload = false;
@@ -140,13 +216,13 @@ struct HotPatchDef {
 
 struct HotTrackDef {
     int TrackId = 0;
-    std::string Symbol;
-    std::string Group;
+    std::string_view Symbol;
+    std::string_view Group;
     int InitialVol = 0;
     int DuckPriority = 0;
     int Spl = 0;
     int InitialPatchId = 0;
-    std::string Tkd;
+    std::string_view Tkd;
     std::optional<int> EntryOffset;
     bool IsLoopedHint = false;
     bool IsPositionalObjectTrack = false;
@@ -156,7 +232,7 @@ struct HotTrackDef {
 };
 
 struct HitEventMapping {
-    std::string EventName;
+    std::string_view EventName;
     HitEventAction Action = HitEventAction::None;
     std::optional<int> TrackId;
     std::optional<int> MusicMode;
@@ -164,13 +240,28 @@ struct HitEventMapping {
     friend bool operator==(const HitEventMapping&, const HitEventMapping&) = default;
 };
 
-// Track and event records point back at their module, so a module is neither copied nor moved.
+// Patches by id. The sound bank links the records it owns; Set keeps a copy of its own.
+class PatchTable {
+public:
+    void Set(int id, const HotPatchDef& patch) {
+        own_.push_back(std::make_unique<HotPatchDef>(patch));
+        ids_.Add(id, own_.back().get());
+    }
+    void Link(int id, const HotPatchDef* patch) { ids_.Add(id, patch); }
+    const HotPatchDef* Find(int id) const {
+        const auto* found = ids_.Find(id);
+        return found == nullptr ? nullptr : *found;
+    }
+    void Finish() { ids_.Finish(); }
+
+private:
+    std::vector<std::unique_ptr<HotPatchDef>> own_;
+    FlatMap<int, const HotPatchDef*> ids_;
+};
+
+// Track records point back at their module, so a module is neither copied nor moved.
 class HitBankModule {
 public:
-    template <typename T>
-    using SymbolDictionary =
-        Base::Dictionary<std::string, T, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual>;
-
     explicit HitBankModule(std::string name, Base::Bytes hitBytes = {})
         : name_(std::move(name)), hitBytes_(std::move(hitBytes)) {}
     HitBankModule(const HitBankModule&) = delete;
@@ -183,24 +274,20 @@ public:
     const Base::Dictionary<int, int>& TrackDataOffsets() const { return trackDataOffsets_; }
     Base::Dictionary<int, HotTrackDef>& Tracks() { return tracks_; }
     const Base::Dictionary<int, HotTrackDef>& Tracks() const { return tracks_; }
-    Base::Dictionary<int, HotPatchDef>& Patches() { return patches_; }
-    const Base::Dictionary<int, HotPatchDef>& Patches() const { return patches_; }
-    SymbolDictionary<HotPatchDef>& PatchesBySymbol() { return patchesBySymbol_; }
-    const SymbolDictionary<HotPatchDef>& PatchesBySymbol() const { return patchesBySymbol_; }
+    PatchTable& Patches() { return patches_; }
+    const PatchTable& Patches() const { return patches_; }
+    SymbolMap<const HotPatchDef*>& PatchesBySymbol() { return patchesBySymbol_; }
     Base::Dictionary<int, std::vector<int>>& GlobalHitLists() { return globalHitLists_; }
     const Base::Dictionary<int, std::vector<int>>& GlobalHitLists() const { return globalHitLists_; }
-    SymbolDictionary<HitEventMapping>& EventMappings() { return eventMappings_; }
-    const SymbolDictionary<HitEventMapping>& EventMappings() const { return eventMappings_; }
 
 private:
     std::string name_;
     Base::Bytes hitBytes_;
     Base::Dictionary<int, int> trackDataOffsets_;
     Base::Dictionary<int, HotTrackDef> tracks_;
-    Base::Dictionary<int, HotPatchDef> patches_;
-    SymbolDictionary<HotPatchDef> patchesBySymbol_;
+    PatchTable patches_;
+    SymbolMap<const HotPatchDef*> patchesBySymbol_;
     Base::Dictionary<int, std::vector<int>> globalHitLists_;
-    SymbolDictionary<HitEventMapping> eventMappings_;
 };
 
 // HIT SmartList non-repeating shuffle container matching 0057d56c.c, 005806fe.c, 005806a8.c, 00580738.c.
@@ -208,8 +295,8 @@ class HitSmartList {
 public:
     std::vector<int>& Available() { return available_; }
     const std::vector<int>& Available() const { return available_; }
-    std::deque<int>& Used() { return used_; }
-    const std::deque<int>& Used() const { return used_; }
+    std::vector<int>& Used() { return used_; }  // oldest first
+    const std::vector<int>& Used() const { return used_; }
     int Crush = 0;
     bool HasExplicitCrush = false;
 
@@ -231,7 +318,7 @@ public:
 
 private:
     std::vector<int> available_;
-    std::deque<int> used_;
+    std::vector<int> used_;
 };
 
 struct HitVmCommand {

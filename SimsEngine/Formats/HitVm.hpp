@@ -72,7 +72,7 @@ public:
 
     explicit HitVm(const std::vector<HitBankModule*>& bankModules,
                    const Base::Dictionary<int, HitListSource>* extraHitLists = nullptr,
-                   const Base::Dictionary<int, HotPatchDef>* extraPatches = nullptr,
+                   const PatchTable* extraPatches = nullptr,
                    std::function<int(int, int)> getSourceDataField = nullptr,
                    std::shared_ptr<Random> rng = nullptr);
     HitVm(const HitVm&) = delete;
@@ -154,8 +154,7 @@ private:
     HitSmartList* NewSmartList(HitSmartList&& list);
 
     std::vector<HitBankModule*> modules_;
-    std::unordered_map<int, HotTrackDef> tracksById_;
-    std::unordered_map<int, HotPatchDef> patchesById_;
+    const PatchTable* extraPatches_ = nullptr;
     // The maps below share the lists; this owns them.
     std::vector<std::unique_ptr<HitSmartList>> ownedSmartLists_;
     std::unordered_map<const HitBankModule*, std::unordered_map<int, HitSmartList*>> moduleSmartLists_;

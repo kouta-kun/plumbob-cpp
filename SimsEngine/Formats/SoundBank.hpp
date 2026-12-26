@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -39,10 +40,10 @@ public:
 
     struct TrackInfo {
         int TrackId = 0;
-        std::string Symbol;
-        std::string Group;
+        std::string_view Symbol;
+        std::string_view Group;
         int PatchId = 0;
-        std::string Tkd;
+        std::string_view Tkd;
         bool IsLooped = false;
         std::optional<int> Reg5 = std::nullopt;
         std::optional<int> Reg6 = std::nullopt;
@@ -52,12 +53,8 @@ public:
         std::optional<int> KilledTrackId = std::nullopt;
         HotBank* Bank = nullptr;
     };
-    struct PatchInfo {
-        int PatchId = 0;
-        std::string Symbol;
-        std::string AssetPath;
-        bool IsLoop = false;
-    };
+    // One record a patch line, shared by every index.
+    using PatchInfo = HotPatchDef;
 
     template <typename T>
     using IgnoreCaseMap =
@@ -65,9 +62,7 @@ public:
 
     struct HotBank {
         std::unordered_map<int, TrackInfo> Tracks;
-        std::unordered_map<int, PatchInfo> Patches;
-        IgnoreCaseMap<PatchInfo> PatchesBySymbol;
-        std::unordered_map<int, std::vector<int>> HitLists;
+        HitBankModule* Module = nullptr;  // patches and hit lists are the module's
     };
 
     bool IsMock() const { return isMock_; }
@@ -106,6 +101,14 @@ private:
     struct FarAsset {
         std::shared_ptr<FarArchive> Archive;
         FarArchive::Entry Entry;
+    };
+    struct FarRef {
+        std::uint16_t Archive = 0;
+        bool Override = false;  // else an earlier entry under the same name stays
+        const FarArchive::Entry* Entry = nullptr;
+    };
+    struct FarPolicy {
+        static bool Replaces(const FarRef& ref) { return ref.Override; }
     };
     struct EventMapping {
         std::optional<int> TrackId;
@@ -148,7 +151,8 @@ private:
     const PatchInfo* GetPatchForTrack(const TrackInfo* track, int patchId) const;
     bool TryGetHitListForTrack(const TrackInfo* track, int hitListId, const std::vector<int>*& listIds) const;
     const TrackInfo* GetSubTrackForTrack(const TrackInfo* track, int subTrackId) const;
-    const PatchInfo* GetPatchBySymbolForTrack(const TrackInfo* track, const std::string& symbol) const;
+    const PatchInfo* GetPatchBySymbolForTrack(const TrackInfo* track, std::string_view symbol) const;
+    const HotTrackDef* GlobalTrack(int trackId) const;
     static int HitInstructionLength(std::uint8_t op);
     int ChooseNonRepeatingIndex(const std::string& key, int count);
     static bool MatchesDemographic(const std::string& symbol, const std::string& baseName, char16_t code);
@@ -161,7 +165,7 @@ private:
     std::optional<SoundResolution> ResolveHotEvent(const std::string& name);
     std::optional<SoundResolution> ResolveDirect(const std::string& name);
     static bool IsDirectAssetNameLooped(const std::string& name);
-    std::optional<FarAsset> FindAsset(const std::string& relativePath) const;
+    std::optional<FarAsset> FindAsset(std::string_view relativePath) const;
     std::optional<SoundResolution> DecodePatch(const PatchInfo& patch, const std::string& group, bool isLoop,
                                                bool isPositionalObjectTrack = true);
     std::optional<SoundResolution> DecodeRawAudio(const std::string& name, Base::ByteSpan data,
@@ -178,24 +182,27 @@ private:
     std::string sessionAudioDirectory_;
     std::optional<std::string> gameDirectory_;
 
+    // Holds every string the records and indexes below view, so it goes first.
+    StringPool strings_;
+    std::deque<HotPatchDef> patchArena_;  // addresses stay
     // Owns the banks the C# keeps alive by reference.
     std::vector<std::unique_ptr<HotBank>> hotBanks_;
     std::vector<std::unique_ptr<HitBankModule>> ownedModules_;
     std::vector<std::shared_ptr<FarArchive>> archives_;
-    IgnoreCaseMap<FarAsset> farEntries_;
+    FlatMap<std::string_view, FarRef, Base::OrdinalIgnoreCaseLess, FarPolicy> farEntries_;
     IgnoreCaseMap<std::string> diskFiles_;
 
-    IgnoreCaseMap<EventMapping> eventMappings_;
-    IgnoreCaseMap<HitEventMapping> fullEventMappings_;
+    SymbolMap<EventMapping> eventMappings_;
+    SymbolMap<HitEventMapping> fullEventMappings_;
     std::vector<HitBankModule*> hitBankModules_;
-    Base::Dictionary<int, HotTrackDef> hotTracks_;
-    Base::Dictionary<int, HotPatchDef> hotPatches_;
+    // Track id -> where its record is, in the order first seen.
+    Base::Dictionary<int, HitBankModule*> hotTracks_;
     Base::Dictionary<int, std::pair<std::vector<int>, std::optional<int>>> autoHitLists_;
     int nextAutoPatchId_ = 0x20000;
-    Base::Dictionary<int, TrackInfo> tracks_;
-    std::unordered_map<int, PatchInfo> patches_;
-    IgnoreCaseMap<PatchInfo> patchesBySymbol_;
-    std::vector<PatchInfo> allPatches_;
+    Base::Dictionary<int, const TrackInfo*> tracks_;
+    PatchTable patches_;
+    SymbolMap<const PatchInfo*> patchesBySymbol_;
+    std::vector<const PatchInfo*> allPatches_;
     std::unordered_map<int, std::vector<int>> hitLists_;
     IgnoreCaseMap<int> lastChosenIndex_;
     Base::HashSet<std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> multiVariationEvents_;

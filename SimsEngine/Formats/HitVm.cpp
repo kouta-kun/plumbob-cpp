@@ -93,7 +93,7 @@ constexpr std::uint8_t OpChainPatch = 0x53;
 
 HitVm::HitVm(const std::vector<HitBankModule*>& bankModules,
              const Base::Dictionary<int, HitListSource>* extraHitLists,
-             const Base::Dictionary<int, HotPatchDef>* extraPatches,
+             const PatchTable* extraPatches,
              std::function<int(int, int)> getSourceDataField,
              std::shared_ptr<Random> rng)
     : getSourceDataField_(std::move(getSourceDataField)),
@@ -103,12 +103,6 @@ HitVm::HitVm(const std::vector<HitBankModule*>& bankModules,
 
     for (HitBankModule* mod : bankModules) {
         modules_.push_back(mod);
-        for (const auto& [tid, trk] : mod->Tracks()) {
-            tracksById_[tid] = trk;
-        }
-        for (const auto& [pid, pch] : mod->Patches()) {
-            patchesById_[pid] = pch;
-        }
         std::unordered_map<int, HitSmartList*> modLists;
         for (const auto& [hid, items] : mod->GlobalHitLists()) {
             if (!items.empty()) {
@@ -120,11 +114,7 @@ HitVm::HitVm(const std::vector<HitBankModule*>& bankModules,
         moduleSmartLists_[mod] = std::move(modLists);
     }
 
-    if (extraPatches != nullptr) {
-        for (const auto& [pid, pch] : *extraPatches) {
-            patchesById_[pid] = pch;
-        }
-    }
+    extraPatches_ = extraPatches;
 
     if (extraHitLists != nullptr) {
         for (const auto& [hid, source] : *extraHitLists) {
@@ -861,7 +851,7 @@ bool HitVm::ExecuteSingleInstruction(TrackThread& thread, const Base::Bytes& hit
                     childArg2,
                     childArg3,
                     0,
-                    childTrack.Symbol,
+                    std::string(childTrack.Symbol),
                     /*runInitialBurst:*/ false,
                     /*voiceOwnerId:*/ childTrack.IsPositionalObjectTrack ? thread.VoiceOwnerId : -1);
                 if (child != nullptr) {
@@ -1220,7 +1210,7 @@ void HitVm::EmitNoteOn(TrackThread& thread, int noteArg) {
         thread.InstanceId,
         thread.Track.TrackId,
         patchId,
-        thread.Track.Group,
+        std::string(thread.Track.Group),
         isLoop,
         gain,
         pan,
@@ -1307,17 +1297,21 @@ bool HitVm::ResolveTrackDataOffset(const HitBankModule& bank, int tkdId, int& of
     return false;
 }
 
+// Of two modules with the same id, the later one wins.
 const HotTrackDef* HitVm::TryFindTrack(const HitBankModule& preferredBank, int trackId) const {
     if (const HotTrackDef* track = preferredBank.Tracks().Find(trackId)) return track;
-    const auto found = tracksById_.find(trackId);
-    return found == tracksById_.end() ? nullptr : &found->second;
+    for (auto mod = modules_.rbegin(); mod != modules_.rend(); ++mod)
+        if (const HotTrackDef* track = std::as_const(**mod).Tracks().Find(trackId)) return track;
+    return nullptr;
 }
 
 const HotPatchDef* HitVm::ResolvePatch(const HitBankModule& preferredBank, int patchId) const {
-    if (const HotPatchDef* bankPatch = preferredBank.Patches().Find(patchId))
-        return bankPatch;
-    const auto found = patchesById_.find(patchId);
-    return found == patchesById_.end() ? nullptr : &found->second;
+    if (const HotPatchDef* bankPatch = preferredBank.Patches().Find(patchId)) return bankPatch;
+    if (extraPatches_ != nullptr)
+        if (const HotPatchDef* extra = extraPatches_->Find(patchId)) return extra;
+    for (auto mod = modules_.rbegin(); mod != modules_.rend(); ++mod)
+        if (const HotPatchDef* patch = std::as_const(**mod).Patches().Find(patchId)) return patch;
+    return nullptr;
 }
 
 }  // namespace SimsEngine::Formats

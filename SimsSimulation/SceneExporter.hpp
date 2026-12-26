@@ -228,6 +228,8 @@ struct SceneExporter {
     // Whether the near zoom's own art is exported. Without it a renderer scales the medium art up, which saves the
     // memory of the largest art. The client turns it off; it is on by default so exports match the C# ones.
     static inline bool NearArt = true;
+    static inline bool FarArt = true;  // the same for the far zoom, whose view then scales the medium art down
+    static inline bool SurroundingPlants = true;  // the decorative wild plants drawn outside the lot
     static bool FrameHasPixels(int width, int height) { return width > 0 && height > 0; }
     static bool HasFloorArtwork(std::uint16_t pattern) { return pattern != 0 && pattern != 0xff; }
     static std::uint16_t WallMaskId(std::uint16_t wallStyle, bool down, int zoom = 1);

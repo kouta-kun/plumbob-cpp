@@ -182,7 +182,7 @@ bool SceneExporter::AppendDgrpGhostSprites(const Content::ObjectEntry& entry, st
         out.Level = level;
         out.Room = room;
         if (NearArt) out.Near = Zoom(nearImage, 2.f);
-        out.Far = Zoom(farImage, 0.5f);
+        if (FarArt) out.Far = Zoom(farImage, 0.5f);
         sprites.push_back(std::move(out));
     }
     return true;
@@ -674,8 +674,8 @@ bool SceneExporter::TryBuildWallPaintGhost(const IffFile& lot, SimulationWorld& 
             sprite.Level = wallLevel;
             sprite.Room = faceRoom;
             sprite.ArchitectureDepth = WallDepth{sourceX, sourceY, wallLevel, face + 4};
-            sprite.Near = Zoom(pattern, wallStyle, 2, 2.f, NearWallRectangles(), face, face, faceDown, sealTop);
-            sprite.Far = Zoom(pattern, wallStyle, 0, 0.5f, FarWallRectangles(), face + 8, face, faceDown, sealTop);
+            if (NearArt) sprite.Near = Zoom(pattern, wallStyle, 2, 2.f, NearWallRectangles(), face, face, faceDown, sealTop);
+            if (FarArt) sprite.Far = Zoom(pattern, wallStyle, 0, 0.5f, FarWallRectangles(), face + 8, face, faceDown, sealTop);
             sprites.push_back(std::move(sprite));
         };
 
@@ -767,8 +767,8 @@ bool SceneExporter::TryBuildWallPaintGhost(const IffFile& lot, SimulationWorld& 
             sprite.Level = wallLevel;
             sprite.Room = diagRoom;
             sprite.ArchitectureDepth = WallDepth{sourceX, sourceY, wallLevel, face + 4};
-            sprite.Near = DiagZoom(2, 2.f, NearWallRectangles(), face);
-            sprite.Far = DiagZoom(0, 0.5f, FarWallRectangles(), face + 8);
+            if (NearArt) sprite.Near = DiagZoom(2, 2.f, NearWallRectangles(), face);
+            if (FarArt) sprite.Far = DiagZoom(0, 0.5f, FarWallRectangles(), face + 8);
             sprites.push_back(std::move(sprite));
         };
 

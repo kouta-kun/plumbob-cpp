@@ -81,15 +81,15 @@ void HitSmartList::Add(int id) {
 void HitSmartList::Remove(int id) {
     std::erase(available_, id);
     if (std::find(used_.begin(), used_.end(), id) != used_.end()) {
-        std::deque<int> kept;
+        std::vector<int> kept;
         while (!used_.empty()) {
             const int item = used_.front();
-            used_.pop_front();
+            used_.erase(used_.begin());
             if (item != id) kept.push_back(item);
         }
         while (!kept.empty()) {
             used_.push_back(kept.front());
-            kept.pop_front();
+            kept.erase(kept.begin());
         }
     }
     if (!HasExplicitCrush) {
@@ -97,7 +97,7 @@ void HitSmartList::Remove(int id) {
     }
     while (static_cast<int>(used_.size()) > Crush && !used_.empty()) {
         available_.push_back(used_.front());
-        used_.pop_front();
+        used_.erase(used_.begin());
     }
 }
 
@@ -114,7 +114,7 @@ void HitSmartList::SetCrush(int crush) {
     HasExplicitCrush = true;
     while (static_cast<int>(used_.size()) > Crush) {
         available_.push_back(used_.front());
-        used_.pop_front();
+        used_.erase(used_.begin());
     }
 }
 
@@ -122,7 +122,7 @@ std::optional<int> HitSmartList::Choose(Random& rng) {
     if (available_.empty()) {
         if (used_.empty()) return std::nullopt;
         const int recycled = used_.front();
-        used_.pop_front();
+        used_.erase(used_.begin());
         used_.push_back(recycled);
         return recycled;
     }
@@ -133,7 +133,7 @@ std::optional<int> HitSmartList::Choose(Random& rng) {
     used_.push_back(chosen);
     while (static_cast<int>(used_.size()) > Crush && !used_.empty()) {
         available_.push_back(used_.front());
-        used_.pop_front();
+        used_.erase(used_.begin());
     }
     return chosen;
 }

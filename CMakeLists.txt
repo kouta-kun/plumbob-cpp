@@ -12,6 +12,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(PLUMBOB_WERROR "Treat warnings as errors" ON)
+option(PLUMBOB_ENGLISH_ONLY "Leave out the text tables of other languages" OFF)
 option(PLUMBOB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 # C# integer arithmetic wraps on overflow; the port relies on the same.
@@ -42,6 +43,9 @@ add_library(plumbob_base STATIC
   Base/TextTables.generated.cpp)
 target_include_directories(plumbob_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(plumbob_base PUBLIC Threads::Threads ZLIB::ZLIB)
+if(PLUMBOB_ENGLISH_ONLY)
+  target_compile_definitions(plumbob_base PUBLIC SIMS_ENGLISH_ONLY)
+endif()
 
 # One .cpp per C# file, under the same folder.
 file(GLOB_RECURSE SIMS_ENGINE_SOURCES CONFIGURE_DEPENDS SimsEngine/*.cpp)

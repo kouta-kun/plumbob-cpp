@@ -178,7 +178,7 @@ void DumpSound(const std::string& game, const std::string& sessionDirectory, con
                                   N(mapping->MusicMode.value_or(-1))
                             : "-";
             line += " track=";
-            line += track ? N(track->TrackId) + "," + track->Symbol + "," + track->Group + "," + N(track->InitialVol) +
+            line += track ? N(track->TrackId) + "," + std::string(track->Symbol) + "," + std::string(track->Group) + "," + N(track->InitialVol) +
                                 "," + N(track->DuckPriority) + "," + N(track->InitialPatchId) + "," +
                                 N(track->EntryOffset.value_or(-1))
                           : "-";

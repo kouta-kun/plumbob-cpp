@@ -6,7 +6,7 @@ export OUT=ps2/build
 export CXX="$PS2DEV/ee/bin/mips64r5900el-ps2-elf-g++"
 mkdir -p "$OUT/obj"
 # newlib makes int32_t a long, which the engine (int and int32_t are one type to it) does not expect.
-export CXXFLAGS="-std=gnu++20 -O2 -G0 -ffunction-sections -fdata-sections -fwrapv -ffp-contract=off -D_EE \
+export CXXFLAGS="-std=gnu++20 -O2 -G0 -ffunction-sections -fdata-sections -fwrapv -ffp-contract=off -D_EE -DSIMS_ENGLISH_ONLY \
  -Wno-builtin-macro-redefined -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ -D__UINT32_TYPE__=unsigned \
  -I. -I$PS2SDK/ee/include -I$PS2SDK/common/include -I$PS2SDK/ports/include -include ps2/compat.hpp"
 ( ls Base/*.cpp; find SimsEngine SimsSimulation -name '*.cpp' ! -name Program.cpp; echo ps2/main.cpp; echo ps2/hostfs.cpp; echo ps2/mutex.cpp ) |

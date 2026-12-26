@@ -22,6 +22,9 @@ int[] pages = [28591, 874, 932, 936, 949, 950, 1250, 1251, 1252, 1255];
 var records = new List<string>();
 foreach (var page in pages)
 {
+    // The double-byte pages are large and only the Japanese, Chinese and Korean games use them.
+    var eastAsian = page is 932 or 936 or 949 or 950;
+    if (eastAsian) text.AppendLine("#ifndef SIMS_ENGLISH_ONLY");
     // Encoding.Latin1 has its own best-fit mappings.
     var encoding = page == 28591 ? Encoding.Latin1 : Encoding.GetEncoding(page);
     var single = new List<string>();
@@ -71,7 +74,10 @@ foreach (var page in pages)
         encode.Add($"{{0x{code:X4},0x{packed:X4}}}");
     }
     Array("EncodeEntry", $"Encode{page}", encode, 8);
+    if (eastAsian) text.AppendLine("#endif");
+    if (eastAsian) records.Add("#ifndef SIMS_ENGLISH_ONLY");
     records.Add($"    {{{page}, Single{page}, {(rows > 0 ? $"LeadRows{page}, Pairs{page}" : "nullptr, nullptr")}, Encode{page}}},");
+    if (eastAsian) records.Add("#endif");
 }
 
 var upper = new List<string>();
@@ -87,7 +93,7 @@ text.AppendLine();
 text.AppendLine("const CodePage CodePages[] = {");
 foreach (var record in records) text.AppendLine(record);
 text.AppendLine("};");
-text.AppendLine($"const std::size_t CodePageCount = {records.Count};");
+text.AppendLine("const std::size_t CodePageCount = sizeof(CodePages) / sizeof(CodePages[0]);");
 text.AppendLine("const std::span<const CaseEntry> Upper(UpperEntries);");
 text.AppendLine("}  // namespace Base::Tables");
 File.WriteAllText(args[0], text.ToString());

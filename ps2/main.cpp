@@ -42,6 +42,8 @@ void Report(const char* what) {
 
 int main(int argc, char** argv) {
     SimsSimulation::SceneExporter::NearArt = false;
+    SimsSimulation::SceneExporter::FarArt = false;
+    SimsSimulation::SceneExporter::SurroundingPlants = false;
     if (argc < 3) {
         std::printf("usage: sims_load <game> <workspace> [house]\n");
         return 2;

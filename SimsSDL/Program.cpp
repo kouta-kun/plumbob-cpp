@@ -571,6 +571,8 @@ static void StartMemTrace() {
 
 int main(int argc, char** argv) {
     SimsSimulation::SceneExporter::NearArt = false;
+    SimsSimulation::SceneExporter::FarArt = false;
+    SimsSimulation::SceneExporter::SurroundingPlants = false;
     StartMemTrace();
     Options options;
     try {
