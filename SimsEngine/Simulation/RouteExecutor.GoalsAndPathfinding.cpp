@@ -1489,15 +1489,16 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
 
     const int nodeCount = partition.CellCount;
     // (Estimate, Cost, Sequence, id). The sequence makes every priority distinct.
-    using QueueEntry = std::tuple<double, double, std::int64_t, int>;
+    using QueueEntry = std::tuple<float, float, std::int64_t, int>;
     std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> queue;
-    std::vector<double> costs(static_cast<std::size_t>(nodeCount), std::numeric_limits<double>::infinity());
+    // Floats: the PS2 has no double arithmetic, and these loops are most of a long route search.
+    std::vector<float> costs(static_cast<std::size_t>(nodeCount), std::numeric_limits<float>::infinity());
     std::vector<int> previous(static_cast<std::size_t>(nodeCount));
     std::vector<std::uint8_t> visited(static_cast<std::size_t>(nodeCount));
     world.EnterPersonCollisionScope();
     const Finally scope{[&] { world.ExitPersonCollisionScope(); }};
 
-    costs[static_cast<std::size_t>(startId)] = 0.0;
+    costs[static_cast<std::size_t>(startId)] = 0.0f;
     int visitedCount = 0;
     std::int64_t sequence = 0;
     int rejectedPlacements = 0;
@@ -1554,7 +1555,7 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
         if (!allowed) rejectedPlacements++;
         return allowed;
     };
-    queue.emplace(DistanceBetweenNodeCenters(at(startId), at(endId)), 0.0, sequence++, startId);
+    queue.emplace(DistanceBetweenNodeCenters(at(startId), at(endId)), 0.0f, sequence++, startId);
 
     while (!queue.empty()) {
         const auto [queuedEstimate, queuedCost, queuedSequence, currentId] = queue.top();
@@ -1564,7 +1565,7 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
             continue;
         visited[static_cast<std::size_t>(currentId)] = 1;
         visitedCount++;
-        const double currentCost = costs[static_cast<std::size_t>(currentId)];
+        const float currentCost = costs[static_cast<std::size_t>(currentId)];
         if (currentId == endId) {
             pathCost = currentCost;
             break;
@@ -1596,11 +1597,11 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
             const int dy1 = interfaceY - current.CenterY;
             const int dx2 = next.CenterX - interfaceX;
             const int dy2 = next.CenterY - interfaceY;
-            const double edgeDistance = std::sqrt(static_cast<double>(dx1 * dx1 + dy1 * dy1)) +
-                                        std::sqrt(static_cast<double>(dx2 * dx2 + dy2 * dy2));
-            const double edgeCost =
-                static_cast<double>((current.Cost + std::int64_t{2} + next.Cost) >> 1) * edgeDistance;
-            const double nextCost = currentCost + edgeCost;
+            const float edgeDistance = std::sqrt(static_cast<float>(dx1 * dx1 + dy1 * dy1)) +
+                                       std::sqrt(static_cast<float>(dx2 * dx2 + dy2 * dy2));
+            const float edgeCost =
+                static_cast<float>((current.Cost + std::int64_t{2} + next.Cost) >> 1) * edgeDistance;
+            const float nextCost = currentCost + edgeCost;
             if (costs[static_cast<std::size_t>(nextId)] <= nextCost) continue;
             costs[static_cast<std::size_t>(nextId)] = nextCost;
             previous[static_cast<std::size_t>(nextId)] = currentId;
@@ -1792,10 +1793,10 @@ TilePoint RouteExecutor::FindPartitionInterface(const PartitionCell& first, cons
     return TilePoint{(minX + maxX) / 2, sharedY};
 }
 
-double RouteExecutor::DistanceBetweenNodeCenters(const PartitionCell& first, const PartitionCell& second) {
+float RouteExecutor::DistanceBetweenNodeCenters(const PartitionCell& first, const PartitionCell& second) {
     const int deltaX = second.CenterX - first.CenterX;
     const int deltaY = second.CenterY - first.CenterY;
-    return std::sqrt(static_cast<double>(deltaX * deltaX + deltaY * deltaY));
+    return std::sqrt(static_cast<float>(deltaX * deltaX + deltaY * deltaY));
 }
 
 bool RouteExecutor::CanCaptureRouteSnapshot(SimulationWorld& world, const RouteState& route) {

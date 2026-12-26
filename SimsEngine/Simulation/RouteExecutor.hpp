@@ -371,7 +371,7 @@ private:
     static void SmoothPartitionPath(const std::vector<PartitionCell>& cells, const std::vector<int>& nodeIds,
                                     std::vector<TilePoint>& points);
     static TilePoint FindPartitionInterface(const PartitionCell& first, const PartitionCell& second);
-    static double DistanceBetweenNodeCenters(const PartitionCell& first, const PartitionCell& second);
+    static float DistanceBetweenNodeCenters(const PartitionCell& first, const PartitionCell& second);
     static bool CanCaptureRouteSnapshot(SimulationWorld& world, const RouteState& route);
     static RouteState TracePortalCallbackSnapshot(SimulationWorld& world, XPerson* person, const RouteState& route);
     static std::string RouteWorldSnapshot(SimulationWorld& world, XPerson* person, ObjectPosition source,

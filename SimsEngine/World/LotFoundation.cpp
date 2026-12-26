@@ -74,7 +74,11 @@ IffFile LotFoundation::WriteTo(const IffFile& lot) const {
 LotFoundation LotFoundation::Clone() const { return LotFoundation(tiles_, units_, patterns_); }
 
 bool LotFoundation::Any() const {
-    return std::any_of(tiles_.begin(), tiles_.end(), [](std::uint8_t value) { return value != 0; });
+    if (anyRevision_ != revision_) {
+        any_ = std::any_of(tiles_.begin(), tiles_.end(), [](std::uint8_t value) { return value != 0; });
+        anyRevision_ = revision_;
+    }
+    return any_;
 }
 
 LotFoundation LotFoundation::WithOverhangs(const RoomMap* groundRooms,

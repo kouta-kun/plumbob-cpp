@@ -93,6 +93,8 @@ private:
     std::vector<std::uint8_t> units_;
     std::vector<std::uint16_t> patterns_;
     int revision_ = 0;
+    mutable int anyRevision_ = -1;  // Any() scans the whole lot, and every placement test asks
+    mutable bool any_ = false;
 };
 
 }  // namespace SimsEngine::World

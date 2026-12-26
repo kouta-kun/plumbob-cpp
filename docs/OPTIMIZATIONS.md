@@ -79,6 +79,13 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 
 ## Under consideration
 
+## Simulation
+
+| What | Effect (PCSX2) | Upstream? |
+|---|---|---|
+| "Does the lot have a foundation?" remembered until the foundation changes, not found by scanning all 4096 tiles at every placement test | with the next, the 1.3 to 2.5 s freezes during play are gone (longest pause without disc reads 2.5 to 0.84 s) | yes, if the C# scans too |
+| Route search costs in `float`, not `double` (the PS2 emulates doubles). Nearly equal routes may tie differently | measured with the above | no: a PC has hardware doubles |
+
 From the loading profile (PCSX2, after the fixes above: lot load 42 s, of which 28 s waits for the disc): Objects.far
 (17 MB read) and walls.iff (4.4 MB) are most of it, with 11 MB read more than once.
 
