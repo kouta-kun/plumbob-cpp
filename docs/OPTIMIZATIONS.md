@@ -85,8 +85,9 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 |---|---|---|
 | Interface pictures of up to 256 colours held as palette indices until their one upload (lossless) | about 2.7 MB | maybe: helps any client that loads the panels early |
 | Sim mesh binding tables in 2-byte numbers, face list not stored twice | small (under 0.3 MB; the tables were never large) | no |
+| Vertex buffers keep only what the PS2 draws with: ground 48 to 12 bytes a vertex, meshes 48 to 32 (VU1 reads the new layout) | vertex buffers 4.0 to 1.5 MB, picture unchanged | no: the PC shaders read the rest |
 
-Together: allocated memory 39.9 to 36.9 MB.
+The first two: allocated memory 39.9 to 36.9 MB.
 
 ## Simulation
 

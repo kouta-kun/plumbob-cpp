@@ -814,9 +814,7 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
         case Program::Terrain:
         case Program::Placement: {
             if (!g_pass.Storage) return;
-            struct Terrain {
-                float Position[2], Grass[2], Color[4], Dark[4];
-            };
+            using Terrain = SimsSDL::PackedTerrainVertex;
             const auto* vertices = reinterpret_cast<const Terrain*>(g_pass.Storage->Cpu.data());
             const auto available = g_pass.Storage->Cpu.size() / sizeof(Terrain);
             const bool terrain = program == Program::Terrain;
@@ -859,9 +857,10 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
                 Vertex corners[3];
                 for (int k = 0; k < 3; k++) {
                     const Terrain& v = vertices[i + k];
-                    const Rgba c = terrain ? Rgba{Byte(v.Color[0] * tint[0]), Byte(v.Color[1] * tint[1]),
-                                                  Byte(v.Color[2] * tint[2]), Byte(v.Color[3] * q.Tint.W)}
-                                           : Rgba{Byte(v.Color[0]), Byte(v.Color[1]), Byte(v.Color[2]), Byte(v.Color[3])};
+                    constexpr float Unit = 1.0f / 255.0f;
+                    const Rgba c = terrain ? Rgba{Byte(v.Color[0] * Unit * tint[0]), Byte(v.Color[1] * Unit * tint[1]),
+                                                  Byte(v.Color[2] * Unit * tint[2]), Byte(v.Color[3] * Unit * q.Tint.W)}
+                                           : Rgba{v.Color[0], v.Color[1], v.Color[2], v.Color[3]};
                     corners[k] = {x[k], y[k], 0, 0, 0, c};
                 }
                 Triangle(corners, false, 0, 0);
@@ -874,9 +873,7 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             if (!g_pass.Storage || pipeline->Depth == DepthMode::MeshDepthPrepass ||
                 pipeline->Depth == DepthMode::MeshDepthBack)
                 return;
-            struct Avatar {
-                float Position[4], Uv[2], Padding[2], Normal[4];
-            };
+            using Avatar = SimsSDL::PackedAvatarVertex;
             const auto* vertices = reinterpret_cast<const Avatar*>(g_pass.Storage->Cpu.data());
             const auto available = g_pass.Storage->Cpu.size() / sizeof(Avatar);
             const auto base = std::bit_cast<std::uint32_t>(q.DepthInterval.X);

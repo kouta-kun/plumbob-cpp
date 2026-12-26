@@ -5,7 +5,7 @@
 ;   2  offset; w: 65535  6  the GIF tag: ST, RGBAQ, XYZ2 for each vertex
 ;   3  texture scale     7  the centre of the area triangles may reach into
 ;   8  one over its half extent (z: 0)
-;   9  the vertices, as the client holds them: position, texture coordinates, normal (not read)
+;   9  the vertices, as the client holds them: position, texture coordinates
 ; 521  the packet built here
         .vu
         .align 4
@@ -26,10 +26,10 @@ vu1_avatar_code:
 triangle:
         nop                                     lq      VF10, 0(VI03)
         nop                                     lq      VF11, 1(VI03)
-        mul.xyz         VF12, VF10, VF01        lq      VF13, 3(VI03)
-        add.xyz         VF12, VF12, VF02        lq      VF14, 4(VI03)
-        mul.xy          VF11, VF11, VF03        lq      VF15, 6(VI03)
-        addw.z          VF11, VF00, VF00w       lq      VF16, 7(VI03)
+        mul.xyz         VF12, VF10, VF01        lq      VF13, 2(VI03)
+        add.xyz         VF12, VF12, VF02        lq      VF14, 3(VI03)
+        mul.xy          VF11, VF11, VF03        lq      VF15, 4(VI03)
+        addw.z          VF11, VF00, VF00w       lq      VF16, 5(VI03)
         mul.xyz         VF17, VF13, VF01        nop
         add.xyz         VF17, VF17, VF02        nop
         mul.xy          VF14, VF14, VF03        nop
@@ -66,7 +66,7 @@ triangle:
         nop                                     isw.w   VI00, 5(VI04)
         nop                                     iaddiu  VI01, VI01, 0x7FFF      ; bit 15: do not draw
         nop                                     isw.w   VI01, 8(VI04)
-        nop                                     iaddiu  VI03, VI03, 9
+        nop                                     iaddiu  VI03, VI03, 6
         nop                                     iaddiu  VI04, VI04, 9
         nop                                     isubiu  VI02, VI02, 3
         nop                                     nop

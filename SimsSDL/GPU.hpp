@@ -2,6 +2,7 @@
 
 // GPU.cs: the SDL_GPU device, textures, buffers, shaders, pipelines and uploads. Not ported: shader hot reload,
 // plugin pipelines, pipeline pre-warming, the Direct3D and Metal paths and the upload transfer buffer pool.
+#include <algorithm>
 #include <SDL3/SDL.h>
 
 #include <cstdint>
@@ -52,6 +53,37 @@ struct AvatarVertex {
     Base::Vector2 Padding;
     Base::Vector4 Normal;
 };
+
+// How an element of a storage buffer is kept: as it is, except on the PS2, whose drawing code (ps2/gs.cpp,
+// ps2/vu1_avatar.vsm) reads little of a vertex.
+template <class T>
+struct Stored {
+    using Type = T;
+};
+#ifdef _EE
+struct PackedTerrainVertex {
+    float Position[2];
+    std::uint8_t Color[4];
+    static PackedTerrainVertex From(const TerrainVertex& v) {
+        const auto byte = [](float c) { return static_cast<std::uint8_t>(std::clamp(c, 0.0f, 1.0f) * 255.0f + 0.5f); };
+        return {{v.Position.X, v.Position.Y}, {byte(v.Color.X), byte(v.Color.Y), byte(v.Color.Z), byte(v.Color.W)}};
+    }
+};
+struct PackedAvatarVertex {
+    float Position[4], Uv[2], Padding[2];  // two quadwords, for VU1
+    static PackedAvatarVertex From(const AvatarVertex& v) {
+        return {{v.Position.X, v.Position.Y, v.Position.Z, v.Position.W}, {v.Uv.X, v.Uv.Y}, {v.Padding.X, v.Padding.Y}};
+    }
+};
+template <>
+struct Stored<TerrainVertex> {
+    using Type = PackedTerrainVertex;
+};
+template <>
+struct Stored<AvatarVertex> {
+    using Type = PackedAvatarVertex;
+};
+#endif
 
 struct SpriteBatchVertex {
     Base::Vector4 Rect;
@@ -186,20 +218,28 @@ public:
     template <class T>
     GPUBufferPtr MakeStorageBuffer(const std::vector<T>& elements) {
         if (elements.empty()) return nullptr;
-        auto buffer = MakeBuffer(static_cast<int>(elements.size()), elements.size() * sizeof(T));
-        UploadBufferBytes(*buffer, std::as_bytes(std::span(elements)), false);
+        auto buffer = MakeBuffer(static_cast<int>(elements.size()), elements.size() * sizeof(typename Stored<T>::Type));
+        UploadIntoBuffer(*buffer, std::span<const T>(elements));
         return buffer;
     }
     template <class T>
     GPUBufferPtr MakeStorageBufferCapacity(int capacity) {
         if (capacity <= 0) throw Base::ArgumentOutOfRangeException("capacity");
-        return MakeBuffer(capacity, static_cast<std::size_t>(capacity) * sizeof(T));
+        return MakeBuffer(capacity, static_cast<std::size_t>(capacity) * sizeof(typename Stored<T>::Type));
     }
     template <class T>
     void UploadIntoBuffer(const GPUBuffer& target, std::span<const T> elements) {
         if (elements.empty()) return;
-        if (elements.size_bytes() > target.ByteSize) throw Base::ArgumentOutOfRangeException("Upload exceeds buffer size");
-        UploadBufferBytes(target, std::as_bytes(elements), false);
+        using Kept = typename Stored<T>::Type;
+        if (elements.size() * sizeof(Kept) > target.ByteSize) throw Base::ArgumentOutOfRangeException("Upload exceeds buffer size");
+        if constexpr (std::is_same_v<Kept, T>) {
+            UploadBufferBytes(target, std::as_bytes(elements), false);
+        } else {
+            std::vector<Kept> kept;
+            kept.reserve(elements.size());
+            for (const T& element : elements) kept.push_back(Kept::From(element));
+            UploadBufferBytes(target, std::as_bytes(std::span(kept)), false);
+        }
     }
 
     // Uploads made inside `body` share one copy pass on `command`, or on a command buffer of their own.

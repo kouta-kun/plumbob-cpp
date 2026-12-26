@@ -7,7 +7,7 @@
 namespace ps2::vu1 {
 
 struct Draw {
-    const void* Vertices = nullptr;  // 48 bytes each, on a quadword: position, texture coordinates, normal
+    const void* Vertices = nullptr;  // 32 bytes each, on a quadword: position, texture coordinates
     int Count = 0;                   // a multiple of three
     float Scale[3] = {}, Offset[3] = {};  // position to GS screen units and depth
     float TextureScale[2] = {1, 1};

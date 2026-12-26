@@ -24,7 +24,7 @@ constexpr std::uint32_t Unpack(int count, int address) { return 0x6C000000u | ((
 // DMA tags: what follows, what is elsewhere, and the last.
 enum Tag : std::uint32_t { Cnt = 1, Ref = 3, End = 7 };
 
-constexpr int Batch = 84;          // vertices: three quadwords each, and an unpack takes 255 at most
+constexpr int Batch = 126;         // vertices: two quadwords each, and an unpack takes 255 at most
 constexpr int HeaderWords = 9 * 4;
 
 struct alignas(16) Chain {
@@ -67,7 +67,7 @@ void Init() {
 
 void Submit(const Draw& draw) {
     const auto* vertices = static_cast<const std::uint8_t*>(draw.Vertices);
-    SyncDCache(const_cast<std::uint8_t*>(vertices), const_cast<std::uint8_t*>(vertices) + draw.Count * 48);
+    SyncDCache(const_cast<std::uint8_t*>(vertices), const_cast<std::uint8_t*>(vertices) + draw.Count * 32);
     for (int at = 0; at < draw.Count; at += Batch) {
         const int count = std::min(Batch, draw.Count - at);
         // Room for this batch's tags and header, and the end.
@@ -94,7 +94,7 @@ void Submit(const Draw& draw) {
         put(7, draw.Centre[0], draw.Centre[1], 0, 0);
         put(8, 1.0f / draw.HalfExtent[0], 1.0f / draw.HalfExtent[1], 0, 0);
         g_chain.Used += HeaderWords;
-        g_chain.Add(Ref, count * 3, vertices + at * 48, Nop, Unpack(count * 3, 9));
+        g_chain.Add(Ref, count * 2, vertices + at * 32, Nop, Unpack(count * 2, 9));
         // FLUSHA first: what the other path still holds has to reach the GS before this program's packet does.
         g_chain.Add(Cnt, 0, nullptr, Flusha, Mscal);
         g_chain.Add(Cnt, 0, nullptr, Flush, Nop);
