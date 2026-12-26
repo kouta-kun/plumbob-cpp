@@ -12,6 +12,7 @@
 #include "Base/File.hpp"
 #include "Base/MemMark.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
+#include "SimsSimulation/SceneExporter.hpp"
 #include "SimsSimulation/Neighborhoods.hpp"
 #include "SimsSimulation/ProfileBootstrap.hpp"
 #include "SimsSimulation/SimulationServer.hpp"
@@ -40,6 +41,7 @@ void Report(const char* what) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    SimsSimulation::SceneExporter::NearArt = false;
     if (argc < 3) {
         std::printf("usage: sims_load <game> <workspace> [house]\n");
         return 2;

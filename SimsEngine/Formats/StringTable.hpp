@@ -27,6 +27,7 @@ public:
     // The result lives as long as the chunk.
     static const std::vector<std::string>& CachedLanguage(const IffFile& file, const IffChunk& chunk,
                                                           std::uint8_t language);
+    static std::vector<std::string> UncachedLanguage(const IffFile& file, const IffChunk& chunk, std::uint8_t language);
     static StringTable Read(const IffFile& file, const IffChunk& chunk);
 
     std::vector<std::string> ForLanguage(std::uint8_t language) const;

@@ -396,12 +396,12 @@ void DumpGame(const std::string& root) {
             }
             const auto archive = FarArchive::Open(path);
             for (const auto& entry : archive->Entries()) {
-                Line("entry " + Hex(entry.Name) + " " + S(entry.Offset) + " " + S(entry.Size) + " " +
+                Line("entry " + Hex(std::string(entry.Name)) + " " + S(entry.Offset) + " " + S(entry.Size) + " " +
                      X16(Digest(archive->Read(entry))));
-                if (EndsWith(entry.Name, ".iff"))
+                if (EndsWith(std::string(entry.Name), ".iff"))
                     Guard([&] { DumpIff(archive->ReadIff(entry, relative)); });
-                else if (EndsWith(entry.Name, ".skn") || EndsWith(entry.Name, ".bmf"))
-                    Guard([&] { DumpMesh(archive->Read(entry), entry.Name); });
+                else if (EndsWith(std::string(entry.Name), ".skn") || EndsWith(std::string(entry.Name), ".bmf"))
+                    Guard([&] { DumpMesh(archive->Read(entry), std::string(entry.Name)); });
             }
         });
     }
@@ -596,8 +596,8 @@ void DumpLots(const std::string& root) {
             Guard([&] {
                 const auto archive = FarArchive::Open(path);
                 for (const auto& entry : archive->Entries()) {
-                    Source source{relative + ":" + entry.Name, nullptr, [archive, entry] { return archive->Read(entry); }};
-                    if (EndsWith(entry.Name, ".iff"))
+                    Source source{relative + ":" + std::string(entry.Name), nullptr, [archive, entry] { return archive->Read(entry); }};
+                    if (EndsWith(std::string(entry.Name), ".iff"))
                         source.Iff = [archive, entry, relative] { return archive->ReadIff(entry, relative); };
                     sources.push_back(std::move(source));
                 }
@@ -730,9 +730,9 @@ void DumpContent(const std::string& root) {
         Line(std::string(kind) + " folders " + S(static_cast<long long>(path->Folders().size())) + " files " +
              S(static_cast<long long>(path->Files().size())) + " shadowed " + S(static_cast<long long>(path->Shadowed().size())));
         for (const auto& [folder, sources] : path->Folders()) Line(" d " + Hex(folder) + " " + Join(sources, ",", rel));
-        for (const auto& file : path->Files()) Line(" f " + Hex(file.Name) + " " + Hex(file.Folder) + " " + rel(file.Source));
+        for (const auto& file : path->Files()) Line(" f " + Hex(file.Name()) + " " + Hex(file.Folder()) + " " + rel(file.Source()));
         for (const std::string extension : {".cmx", ".BCF", ".bmp"})
-            Line(" x " + extension + " " + Join(path->OfExtension(extension), ",", [](const CharacterFile* f) { return Hex(f->Name); }));
+            Line(" x " + extension + " " + Join(path->OfExtension(extension), ",", [](const CharacterFile* f) { return Hex(f->Name()); }));
         std::uint64_t total = 0;
         for (std::size_t index = 0; index < path->Files().size(); index += 97)
             total = total * 31 + Digest(path->Files()[index].Read());

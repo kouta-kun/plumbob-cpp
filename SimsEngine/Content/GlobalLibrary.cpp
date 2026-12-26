@@ -248,13 +248,16 @@ GlobalLibrary::GlobalLibrary(std::optional<std::string> folder) : folder_(std::m
         if (path.size() >= 4 && Base::EqualsOrdinalIgnoreCase(std::string_view(path).substr(path.size() - 4), ".far")) {
             const auto archive = FarArchive::Open(path);
             for (const auto& entry : archive->Entries()) {
-                auto name = entry.Name;
+                std::string name(entry.Name);
                 std::replace(name.begin(), name.end(), '\\', '/');
-                sources_.try_emplace(Base::Path::GetFileName(name), [archive, entry] { return archive->Read(entry); });
+                sources_.try_emplace(Base::Path::GetFileName(name), [archive, entry](const std::string& key) {
+                    return Formats::IffFile::FromFarEntry(archive, entry, key);
+                });
             }
         } else {
-            sources_.insert_or_assign(Base::Path::GetFileName(path),
-                                      [path] { return Base::ReadOnlyMemory(Base::ReadAllBytes(path)); });
+            sources_.insert_or_assign(Base::Path::GetFileName(path), [path](const std::string& key) {
+                return Formats::IffFile(Base::ReadOnlyMemory(Base::ReadAllBytes(path)), key);
+            });
         }
     }
     global_ = Load("Global");
@@ -278,7 +281,7 @@ GlobalLibrary::FilePointer GlobalLibrary::Load(const std::string& name) {
     }
     FilePointer file;
     try {
-        file = std::make_shared<const IffFile>(source->second(), key);
+        file = std::make_shared<const IffFile>(source->second(key));
     } catch (const ResourceFormatException& error) {
         Missing.emplace_back(name, error.what());
         file = nullptr;

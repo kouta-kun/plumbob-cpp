@@ -40,13 +40,13 @@ std::string BuildSearchPathCacheKey(const std::string& gameRoot, const Character
     feed(Base::GetFullPath(gameRoot));
     feed(std::to_string(skins.Files().size()));
     for (const auto& file : skins.Files()) {
-        feed(file.Source);
-        feed(file.Name);
+        feed(file.Source());
+        feed(file.Name());
     }
     feed(std::to_string(animationPath.Files().size()));
     for (const auto& file : animationPath.Files()) {
-        feed(file.Source);
-        feed(file.Name);
+        feed(file.Source());
+        feed(file.Name());
     }
     return Base::Sha256::ToHex(hasher.Finish());
 }
@@ -103,14 +103,14 @@ RootMotion ReadStandardRootMotionSamples(int rootFrameCount, int rootFirstFrame,
     if (!curveFiles.TryGetValue(curveName + ".cfp", candidates)) return result;
     for (const auto* candidate : candidates) {
         try {
-            const CurveKey key{candidate->Source, candidate->Name, translationCount, rotationCount};
+            const CurveKey key{candidate->Source(), candidate->Name(), translationCount, rotationCount};
             std::shared_ptr<const Formats::AnimationCurves> curves;
             {
                 std::lock_guard guard(decodedCurves.Lock);
                 auto found = decodedCurves.Items.find(key);
                 if (found == decodedCurves.Items.end()) {
                     auto decoded = std::make_shared<const Formats::AnimationCurves>(Formats::AnimationCurveFile::Read(
-                        candidate->Read(), candidate->Source + ":" + candidate->Name, translationCount, rotationCount));
+                        candidate->Read(), candidate->Source() + ":" + candidate->Name(), translationCount, rotationCount));
                     found = decodedCurves.Items.emplace(key, std::move(decoded)).first;
                 }
                 curves = found->second;
@@ -184,14 +184,14 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
         for (const auto& file : (*path)->Files()) {
             const auto extension = file.Extension();
             if (!IsAnimationExtension(extension, ".bcf") && !IsAnimationExtension(extension, ".cmx")) continue;
-            if (!seenFiles.insert({file.Source, file.Name}).second) continue;
+            if (!seenFiles.insert({file.Source(), file.Name()}).second) continue;
             pending.emplace_back(*path, &file);
         }
     }
     for (const auto& [path, file] : pending) {
         try {
             const auto bytes = file->Read();
-            const std::string source = file->Source + ":" + file->Name;
+            const std::string source = file->Source() + ":" + file->Name();
             auto data = IsAnimationExtension(file->Extension(), ".cmx") ? CharacterData::ReadText(bytes, source)
                                                                          : CharacterData::ReadBinary(bytes, source);
             index->ParsedFiles.push_back({path, file, std::move(data), 0});
@@ -222,11 +222,11 @@ AvatarAnimations::IndexPointer BuildSharedIndex(const std::string& gameRoot, con
     for (const auto* path : {&skins, &animationPath}) {
         for (const auto& file : (*path)->Files()) {
             if (!IsAnimationExtension(file.Extension(), ".cfp")) continue;
-            if (!seenCurves.insert({file.Source, file.Name}).second) continue;
+            if (!seenCurves.insert({file.Source(), file.Name()}).second) continue;
             std::vector<const CharacterFile*> list;
-            curves->TryGetValue(file.Name, list);
+            curves->TryGetValue(file.Name(), list);
             list.push_back(&file);
-            curves->Set(file.Name, std::move(list));
+            curves->Set(file.Name(), std::move(list));
         }
     }
     index->Curves = std::move(curves);
@@ -333,7 +333,7 @@ std::shared_ptr<const CharacterData> AvatarAnimations::SharedCharacterIndex::Loa
     const auto& parsed = ParsedFiles.at(file);
     try {
         const auto bytes = parsed.File->Read();
-        const std::string source = parsed.File->Source + ":" + parsed.File->Name;
+        const std::string source = parsed.File->Source() + ":" + parsed.File->Name();
         auto data = std::make_shared<const CharacterData>(IsAnimationExtension(parsed.File->Extension(), ".cmx")
                                                               ? CharacterData::ReadText(bytes, source)
                                                               : CharacterData::ReadBinary(bytes, source));

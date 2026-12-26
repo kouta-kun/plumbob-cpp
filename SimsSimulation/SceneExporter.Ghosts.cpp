@@ -181,7 +181,7 @@ bool SceneExporter::AppendDgrpGhostSprites(const Content::ObjectEntry& entry, st
         }
         out.Level = level;
         out.Room = room;
-        out.Near = Zoom(nearImage, 2.f);
+        if (NearArt) out.Near = Zoom(nearImage, 2.f);
         out.Far = Zoom(farImage, 0.5f);
         sprites.push_back(std::move(out));
     }

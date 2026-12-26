@@ -123,7 +123,7 @@ std::shared_ptr<const LoadedCatalog> Load(const std::string& game, const ObjectR
             std::optional<CharacterData> data;
             try {
                 const auto bytes = file.Read();
-                data = isCmx ? CharacterData::ReadText(bytes, file.Source) : CharacterData::ReadBinary(bytes, file.Source);
+                data = isCmx ? CharacterData::ReadText(bytes, file.Source()) : CharacterData::ReadBinary(bytes, file.Source());
             } catch (const SimsEngine::Formats::ResourceFormatException&) {
                 continue;
             } catch (const Base::InvalidDataException&) {
@@ -177,7 +177,7 @@ std::shared_ptr<const LoadedCatalog> Load(const std::string& game, const ObjectR
     for (const CharacterFile& file : CharacterSearchPath::Textures(game, registry)->Files()) {
         const auto extension = file.Extension();
         if (!Base::EqualsOrdinalIgnoreCase(extension, ".bmp") && !Base::EqualsOrdinalIgnoreCase(extension, ".tga")) continue;
-        const auto name = Base::Path::GetFileNameWithoutExtension(file.Name);
+        const auto name = Base::Path::GetFileNameWithoutExtension(file.Name());
         if (loaded->TextureSet.TryAdd(name, name)) loaded->Textures.push_back(name);
     }
 
@@ -373,8 +373,8 @@ std::optional<std::string> HouseholdAppearance::TryReadEmbeddedMeshTexture(const
 
     try {
         const auto bytes = meshFile->Read();
-        const auto mesh = Base::EqualsOrdinalIgnoreCase(meshFile->Extension(), ".bmf") ? Mesh::ReadBinary(bytes, meshFile->Source)
-                                                                                       : Mesh::ReadText(bytes, meshFile->Source);
+        const auto mesh = Base::EqualsOrdinalIgnoreCase(meshFile->Extension(), ".bmf") ? Mesh::ReadBinary(bytes, meshFile->Source())
+                                                                                       : Mesh::ReadText(bytes, meshFile->Source());
         const auto candidate = Base::Path::GetFileNameWithoutExtension(std::string(Base::Trim(mesh.Texture)));
         if (candidate.empty() || Base::EqualsOrdinalIgnoreCase(candidate, "x") || Base::EqualsOrdinalIgnoreCase(candidate, "none"))
             return std::nullopt;

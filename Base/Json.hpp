@@ -21,12 +21,17 @@ public:
     using Exception::Exception;
 };
 
+// A value holds only what its kind needs (text, items or members, in one union): tile grids make tens of thousands.
 class Json {
 public:
-    enum class Kind { Null, False, True, Number, String, Array, Object };
+    enum class Kind : std::uint8_t { Null, False, True, Number, String, Array, Object };
 
-    Json() = default;
-    Json(bool value) : kind_(value ? Kind::True : Kind::False) {}
+    Json() : text_() {}
+    Json(const Json& other);
+    Json(Json&& other) noexcept;
+    Json& operator=(Json other) noexcept;
+    ~Json() { Destroy(); }
+    Json(bool value) : kind_(value ? Kind::True : Kind::False), text_() {}
     Json(int value) : Json(static_cast<long long>(value)) {}
     Json(unsigned value) : Json(static_cast<unsigned long long>(value)) {}
     Json(long value) : Json(static_cast<long long>(value)) {}
@@ -39,14 +44,17 @@ public:
     Json(std::string value) : kind_(Kind::String), text_(std::move(value)) {}
     Json(std::string_view value) : kind_(Kind::String), text_(value) {}
 
-    static Json Array() { Json json; json.kind_ = Kind::Array; return json; }
-    static Json Array(std::vector<Json> items) { Json json = Array(); json.items_ = std::move(items); return json; }
-    static Json Object() { Json json; json.kind_ = Kind::Object; return json; }
+    static Json Array() { return Array(std::vector<Json>{}); }
+    static Json Array(std::vector<Json> items);
+    static Json Object();
     static Json Object(std::initializer_list<std::pair<std::string, Json>> members);
     // A number written exactly as given (it must be valid JSON number text).
     static Json RawNumber(std::string text);
     // A string written without escaping (Utf8JsonWriter.WriteBase64StringValue: the text must need none).
     static Json RawString(std::string text);
+    // An array kept as its compact JSON text (which must be what writing its items would give): large grids that are
+    // only written out. Items() parses it on first use, which is not safe against a concurrent reader.
+    static Json RawArray(std::string text);
 
     // JsonDocument.Parse: throws JsonException.
     static Json Parse(std::string_view text);
@@ -80,12 +88,16 @@ public:
     std::optional<std::uint8_t> TryByte() const;
     std::optional<double> TryDouble() const;
     std::optional<float> TrySingle() const;
-    const std::string& RawText() const { return text_; }
+    // The number text or string value; empty for other kinds.
+    const std::string& RawText() const;
 
-    const std::vector<Json>& Items() const { return items_; }
-    std::vector<Json>& Items() { return items_; }
-    const std::vector<std::pair<std::string, Json>>& Members() const { return members_; }
-    std::vector<std::pair<std::string, Json>>& Members() { return members_; }
+    // Empty (and not to be added to) unless this is an array or object.
+    const std::vector<Json>& Items() const;
+    std::vector<Json>& Items() { return const_cast<std::vector<Json>&>(static_cast<const Json*>(this)->Items()); }
+    const std::vector<std::pair<std::string, Json>>& Members() const;
+    std::vector<std::pair<std::string, Json>>& Members() {
+        return const_cast<std::vector<std::pair<std::string, Json>>&>(static_cast<const Json*>(this)->Members());
+    }
 
     // Compact output, or two-space indented output like WriteIndented.
     std::string ToString(bool indented = false) const;
@@ -98,13 +110,24 @@ public:
     static std::string FormatSingle(float value);
 
 private:
+    enum class Held { Text, Items, Members };
+    Held Holds() const {
+        if (kind_ == Kind::Object) return Held::Members;
+        return kind_ == Kind::Array && !raw_ ? Held::Items : Held::Text;
+    }
+    void Destroy() noexcept;
+    void MoveFrom(Json& other) noexcept;
+    void Materialize() const;
     void WriteValue(std::string& out, bool indented, int depth) const;
 
     Kind kind_ = Kind::Null;
     bool unescaped_ = false;
-    std::string text_;  // number text or string value
-    std::vector<Json> items_;
-    std::vector<std::pair<std::string, Json>> members_;
+    bool raw_ = false;  // an array still held as text
+    union {
+        std::string text_;  // number text, string value or raw array
+        std::vector<Json> items_;
+        std::vector<std::pair<std::string, Json>> members_;
+    };
 };
 
 }  // namespace Base

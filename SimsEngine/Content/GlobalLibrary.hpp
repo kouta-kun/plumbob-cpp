@@ -73,7 +73,7 @@ private:
 
     std::mutex loadLock_;
     ByName<FilePointer> files_;
-    ByName<std::function<Base::ReadOnlyMemory()>> sources_;
+    ByName<std::function<Formats::IffFile(const std::string&)>> sources_;
     std::optional<std::string> folder_;
     FilePointer global_;
 };

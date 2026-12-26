@@ -1262,21 +1262,33 @@ LotTiles SimulationServer::EffectiveLotTiles(const IffFile& currentLot, World* a
 
 namespace {
 
+// The tile grids are written as text: thousands of values each, and nothing reads them back on this side.
 Json Mask(const std::vector<bool>& mask) {
-    auto array = Json::Array();
-    for (const bool value : mask) array.Add(value);
-    return array;
+    std::string text = "[";
+    text.reserve(mask.size() * 6 + 2);
+    for (const bool value : mask) {
+        if (text.size() > 1) text += ',';
+        text += value ? "true" : "false";
+    }
+    text += ']';
+    text.shrink_to_fit();
+    return Json::RawArray(std::move(text));
 }
 
-Json WallCell(const std::uint8_t* cell) {
-    const auto at = [&](int index) { return cell != nullptr ? static_cast<int>(cell[index]) : 0; };
-    return Json::Object({{"segments", at(0)},
-                         {"topLeftStyle", at(2)},
-                         {"topRightStyle", at(3)},
-                         {"topLeftPattern", at(4)},
-                         {"topRightPattern", at(5)},
-                         {"bottomLeftPattern", at(6)},
-                         {"bottomRightPattern", at(7)}});
+void AppendWallCell(std::string& text, const std::uint8_t* cell) {
+    constexpr std::pair<const char*, int> fields[] = {
+        {"segments", 0},          {"topLeftStyle", 2},      {"topRightStyle", 3},    {"topLeftPattern", 4},
+        {"topRightPattern", 5},   {"bottomLeftPattern", 6}, {"bottomRightPattern", 7}};
+    char separator = '{';
+    for (const auto& [name, index] : fields) {
+        text += separator;
+        text += '"';
+        text += name;
+        text += "\":";
+        text += std::to_string(static_cast<int>(cell[index]));
+        separator = ',';
+    }
+    text += '}';
 }
 
 }  // namespace
@@ -1316,9 +1328,14 @@ Json SimulationServer::StateFloors() {
     const auto width = LotWidth(), height = LotHeight();
     std::vector<int> result(static_cast<std::size_t>(width * height));
     const auto toJson = [](const std::vector<int>& values) {
-        auto array = Json::Array();
-        for (const auto value : values) array.Add(value);
-        return array;
+        std::string text = "[";
+        for (const auto value : values) {
+            if (text.size() > 1) text += ',';
+            text += std::to_string(value);
+        }
+        text += ']';
+        text.shrink_to_fit();
+        return Json::RawArray(std::move(text));
     };
     if (!lot) return toJson(result);
     const auto level = std::clamp(viewLevel, 1, LotGeometry::MaxSupportedStories);
@@ -1350,31 +1367,34 @@ Json SimulationServer::StateFloors() {
 
 Json SimulationServer::StateWalls() {
     const auto width = LotWidth(), height = LotHeight();
-    const auto empty = WallCell(nullptr);
-    if (!lot) {
-        auto array = Json::Array();
-        for (auto i = 0; i < width * height; i++) array.Add(empty);
-        return array;
-    }
+    const auto toJson = [](const std::vector<std::array<std::uint8_t, 8>>& cells) {
+        std::string text = "[";
+        for (const auto& cell : cells) {
+            if (text.size() > 1) text += ',';
+            AppendWallCell(text, cell.data());
+        }
+        text += ']';
+        text.shrink_to_fit();
+        return Json::RawArray(std::move(text));
+    };
+    std::vector<std::array<std::uint8_t, 8>> result(static_cast<std::size_t>(width * height), std::array<std::uint8_t, 8>{});
+    if (!lot) return toJson(result);
     const auto level = std::clamp(viewLevel, 1, LotGeometry::MaxSupportedStories);
-    if (stateWallsLot == lot && stateWallsLevel == level && stateWallsCache) return *stateWallsCache;
-    std::vector<Json> result(static_cast<std::size_t>(width * height), empty);
+    if (stateWallsLot == lot && stateWallsLevel == level && stateWallsCache) return toJson(*stateWallsCache);
     try {
         auto walls = LotWalls::Read(*lot, level);
         for (auto y = 0; y < height; y++)
             for (auto x = 0; x < width; x++) {
                 if (x >= LotWalls::Size || y >= LotWalls::Size) continue;
                 const auto cell = walls.At(x, y);
-                result[static_cast<std::size_t>(y * width + x)] = WallCell(cell.data());
+                std::copy_n(cell.begin(), 8, result[static_cast<std::size_t>(y * width + x)].begin());
             }
     } catch (const std::exception&) {
     }
-    auto array = Json::Array();
-    for (auto& cell : result) array.Add(std::move(cell));
     stateWallsLot = lot;
     stateWallsLevel = level;
-    stateWallsCache = array;
-    return array;
+    stateWallsCache = std::move(result);
+    return toJson(*stateWallsCache);
 }
 
 Json SimulationServer::State(bool includeArchitectureGrids, bool includeObjects) {

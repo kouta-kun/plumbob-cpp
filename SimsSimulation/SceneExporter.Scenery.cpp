@@ -409,7 +409,7 @@ SceneExporter::SceneryPrototypes SceneExporter::BuildSceneryPrototypes(
                 }
                 sprite.Level = 1;
                 if ((sp.Flags & 4) == 0) sprite.Room = 255;
-                sprite.Near = BuildZoom(nearImage, 2.f, ov != nullptr ? &ov->NearRgba : nullptr, ov != nullptr ? &ov->NearDepth : nullptr);
+                if (NearArt) sprite.Near = BuildZoom(nearImage, 2.f, ov != nullptr ? &ov->NearRgba : nullptr, ov != nullptr ? &ov->NearDepth : nullptr);
                 sprite.Far = BuildZoom(farImage, 0.5f, ov != nullptr ? &ov->FarRgba : nullptr, ov != nullptr ? &ov->FarDepth : nullptr);
                 sprite.Shadow = shadowId;
                 sprite.ShadowBrightness = shadowBrightness;

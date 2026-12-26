@@ -280,7 +280,7 @@ std::shared_ptr<const AvatarSceneGeometry::AnimationSource> AvatarSceneGeometry:
             if (candidates == nullptr) continue;
             for (const CharacterFile* candidate : *candidates) {
                 try {
-                    auto curves = AnimationCurveFile::Read(candidate->Read(), candidate->Source + ":" + candidate->Name, animation->TranslationCount,
+                    auto curves = AnimationCurveFile::Read(candidate->Read(), candidate->Source() + ":" + candidate->Name(), animation->TranslationCount,
                                                            animation->RotationCount);
                     auto source = std::make_shared<const AnimationSource>(AnimationSource{animation, std::move(curves), owner});
                     animations_.Set(name, source);
@@ -360,12 +360,12 @@ std::shared_ptr<const Mesh> AvatarSceneGeometry::ReadMeshUncached(const Characte
         const auto& fallbackPath = path == skins_ ? animationPath_ : skins_;
         resource = &Find(*fallbackPath, name, meshExtensions);
     }
-    if (const auto* cached = meshes_.Find(resource->Source)) return *cached;
+    if (const auto* cached = meshes_.Find(resource->Source())) return *cached;
     const auto bytes = resource->Read();
     auto parsed = std::make_shared<const Mesh>(Base::EqualsOrdinalIgnoreCase(resource->Extension(), ".skn")
-                                                   ? Mesh::ReadText(bytes, resource->Source)
-                                                   : Mesh::ReadBinary(bytes, resource->Source));
-    meshes_.Add(resource->Source, parsed);
+                                                   ? Mesh::ReadText(bytes, resource->Source())
+                                                   : Mesh::ReadBinary(bytes, resource->Source()));
+    meshes_.Add(resource->Source(), parsed);
     return parsed;
 }
 
@@ -385,7 +385,7 @@ AvatarSceneGeometry::TexturePointer AvatarSceneGeometry::ReadTexture(const std::
     if (!name || Trim(*name).empty()) throw Base::InvalidDataException("Saved avatar binding has no texture name");
     static const std::vector<std::string> textureExtensions{".bmp", ".tga"};
     const CharacterFile& resource = Find(*textures_, *name, textureExtensions);
-    if (const auto* cached = textureCache_.Find(resource.Source)) return *cached;
+    if (const auto* cached = textureCache_.Find(resource.Source())) return *cached;
     const Base::Bytes bytes = resource.Read().ToArray();
     int width, height;
     const std::string extension = resource.Extension();
@@ -406,8 +406,8 @@ AvatarSceneGeometry::TexturePointer AvatarSceneGeometry::ReadTexture(const std::
     result->Encoding = SimsEngine::World::MaterialFiles::ToLowerInvariant(extension.substr(1));
     result->Width = width;
     result->Height = height;
-    result->FileName = resource.Name;
-    textureCache_.Add(resource.Source, result);
+    result->FileName = resource.Name();
+    textureCache_.Add(resource.Source(), result);
     return result;
 }
 
@@ -865,7 +865,7 @@ std::shared_ptr<const AvatarSceneGeometry::SkateMesh> AvatarSceneGeometry::ReadS
         texture->Encoding = "png";
         texture->Width = width;
         texture->Height = height;
-        texture->FileName = textureFile->Name;
+        texture->FileName = textureFile->Name();
         const auto objBytes = obj->Read();
         auto model = std::make_shared<const SkateMesh>(ParseSkateObj(AsciiString(objBytes.Span()), stem, texture));
         skateMeshes_.Add(stem, model);

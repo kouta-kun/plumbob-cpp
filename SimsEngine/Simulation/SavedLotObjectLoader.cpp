@@ -1072,23 +1072,31 @@ void SavedLotObjectLoader::InitializeGenericSimsCallPersonTypeRecords(XObject* i
                                                                       std::uint8_t language) {
     auto* person = dynamic_cast<XPerson*>(instance);
     if (person == nullptr) return;
-    auto& records = person->GenericSimsCallPersonTypeRecords;
-    records.clear();
-    if (typeRegistry) {
+    using Records = std::vector<GenericSimsCallPersonTypeRecord>;
+    std::shared_ptr<const Records> records;
+    if (typeRegistry && typeRegistry->DerivedCache && typeRegistry->DerivedCacheLanguage == language) {
+        records = std::static_pointer_cast<const Records>(typeRegistry->DerivedCache);
+    } else if (typeRegistry) {
+        auto built = std::make_shared<Records>();
         for (const auto& entry : typeRegistry->Entries()) {
             const auto objectType = static_cast<std::int16_t>(entry->Definition[ObjdField::Type]);
             if (!GenericSimsCallPersonRecordTypes.Contains(objectType)) continue;
-            const std::int16_t index = CheckedShort(static_cast<int>(records.size()) + 1);
-            records.push_back(std::make_shared<GenericSimsCallPersonTypeRecord>(
-                entry->Index, index, static_cast<int>(entry->Guid()), objectType, entry->CatalogString(0, language),
-                entry->Chunk->Label));
+            const std::int16_t index = CheckedShort(static_cast<int>(built->size()) + 1);
+            built->emplace_back(entry->Index, index, static_cast<int>(entry->Guid()), objectType,
+                                entry->CatalogString(0, language), entry->Chunk->Label);
         }
+        built->shrink_to_fit();
+        records = std::move(built);
+        typeRegistry->DerivedCache = records;
+        typeRegistry->DerivedCacheLanguage = language;
     }
+    person->GenericSimsCallPersonTypeRecords = records;
 
     person->GenericSimsCallPersonTypeRecordIndex = 0;
-    for (const auto& record : records) {
-        if (instance->TypeRecord && record->TypeRecordKey == instance->TypeRecord->Key) {
-            if (record->Index > 0) person->GenericSimsCallPersonTypeRecordIndex = record->Index;
+    if (!records || !instance->TypeRecord) return;
+    for (const auto& record : *records) {
+        if (record.TypeRecordKey == instance->TypeRecord->Key) {
+            if (record.Index > 0) person->GenericSimsCallPersonTypeRecordIndex = record.Index;
             break;
         }
     }

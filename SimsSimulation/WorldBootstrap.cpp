@@ -79,7 +79,7 @@ void WarmSemiGlobals(GlobalLibrary& library) {
         if (EndsWith(path, ".far")) {
             const auto archive = FarArchive::Open(path);
             for (const auto& entry : archive->Entries()) {
-                auto name = entry.Name;
+                std::string name(entry.Name);
                 std::replace(name.begin(), name.end(), '\\', '/');
                 name = Base::Path::GetFileName(name);
                 if (EndsWith(name, ".iff")) library.Load(name);

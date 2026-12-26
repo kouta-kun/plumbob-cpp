@@ -468,7 +468,7 @@ std::vector<std::string> SoundBank::IndexFarArchivesAndDiskFiles(const std::stri
             const auto archive = FarArchive::Open(farPath);
             archives_.push_back(archive);
             for (const auto& entry : archive->Entries()) {
-                const auto norm = TrimStart(Replace(entry.Name, '\\', '/'), '/');
+                const auto norm = TrimStart(Replace(std::string(entry.Name), '\\', '/'), '/');
                 farEntries_.insert_or_assign(norm, FarAsset{archive, entry});
 
                 const auto fileName = GetFileName(norm);

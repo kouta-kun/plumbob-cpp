@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,9 +73,9 @@ class Objd {
 public:
     static Objd Read(const IffFile& file, const IffChunk& chunk);
 
-    const std::vector<std::uint16_t>& Fields() const { return fields_; }
+    const std::vector<std::uint16_t>& Fields() const { return *fields_; }
     std::uint16_t operator[](ObjdField field) const {
-        return static_cast<int>(field) < static_cast<int>(fields_.size()) ? fields_[static_cast<int>(field)] : 0;
+        return static_cast<int>(field) < static_cast<int>(fields_->size()) ? (*fields_)[static_cast<int>(field)] : 0;
     }
 
     std::uint32_t Version() const { return Pair(ObjdField::Version1, ObjdField::Version2); }
@@ -89,11 +90,13 @@ public:
     }
 
 private:
-    explicit Objd(std::vector<std::uint16_t> fields) : fields_(std::move(fields)) {}
+    explicit Objd(std::vector<std::uint16_t> fields)
+        : fields_(std::make_shared<const std::vector<std::uint16_t>>(std::move(fields))) {}
     std::uint32_t Pair(ObjdField low, ObjdField high) const {
         return (*this)[low] | std::uint32_t{(*this)[high]} << 16;
     }
-    std::vector<std::uint16_t> fields_;
+    // Never changed once read, so copies share it (the registry's archive cache and its entries hold the same ones).
+    std::shared_ptr<const std::vector<std::uint16_t>> fields_;
 };
 
 struct Objf {

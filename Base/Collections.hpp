@@ -1,9 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -45,12 +45,13 @@ public:
     auto begin() const { return Iterator<const std::vector<std::optional<Pair>>, const Pair>(&entries_, 0); }
     auto end() const { return Iterator<const std::vector<std::optional<Pair>>, const Pair>(&entries_, entries_.size()); }
 
-    std::size_t Count() const { return index_.size(); }
-    bool ContainsKey(const TKey& key) const { return index_.contains(key); }
+    std::size_t Count() const { return entries_.size() - free_.size(); }
+    bool ContainsKey(const TKey& key) const { return Find(key) != nullptr; }
 
     TValue* Find(const TKey& key) {
-        const auto found = index_.find(key);
-        return found == index_.end() ? nullptr : &entries_[found->second]->second;
+        if (slots_.empty()) return nullptr;
+        const auto slot = slots_[Probe(key)];
+        return slot == 0 ? nullptr : &entries_[slot - 1]->second;
     }
     const TValue* Find(const TKey& key) const { return const_cast<Dictionary*>(this)->Find(key); }
 
@@ -85,21 +86,57 @@ public:
         if (!TryAdd(key, std::move(value))) throw ArgumentException("An item with the same key has already been added.");
     }
     bool Remove(const TKey& key) {
-        const auto found = index_.find(key);
-        if (found == index_.end()) return false;
-        entries_[found->second].reset();
-        free_.push_back(found->second);
-        index_.erase(found);
+        if (slots_.empty()) return false;
+        std::size_t hole = Probe(key);
+        if (slots_[hole] == 0) return false;
+        const std::size_t removed = slots_[hole] - 1;
+        // Close the gap: move back each later entry of the run that may not be separated from its home by it.
+        const std::size_t mask = slots_.size() - 1;
+        for (std::size_t at = (hole + 1) & mask; slots_[at] != 0; at = (at + 1) & mask) {
+            const std::size_t home = Home(entries_[slots_[at] - 1]->first);
+            if (((at - home) & mask) >= ((at - hole) & mask)) {
+                slots_[hole] = slots_[at];
+                hole = at;
+            }
+        }
+        slots_[hole] = 0;
+        entries_[removed].reset();
+        free_.push_back(static_cast<std::uint32_t>(removed));
         return true;
     }
     void Clear() {
         entries_.clear();
         free_.clear();
-        index_.clear();
+        slots_.clear();
     }
 
 private:
+    // Fibonacci hashing: std::hash of an integer is the integer, which linear probing would cluster on.
+    std::size_t Home(const TKey& key) const {
+        const auto mixed = static_cast<std::uint64_t>(Hash{}(key)) * 0x9E3779B97F4A7C15ull;
+        return static_cast<std::size_t>(mixed >> 32) & (slots_.size() - 1);
+    }
+    // The slot holding `key`, or the free one where it would go. The table must not be empty.
+    std::size_t Probe(const TKey& key) const {
+        const std::size_t mask = slots_.size() - 1;
+        std::size_t at = Home(key);
+        while (slots_[at] != 0 && !Equal{}(entries_[slots_[at] - 1]->first, key)) at = (at + 1) & mask;
+        return at;
+    }
+    void Grow() {
+        std::vector<std::uint32_t> old(slots_.empty() ? 8 : slots_.size() * 2);
+        old.swap(slots_);
+        const std::size_t mask = slots_.size() - 1;
+        for (const auto slot : old) {
+            if (slot == 0) continue;
+            std::size_t at = Home(entries_[slot - 1]->first);
+            while (slots_[at] != 0) at = (at + 1) & mask;
+            slots_[at] = slot;
+        }
+    }
+    // The key must not be present.
     void Insert(const TKey& key, TValue value) {
+        if ((Count() + 1) * 4 > slots_.size() * 3) Grow();
         std::size_t slot = entries_.size();
         if (free_.empty()) {
             entries_.emplace_back(std::in_place, key, std::move(value));
@@ -108,12 +145,13 @@ private:
             free_.pop_back();
             entries_[slot].emplace(key, std::move(value));
         }
-        index_.emplace(key, slot);
+        slots_[Probe(entries_[slot]->first)] = static_cast<std::uint32_t>(slot + 1);
     }
 
     std::vector<std::optional<Pair>> entries_;
-    std::vector<std::size_t> free_;
-    std::unordered_map<TKey, std::size_t, Hash, Equal> index_;
+    std::vector<std::uint32_t> free_;
+    // Open addressing with linear probing: an index into entries_ plus one, 0 when free. Keys are not copied.
+    std::vector<std::uint32_t> slots_;
 };
 
 template <typename T, typename Hash = std::hash<T>, typename Equal = std::equal_to<T>>

@@ -52,6 +52,12 @@ const std::vector<std::string>& StringTable::CachedLanguage(const IffFile& file,
     return parsed.Languages.emplace(language, parsed.Table.ForLanguage(language)).first->second;
 }
 
+std::vector<std::string> StringTable::UncachedLanguage(const IffFile& file, const IffChunk& chunk,
+                                                       std::uint8_t language) {
+    const std::lock_guard lock(parsedMutex);  // a chunk's bytes are first read under it
+    return Read(file, chunk).ForLanguage(language);
+}
+
 StringTable StringTable::Read(const IffFile& file, const IffChunk& chunk) {
     auto reader = file.Reader(chunk);
     std::vector<StringEntry> entries;

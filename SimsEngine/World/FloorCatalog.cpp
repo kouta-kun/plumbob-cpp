@@ -176,7 +176,8 @@ std::shared_ptr<const IffFile> FloorCatalog::OpenCoreIffUncached(const std::stri
         for (const auto& file : Directory::EnumerateFiles(*folder)) {
             if (!Base::EqualsOrdinalIgnoreCase(Path::GetFileName(file), fileName)) continue;
             try {
-                return OpenShared(file);
+                // Of these files a lot uses a few sprites: the large chunks are read when asked for.
+                return std::make_shared<const IffFile>(IffFile::OpenLazyReadOnly(file));
             } catch (const std::exception&) {
             }
             break;
@@ -192,7 +193,7 @@ std::shared_ptr<const IffFile> FloorCatalog::OpenCoreIffUncached(const std::stri
             try {
                 const auto archive = FarArchive::Open(farPath);
                 for (const auto& e : archive->Entries())
-                    if (Base::EqualsOrdinalIgnoreCase(Path::GetFileName(ReplaceBackslashes(e.Name)), fileName))
+                    if (Base::EqualsOrdinalIgnoreCase(Path::GetFileName(ReplaceBackslashes(std::string(e.Name))), fileName))
                         return std::make_shared<const IffFile>(archive->ReadIff(e));
             } catch (const std::exception&) {
             }
@@ -307,7 +308,7 @@ MaterialIndex FloorCatalog::BuildMaterialIndex(const std::string& gameRoot, cons
         }
 
         for (const auto& entry : archive->Entries()) {
-            const auto entryNorm = ReplaceBackslashes(entry.Name);
+            const auto entryNorm = ReplaceBackslashes(std::string(entry.Name));
             if (!EndsWithIgnoreCase(entryNorm, extension)) continue;
             const auto key = MaterialFiles::ToLowerInvariant(Path::GetFileName(entryNorm));
             map.try_emplace(key, [archive, entry] { return std::make_shared<const IffFile>(archive->ReadIff(entry)); });

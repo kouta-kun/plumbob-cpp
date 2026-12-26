@@ -46,6 +46,16 @@ PS2 check (2026-12-25): `sims_load` runs on PCSX2 and uses what the 32-bit Linux
 `ps2/README.md`). Without the expansions (base game plus the career archive) the headless load is 62 MB instead of
 112 MB (64-bit), and the GL1 client 208 MB `malloc` instead of 268 MB.
 
+Headless data structures (2026-12-25), `sims_load` house 5, `malloc` in use after load (64-bit): 102 to 68.5 MB; 32-bit
+(`-m32`) 86.7 to 60.6 MB.
+- Person-type records shared per registry, and `CatalogString` no longer keeps parsed string tables: 101.5 to 96.5.
+- `FarArchive`: names in one block, a sorted index of 4 bytes per entry, folder buckets of indices: 96.5 to 85.5.
+- `CharacterSearchPath`: 16 bytes per file plus 4 of index, names cut from the archive entry or path: 85.5 to 72.5.
+- `Base::Json` 88 to 40 bytes; the state's tile grids are written as text (`Json::RawArray`): peak (heaptrack) 86 to
+  77 MB, in use unchanged.
+- `Base::Dictionary` indexes its entries by open addressing instead of a node and a key copy each; `Objd` copies share
+  their words: 72.5 to 68.5.
+
 ## How to measure
 
 Use the GL1 renderer (`SimsSDL --gl1 --gl1-report`) with a heap profile.

@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include "Base/BinaryPrimitives.hpp"
+#include "Base/File.hpp"
 #include "ChunkBuilder.hpp"
 #include "TestSupport.hpp"
 
@@ -40,5 +41,18 @@ TEST_SUITE("IffFileTests") {
         const IffFile file(ChunkBuilder::File({{"SIMI", 1, B({1})}}), "missing.iff");
 
         CHECK_THROWS_AS(file.WithChunkData(ResourceType::Parse("NGBH"), 1, B({1})), Base::KeyNotFoundException);
+    }
+
+    TEST_CASE("LazyChunksAreFoundAgainAfterTheFileIsRewritten") {
+        const TempDirectory temp("sims-iff-lazy-");
+        const auto path = (temp.Path / "character.iff").string();
+        const Base::Bytes large(20000, 7), filler(100, 1);
+        Base::WriteAllBytes(path, ChunkBuilder::File({{"BMP_", 1, large}}));
+        const auto file = IffFile::OpenLazyReadOnly(path);
+
+        Base::WriteAllBytes(path, ChunkBuilder::File({{"TEST", 2, filler}, {"BMP_", 1, large}}));
+
+        CHECK(file.Find(ResourceType::Bmp, 1)->Data().ToArray() == large);
+        CHECK(file.Bytes().Length() == Base::ReadAllBytes(path).size());
     }
 }

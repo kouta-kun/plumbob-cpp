@@ -602,7 +602,8 @@ private:
     std::optional<std::vector<int>> stateFloorsCache;
     int stateFloorsLevel = 0;
     FilePointer stateWallsLot;
-    std::optional<Json> stateWallsCache;
+    // The first eight bytes of each tile's wall record; the Json is several MB and is built when asked for.
+    std::optional<std::vector<std::array<std::uint8_t, 8>>> stateWallsCache;
     int stateWallsLevel = 0;
     std::optional<std::vector<std::pair<float, float>>> cachedFurnishingsCurve;
     struct AutoSpeedLot {

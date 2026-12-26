@@ -634,7 +634,7 @@ public:
     std::int16_t ObjectType = 0;
     std::optional<std::string> CatalogName;
     std::string TypeName;
-    std::vector<std::int16_t> Payload = std::vector<std::int16_t>(256);
+    // The C# also has `short[] Payload = new short[256]`, which nothing reads or writes.
 };
 
 struct GenericSimsCallChooserCandidate {
@@ -672,7 +672,8 @@ public:
 
     XPerson(std::int16_t id, std::vector<std::int16_t> definition, int attributes = 0);
 
-    std::vector<std::shared_ptr<GenericSimsCallPersonTypeRecord>> GenericSimsCallPersonTypeRecords;
+    // Read only, and the same for every person loaded from one registry: shared. Null when there are none.
+    std::shared_ptr<const std::vector<GenericSimsCallPersonTypeRecord>> GenericSimsCallPersonTypeRecords;
     std::int16_t GenericSimsCallPersonTypeRecordIndex = 0;
     std::int16_t SelectionWord5CC() const override;
     void SetSelectionWord5CC(std::int16_t value) override;

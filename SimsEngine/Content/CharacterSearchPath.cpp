@@ -19,7 +19,7 @@ namespace Directory = Base::Directory;
 
 namespace {
 using Names = std::set<std::string, Base::OrdinalIgnoreCaseLess>;
-using Bucket = std::vector<std::pair<std::string, FarArchive::Entry>>;  // (FileName, Entry)
+using Bucket = std::vector<std::uint32_t>;  // indices into the archive's entries
 // Ordered by folder, which is the order the C# sorts it into wherever it enumerates it.
 using ArchiveDirectory = std::map<std::string, Bucket, Base::OrdinalIgnoreCaseLess>;
 
@@ -40,26 +40,16 @@ const ArchiveDirectory& DirectoryIndex(const FarArchive& far) {
     const std::lock_guard guard(lock);
     if (!far.DirectoryIndexCache) {
         auto index = std::make_shared<ArchiveDirectory>();
-        for (const auto& entry : far.Entries()) {
-            const auto& raw = entry.Name;
+        for (std::uint32_t at = 0; at < far.Entries().size(); at++) {
+            const auto raw = far.Entries()[at].Name;
             const auto separator = raw.find_last_of("/\\");
-            auto folder = separator == std::string::npos ? std::string() : raw.substr(0, separator);
+            std::string folder(separator == std::string_view::npos ? std::string_view() : raw.substr(0, separator));
             std::replace(folder.begin(), folder.end(), '\\', '/');
-            auto fileName = separator == std::string::npos ? raw : raw.substr(separator + 1);
-            (*index)[folder].emplace_back(std::move(fileName), entry);
+            (*index)[folder].push_back(at);
         }
         far.DirectoryIndexCache = std::move(index);
     }
     return *static_cast<const ArchiveDirectory*>(far.DirectoryIndexCache.get());
-}
-
-CharacterFile DiskFile(const std::string& name, const std::string& folder, const std::string& path) {
-    return CharacterFile{name, folder, path, nullptr, 0, 0};
-}
-
-CharacterFile ArchiveFile(const std::string& name, const std::string& folder, const std::string& archivePath,
-                          const std::shared_ptr<FarArchive>& archive, const FarArchive::Entry& entry) {
-    return CharacterFile{name, folder, archivePath + "::" + entry.Name, archive, entry.Offset, entry.Size};
 }
 
 bool IsFar(const std::string& path) {
@@ -136,21 +126,67 @@ private:
     bool unsettled_ = false;
 };
 
-CharacterSearchPath::CharacterSearchPath(std::vector<Folder> folders, std::vector<CharacterFile> files)
-    : folders_(std::move(folders)), files_(std::move(files)) {
-    for (const auto& file : files_)
-        if (!byName_.TryAdd(std::string_view(file.Name.str()), &file)) shadowed_.push_back(&file);
+CharacterSearchPath::CharacterSearchPath(std::vector<Folder> folders, std::deque<CharacterContainer> containers,
+                                         std::vector<CharacterFile> files)
+    : containers_(std::move(containers)), folders_(std::move(folders)), files_(std::move(files)) {
+    files_.shrink_to_fit();
+    std::vector<std::uint32_t> order(files_.size());
+    for (std::uint32_t i = 0; i < order.size(); i++) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [this](std::uint32_t a, std::uint32_t b) {
+        return Base::CompareOrdinalIgnoreCase(files_[a].NameView(), files_[b].NameView()) < 0;
+    });
+    std::vector<std::uint32_t> later;
+    for (const auto index : order) {
+        if (!byName_.empty() && Base::EqualsOrdinalIgnoreCase(files_[byName_.back()].NameView(), files_[index].NameView()))
+            later.push_back(index);
+        else
+            byName_.push_back(index);
+    }
+    byName_.shrink_to_fit();
+    std::sort(later.begin(), later.end());
+    shadowed_.reserve(later.size());
+    for (const auto index : later) shadowed_.push_back(&files_[index]);
+}
+
+std::string_view CharacterFile::NameView() const {
+    if (container_->Archive) {
+        const auto name = ArchiveEntry().Name;
+        const auto separator = name.find_last_of("/\\");
+        return separator == std::string_view::npos ? name : name.substr(separator + 1);
+    }
+    const std::string_view path = DiskPath();
+    return path.substr(path.size() - Path::GetFileName(DiskPath()).size());
+}
+
+std::string CharacterFile::Source() const {
+    if (!container_->Archive) return DiskPath();
+    return *container_->ArchivePath + "::" + std::string(ArchiveEntry().Name);
 }
 
 Base::ReadOnlyMemory CharacterFile::Read() const {
-    if (!Archive) return Base::ReadOnlyMemory(Base::ReadAllBytes(Source));
-    return Archive->Read(FarArchive::Entry{Source.str(), ArchiveOffset, ArchiveSize});
+    if (!container_->Archive) return Base::ReadOnlyMemory(Base::ReadAllBytes(DiskPath()));
+    return container_->Archive->Read(ArchiveEntry());
+}
+
+const CharacterFile* CharacterSearchPath::Find(const std::string& name) const {
+    const auto found = std::lower_bound(byName_.begin(), byName_.end(), std::string_view(name),
+                                        [this](std::uint32_t index, std::string_view wanted) {
+                                            return Base::CompareOrdinalIgnoreCase(files_[index].NameView(), wanted) < 0;
+                                        });
+    if (found == byName_.end() || !Base::EqualsOrdinalIgnoreCase(files_[*found].NameView(), name)) return nullptr;
+    return &files_[*found];
 }
 
 std::vector<const CharacterFile*> CharacterSearchPath::OfExtension(const std::string& extension) const {
     std::vector<const CharacterFile*> matches;
-    for (const auto& [name, file] : byName_)
-        if (Base::EqualsOrdinalIgnoreCase(file->Extension(), extension)) matches.push_back(file);
+    auto shadowed = shadowed_.begin();
+    for (const auto& file : files_) {
+        if (shadowed != shadowed_.end() && *shadowed == &file) {
+            ++shadowed;
+            continue;
+        }
+        if (Base::EqualsOrdinalIgnoreCase(file.Extension(), extension)) matches.push_back(&file);
+    }
     return matches;
 }
 
@@ -302,9 +338,17 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
     };
     std::vector<Folder> folders;
     std::vector<CharacterFile> files;
+    std::deque<CharacterContainer> containers;
+    CharacterContainer* loose = nullptr;  // the last loose-file container, reused for files of the same folder
+
+    const auto diskFile = [&](const std::string& folder, const std::string& path) {
+        const auto* pooled = Base::StringPool::Intern(folder);
+        if (!loose || loose->Folder != pooled) loose = &containers.emplace_back(CharacterContainer{pooled, nullptr, nullptr});
+        return CharacterFile(*loose, Base::StringPool::Intern(path));
+    };
 
     const auto append = [&](std::vector<CharacterFile>& found) {
-        files.insert(files.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+        files.insert(files.end(), found.begin(), found.end());
     };
     const auto farFiles = [](const std::string& directory) {
         return Directory::Ordered(Directory::EnumerateFilesWithExtension(directory, ".far"));
@@ -315,8 +359,10 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
     };
     const auto addBucket = [&](std::vector<CharacterFile>& found, const std::shared_ptr<FarArchive>& archive,
                                const std::string& path, const std::string& folder, const Bucket& bucket) {
-        for (const auto& [fileName, entry] : bucket)
-            found.push_back(ArchiveFile(fileName, folder, path, archive, entry));
+        if (bucket.empty()) return;
+        const auto& container = containers.emplace_back(
+            CharacterContainer{Base::StringPool::Intern(folder), Base::StringPool::Intern(path), archive});
+        for (const auto at : bucket) found.emplace_back(container, archive->Entries()[at]);
     };
 
     const auto add = [&](const std::string& windowsFolder, const std::optional<std::string>& folder) {
@@ -328,7 +374,7 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
             sources.push_back(*folder);
             for (const auto& path : ordered(*folder))
                 if (!IsFar(path))
-                    found.push_back(DiskFile(Path::GetFileName(path), windowsFolder, path));
+                    found.push_back(diskFile(windowsFolder, path));
         }
         const auto parts = Parts(windowsFolder);
         const auto parent = parts.size() > 1 ? ObjectRegistry::Resolve(game, JoinParts(parts, parts.size() - 1))
@@ -356,11 +402,10 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
                     std::vector<CharacterFile> subFiles;
                     for (const auto& path : ordered(subDir))
                         if (!IsFar(path))
-                            subFiles.push_back(DiskFile(Path::GetFileName(path), windowsFolder, path));
+                            subFiles.push_back(diskFile(windowsFolder, path));
                     if (!subFiles.empty()) {
                         sources.push_back(subDir);
-                        found.insert(found.end(), std::make_move_iterator(subFiles.begin()),
-                                     std::make_move_iterator(subFiles.end()));
+                        found.insert(found.end(), subFiles.begin(), subFiles.end());
                     }
                     for (const auto& farPath : farFiles(subDir)) {
                         const auto archive = openArchive(farPath);
@@ -447,7 +492,7 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
                 std::vector<CharacterFile> looseFound;
                 for (const auto& path : ordered(dir))
                     if (!IsFar(path))
-                        looseFound.push_back(DiskFile(Path::GetFileName(path), logicalFolder, path));
+                        looseFound.push_back(diskFile(logicalFolder, path));
                 if (!looseFound.empty()) {
                     folders.emplace_back(logicalFolder, std::vector<std::string>{dir});
                     append(looseFound);
@@ -472,7 +517,7 @@ CharacterSearchPath::Pointer CharacterSearchPath::Build(const std::string& game,
                 break;
             }
     }
-    return Pointer(new CharacterSearchPath(std::move(folders), std::move(files)));
+    return Pointer(new CharacterSearchPath(std::move(folders), std::move(containers), std::move(files)));
 }
 
 std::optional<std::vector<std::string>> CharacterSearchPath::LoadDisabledDownloads(const std::string& game) {

@@ -197,7 +197,7 @@ std::optional<std::string> AvatarSceneGeometry::ResolveCategorySuit(const std::o
     const std::string skin = Lower(StripComment((*values)[14]));
     if (avatarType.empty() || skin.empty()) return std::nullopt;
     std::vector<std::string> texturesByPrefix;
-    for (const auto& file : textures_->Files()) texturesByPrefix.push_back(Lower(Base::Path::GetFileNameWithoutExtension(file.Name)));
+    for (const auto& file : textures_->Files()) texturesByPrefix.push_back(Lower(Base::Path::GetFileNameWithoutExtension(file.Name())));
 
     for (const auto& [name, source] : appearances_) {
         const std::string candidate = Lower(name);
@@ -239,7 +239,7 @@ std::optional<std::string> AvatarSceneGeometry::ResolveSimCategorySuit(XPerson* 
     }
     if (skin.empty()) skin = "lgt";
     std::vector<std::string> texturesByPrefix;
-    for (const auto& file : textures_->Files()) texturesByPrefix.push_back(Lower(Base::Path::GetFileNameWithoutExtension(file.Name)));
+    for (const auto& file : textures_->Files()) texturesByPrefix.push_back(Lower(Base::Path::GetFileNameWithoutExtension(file.Name())));
     for (const auto& [name, source] : appearances_) {
         const std::string candidate = Lower(name);
         if (candidate.size() < 6 || candidate[0] != lowerCategory || !IsDigit(candidate[1]) || !IsDigit(candidate[2]) || !IsDigit(candidate[3])) continue;

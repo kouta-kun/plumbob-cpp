@@ -208,27 +208,29 @@ std::vector<GenericSimsCallChooserCandidate> SimulationWorld::GenericSimsCallCho
     if (viewerCenterX.has_value() != viewerCenterY.has_value())
         throw Base::ArgumentException("GenericSimsCall chooser viewer center requires both coordinates.");
     std::vector<GenericSimsCallChooserCandidate> candidates;
-    for (const auto& typeRecord : requestOwner->GenericSimsCallPersonTypeRecords) {
-        if (typeRecord->ObjectType != XPerson::PersonType) continue;
-        const int rowIndex = IndexOf(PersonRecordKeys, typeRecord->TypeRecordKey);
+    const auto typeRecords = requestOwner->GenericSimsCallPersonTypeRecords;  // held: materializing may rebuild it
+    if (!typeRecords) return candidates;
+    for (const auto& typeRecord : *typeRecords) {
+        if (typeRecord.ObjectType != XPerson::PersonType) continue;
+        const int rowIndex = IndexOf(PersonRecordKeys, typeRecord.TypeRecordKey);
         if (rowIndex < 0) continue;
 
         auto livePersonId = ActivePersonRecordId(rowIndex);
         if (!livePersonId && viewerCenterX && viewerCenterY)
-            livePersonId = TryMaterializeGenericSimsCallPerson(typeRecord->TypeRecordKey, *viewerCenterX,
+            livePersonId = TryMaterializeGenericSimsCallPerson(typeRecord.TypeRecordKey, *viewerCenterX,
                                                                *viewerCenterY);
         const auto neighbor = PersonRecordNeighbor(rowIndex);
         auto* personData = PersonRecordData(rowIndex);
         GenericSimsCallChooserCandidate candidate;
-        candidate.RegistryIndex = typeRecord->RegistryIndex;
-        candidate.PersonTypeRecordIndex = typeRecord->Index;
-        candidate.TypeRecordKey = typeRecord->TypeRecordKey;
+        candidate.RegistryIndex = typeRecord.RegistryIndex;
+        candidate.PersonTypeRecordIndex = typeRecord.Index;
+        candidate.TypeRecordKey = typeRecord.TypeRecordKey;
         candidate.PersonRecordIndex = rowIndex;
         candidate.LivePersonId = livePersonId;
         if (neighbor) candidate.NeighborName = neighbor->Name;
         if (personData) candidate.PersonData = *personData;
-        candidate.CatalogName = typeRecord->CatalogName;
-        candidate.TypeName = typeRecord->TypeName;
+        candidate.CatalogName = typeRecord.CatalogName;
+        candidate.TypeName = typeRecord.TypeName;
         candidates.push_back(std::move(candidate));
     }
 

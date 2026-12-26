@@ -225,6 +225,9 @@ struct SceneExporter {
     static int FacingFlag(int direction) { return 1 << (direction & 7); }
     static const SimsEngine::Formats::DrawGroupImage* SelectedImage(const SimsEngine::Formats::DrawGroup& group,
                                                                     int direction, int cameraOrientation, int zoom = 2);
+    // Whether the near zoom's own art is exported. Without it a renderer scales the medium art up, which saves the
+    // memory of the largest art. The client turns it off; it is on by default so exports match the C# ones.
+    static inline bool NearArt = true;
     static bool FrameHasPixels(int width, int height) { return width > 0 && height > 0; }
     static bool HasFloorArtwork(std::uint16_t pattern) { return pattern != 0 && pattern != 0xff; }
     static std::uint16_t WallMaskId(std::uint16_t wallStyle, bool down, int zoom = 1);

@@ -85,6 +85,11 @@ public:
     const std::optional<std::string>& GameRoot() const { return gameRoot_; }
     Base::HashSet<std::uint32_t> DirtyPeopleGuids;
 
+    // What the loader derives from all entries (the person-type records), built once per language and shared by
+    // every person. Dropped whenever the entries change.
+    mutable std::shared_ptr<const void> DerivedCache;
+    mutable std::uint8_t DerivedCacheLanguage = 0;
+
     Entry Find(std::uint32_t guid) const { return byGuid_.GetValueOrDefault(guid); }
     std::shared_ptr<ObjectRegistry> WithRefreshedPeople(const std::optional<std::string>& peopleFolder = std::nullopt) const;
     std::optional<std::string> UiTextString(std::uint16_t tableId, int index, std::uint8_t language) const;

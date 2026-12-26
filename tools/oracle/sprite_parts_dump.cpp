@@ -59,7 +59,7 @@ void DumpSpriteParts(const std::string& game) {
             continue;
         }
         for (const auto& entry : archive->Entries()) {
-            if (!EndsWithIff(entry.Name)) continue;
+            if (!EndsWithIff(std::string(entry.Name))) continue;
             try {
                 alive.push_back(archive->ReadIff(entry, relative));
             } catch (const std::exception&) {
@@ -73,7 +73,7 @@ void DumpSpriteParts(const std::string& game) {
                 finished = true;
                 break;
             }
-            Out("IFF " + relative + ":" + entry.Name);
+            Out("IFF " + relative + ":" + std::string(entry.Name));
             for (const IffChunk* chunk : groups) {
                 std::optional<DrawGroup> group;
                 try {

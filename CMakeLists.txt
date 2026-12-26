@@ -116,6 +116,9 @@ add_executable(SimsSimulation SimsSimulation/Program.cpp)
 target_link_libraries(SimsSimulation PRIVATE sims_simulation)
 
 # Loads a lot without a renderer and reports memory; ps2/build.sh builds the same program for the PS2.
+add_executable(sims_bake tools/bake/bake.cpp)
+target_link_libraries(sims_bake PRIVATE sims_simulation)
+
 add_executable(sims_load ps2/main.cpp)
 target_link_libraries(sims_load PRIVATE sims_simulation)
 

@@ -23,6 +23,7 @@
 #include "SimsSDL/LiveController.hpp"
 #include "SimsSDL/GL1.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
+#include "SimsSimulation/SceneExporter.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 
 namespace {
@@ -569,6 +570,7 @@ static void StartMemTrace() {
 }
 
 int main(int argc, char** argv) {
+    SimsSimulation::SceneExporter::NearArt = false;
     StartMemTrace();
     Options options;
     try {

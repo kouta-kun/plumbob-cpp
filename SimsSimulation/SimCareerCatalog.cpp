@@ -58,7 +58,7 @@ std::optional<CareerCatalog> SimCareerCatalog::LoadMaxis(const std::string& game
         const auto archive = FarArchive::Open(path);
         const auto* entry = archive->Find("work.iff");
         if (!entry) continue;
-        return CareerCatalog::Read(std::make_shared<const IffFile>(archive->Read(*entry), path + "::" + entry->Name));
+        return CareerCatalog::Read(std::make_shared<const IffFile>(archive->ReadIff(*entry, path + "::" + std::string(entry->Name))));
     }
     return std::nullopt;
 }

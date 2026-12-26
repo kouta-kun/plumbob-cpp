@@ -404,8 +404,8 @@ std::optional<std::string> WardrobeSuitService::ResolveToneNeutralTexture(const 
             try {
                 const auto bytes = meshFile->Read();
                 const auto mesh = Base::EqualsOrdinalIgnoreCase(meshFile->Extension(), ".bmf")
-                                      ? Formats::Mesh::ReadBinary(bytes, meshFile->Source)
-                                      : Formats::Mesh::ReadText(bytes, meshFile->Source);
+                                      ? Formats::Mesh::ReadBinary(bytes, meshFile->Source())
+                                      : Formats::Mesh::ReadText(bytes, meshFile->Source());
                 const auto candidate =
                     Base::Path::GetFileNameWithoutExtension(std::string(Base::Trim(mesh.Texture)));
                 if (!candidate.empty() && !Base::EqualsOrdinalIgnoreCase(candidate, "x") &&
@@ -741,8 +741,8 @@ WardrobeSuitService::CachePointer WardrobeSuitService::BuildCatalog(const std::s
         Formats::CharacterData data;
         try {
             const auto bytes = file->Read();
-            data = isCmx ? Formats::CharacterData::ReadText(bytes, file->Source)
-                         : Formats::CharacterData::ReadBinary(bytes, file->Source);
+            data = isCmx ? Formats::CharacterData::ReadText(bytes, file->Source())
+                         : Formats::CharacterData::ReadBinary(bytes, file->Source());
         } catch (const Formats::ResourceFormatException&) {
             continue;
         } catch (const Base::InvalidDataException&) {
@@ -783,7 +783,7 @@ WardrobeSuitService::CachePointer WardrobeSuitService::BuildCatalog(const std::s
         if (!Base::EqualsOrdinalIgnoreCase(file.Extension(), ".bmp") &&
             !Base::EqualsOrdinalIgnoreCase(file.Extension(), ".tga"))
             continue;
-        const auto baseName = Base::Path::GetFileNameWithoutExtension(file.Name);
+        const auto baseName = Base::Path::GetFileNameWithoutExtension(file.Name());
         if (!baseName.empty() && catalog->TextureSet.TryAdd(baseName, baseName)) catalog->Textures.push_back(baseName);
     }
     return catalog;

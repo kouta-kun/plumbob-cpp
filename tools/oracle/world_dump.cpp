@@ -861,7 +861,7 @@ void Poses(const std::string& game) {
     std::vector<const Content::CharacterFile*> files;
     for (const auto& file : anim->Files()) files.push_back(&file);
     std::stable_sort(files.begin(), files.end(),
-                     [](const auto* a, const auto* b) { return Base::CompareOrdinalIgnoreCase(a->Name, b->Name) < 0; });
+                     [](const auto* a, const auto* b) { return Base::CompareOrdinalIgnoreCase(a->Name(), b->Name()) < 0; });
     std::vector<Skeleton> skeletons;
     std::vector<std::pair<Animation, std::string>> animations;
     for (const auto* file : files) {
@@ -869,12 +869,12 @@ void Poses(const std::string& game) {
         const bool text = Base::EqualsOrdinalIgnoreCase(extension, ".cmx");
         if (!text && !Base::EqualsOrdinalIgnoreCase(extension, ".bcf")) continue;
         try {
-            const auto data = text ? CharacterData::ReadText(file->Read(), file->Name)
-                                   : CharacterData::ReadBinary(file->Read(), file->Name);
+            const auto data = text ? CharacterData::ReadText(file->Read(), file->Name())
+                                   : CharacterData::ReadBinary(file->Read(), file->Name());
             skeletons.insert(skeletons.end(), data.Skeletons.begin(), data.Skeletons.end());
-            for (const auto& a : data.Animations) animations.emplace_back(a, file->Name);
+            for (const auto& a : data.Animations) animations.emplace_back(a, file->Name());
         } catch (const std::exception&) {
-            Out(file->Name + " ERR");
+            Out(file->Name() + " ERR");
         }
     }
     Out("skeletons " + N(static_cast<long long>(skeletons.size())) + " animations " +
@@ -905,7 +905,7 @@ void Poses(const std::string& game) {
         if (!curveFile) continue;
         try {
             const auto curves =
-                AnimationCurveFile::Read(curveFile->Read(), curveFile->Name, a.TranslationCount, a.RotationCount);
+                AnimationCurveFile::Read(curveFile->Read(), curveFile->Name(), a.TranslationCount, a.RotationCount);
             const std::string want = a.Name.starts_with("a2") ? "adult" : a.Name.starts_with("c2") ? "child" : "";
             const Skeleton* s = nullptr;
             for (const auto* k : unique)

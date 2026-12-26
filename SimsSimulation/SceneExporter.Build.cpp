@@ -597,7 +597,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     };
     const auto FloorShadowAtFn = [&](std::optional<int> shadowId, int shadowBrightness, int roomLightByte, int zoom, float x, float y,
                                      float altitude = 0) -> std::optional<ZoomImage> {
-        if (!shadowId || *shadowId < 0 || *shadowId > 255) return std::nullopt;
+        if (!shadowId || *shadowId < 0 || *shadowId > 255 || (zoom == 3 && !NearArt)) return std::nullopt;
         const int attenuation = std::clamp(shadowBrightness - roomLightByte + 0xff, -255, 0xf8);
         const std::optional<int> textureIndex = FloorShadowTexture(*shadowId, attenuation, zoom);
         if (!textureIndex) return std::nullopt;
@@ -1401,12 +1401,12 @@ SceneExporter::BuildResult SceneExporter::Build(
                         water = WaterSurface{adjacency, sprite, std::move(cornerSprites)};
                         texture = WaterTexture(pattern, variant, cornerMask, 1);
                         if (texture < 0) return;
-                        nearTexture = WaterTexture(pattern, variant, cornerMask, 2);
+                        nearTexture = NearArt ? WaterTexture(pattern, variant, cornerMask, 2) : -1;
                         farTexture = WaterTexture(pattern, variant, cornerMask, 0);
                     } else {
                         texture = FloorTexture(pattern, 1);
                         if (texture < 0) return;
-                        nearTexture = FloorTexture(pattern, 2);
+                        nearTexture = NearArt ? FloorTexture(pattern, 2) : -1;
                         farTexture = FloorTexture(pattern, 0);
                     }
                     const LotFoundation* storyFoundation = StoryFoundation(floorLevel);
@@ -1503,7 +1503,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     const auto owner = groundWalls->Element(ownerX, ownerY);
                     return (owner[0] & (side == 0 ? 1 : 2)) != 0 && IsSolidWallStyle(side == 0 ? WallStyle0(owner) : WallStyle1(owner));
                 };
-                const int nearTop = FloorTexture(FoundationTopPattern, 2);
+                const int nearTop = NearArt ? FloorTexture(FoundationTopPattern, 2) : -1;
                 const int farTop = FloorTexture(FoundationTopPattern, 0);
                 FoundationTop topTextures;
                 topTextures.Texture = FloorTexture(FoundationTopPattern, 1);
@@ -1943,6 +1943,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     const auto Zoom = [&](std::uint16_t pattern, const WallStyleArt& wallStyle, int zoom, float scale,
                                           const std::array<std::array<int, 4>, 4>& rectangles, int configuration, int artFace, bool isDown2,
                                           bool sealTop = false) -> std::optional<ZoomImage> {
+                        if (zoom == 2 && !NearArt) return std::nullopt;
                         const int art = WallTexture(pattern, wallStyle, artFace, isDown2, zoom, sealTop);
                         if (art < 0) return std::nullopt;
                         const auto& medium = WallRectangles()[static_cast<std::size_t>(artFace)];
@@ -2060,6 +2061,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                             return WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop);
                         };
                         const auto DiagZoom = [&](int zoom, float scale, const std::array<std::array<int, 4>, 4>& rectangles, int configuration) -> std::optional<ZoomImage> {
+                            if (zoom == 2 && !NearArt) return std::nullopt;
                             const int art = DiagTexture(zoom);
                             if (art < 0) return std::nullopt;
                             const auto& medium = WallRectangles()[static_cast<std::size_t>(face)];
@@ -2196,6 +2198,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                         const float depthBias = 0.01f + ((flags & 0xa0) != 0 ? 0.02f : 0.f) + (mixedDown ? 0.02f : 0.f);
                         const auto interval = camera.SpriteDepthCamera(static_cast<float>(spec.EndU) + depthBias, static_cast<float>(spec.EndV) + depthBias, endAltitude);
                         const auto CapZoom = [&](int zoom, float scale, int widthPx, const std::array<std::array<int, 4>, 4>& rects, int config) -> std::optional<ZoomImage> {
+                            if (zoom == 2 && !NearArt) return std::nullopt;
                             const int full = WallTexture(pattern, capStyle, spec.ArtFace, isDown3, zoom, sealCapTop);
                             if (full < 0) return std::nullopt;
                             const auto& r = rects[static_cast<std::size_t>(spec.ArtFace)];
@@ -2249,6 +2252,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                             return isDown4 ? LoweredJunctionDepth(zoom, frameIndex, useDownSheet, configuration, art) : ArchitectureDepthFn(configuration, art);
                         };
                         const auto JunctionZoom = [&](int zoom, float scale, std::pair<int, int> destination, int configuration) -> std::optional<ZoomImage> {
+                            if (zoom == 2 && !NearArt) return std::nullopt;
                             const int art = JunctionTexture(zoom, frameIndex, useDownSheet);
                             if (art < 0) return std::nullopt;
                             return ZoomImage{art, static_cast<float>(destination.first) / scale - static_cast<float>(JunctionOrigin.first),
@@ -2596,7 +2600,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                                  std::to_string(direction) + ":rotation:" + std::to_string(camera.Orientation()));
             return;
         }
-        const DrawGroupImage* nearImage = SelectedImage(*group, direction, camera.Orientation(), 3);
+        const DrawGroupImage* nearImage = NearArt ? SelectedImage(*group, direction, camera.Orientation(), 3) : nullptr;
         const DrawGroupImage* farImage = SelectedImage(*group, direction, camera.Orientation(), 1);
         const auto ReadPart = [&](const DrawGroupSprite& part, bool report) { return ReadDgrpPart(*entry.File, part, id, report ? &missingResources : nullptr); };
         const auto PartTexture = [&](const DrawGroupSprite& part, const DepthFrame* frame, const IndexedFrame* legacy, int width, int height, int paletteId,
@@ -2742,8 +2746,9 @@ SceneExporter::BuildResult SceneExporter::Build(
             }
             emitted.Level = level;
             emitted.Room = room;
-            emitted.Near = Zoom(nearImage, 2.f, spriteOverride != nullptr && spriteOverride->NearRgba ? &*spriteOverride->NearRgba : nullptr,
-                                spriteOverride != nullptr && spriteOverride->NearDepth ? &*spriteOverride->NearDepth : nullptr);
+            if (NearArt)
+                emitted.Near = Zoom(nearImage, 2.f, spriteOverride != nullptr && spriteOverride->NearRgba ? &*spriteOverride->NearRgba : nullptr,
+                                    spriteOverride != nullptr && spriteOverride->NearDepth ? &*spriteOverride->NearDepth : nullptr);
             emitted.Far = Zoom(farImage, 0.5f, spriteOverride != nullptr && spriteOverride->FarRgba ? &*spriteOverride->FarRgba : nullptr,
                                spriteOverride != nullptr && spriteOverride->FarDepth ? &*spriteOverride->FarDepth : nullptr);
             emitted.Shadow = shadowId;
@@ -2902,7 +2907,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     return ZoomImage{zoomTexture, static_cast<float>(zx) / zoomFactor - static_cast<float>(x), static_cast<float>(zy) / zoomFactor - static_cast<float>(y),
                                      static_cast<float>(zoomFrame.Width) / zoomFactor, static_cast<float>(zoomFrame.Height) / zoomFactor, zoomDepth};
                 };
-                const auto nearImage = ZoomRuntimeSlotImage(nearFrameIndex, 3, 2.f);
+                const auto nearImage = NearArt ? ZoomRuntimeSlotImage(nearFrameIndex, 3, 2.f) : std::nullopt;
                 if (isWorldSprite) {
                     const Base::Vector3 slotOffset(rotSlotX, rotSlotY, slotZ);
                     const auto spriteDepth = SpriteDepth(camera, origin, slotOffset);
@@ -3024,7 +3029,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                 const auto [imageTexture, imageWidth, imageHeight] = *image;
                 const auto [x, y] = RuntimeSlotSpeechImagePosition(slotPoint.X, slotPoint.Y, slotZ, imageWidth, imageHeight);
                 std::optional<ZoomImage> nearImage;
-                if (const auto nearSpeech = LoadSelectorSpeechImage(selectorGuid, *selector, isPerson, 3, false)) {
+                if (const auto nearSpeech = NearArt ? LoadSelectorSpeechImage(selectorGuid, *selector, isPerson, 3, false)
+                                                  : decltype(image){}) {
                     const auto [nearTexture, nearWidth, nearHeight] = *nearSpeech;
                     const auto [nearX, nearY] = RuntimeSlotSpeechImagePosition(slotPoint.X * 2.f, slotPoint.Y * 2.f, slotZ, nearWidth, nearHeight, 3);
                     nearImage = ZoomImage{nearTexture, static_cast<float>(nearX) / 2.f - static_cast<float>(x), static_cast<float>(nearY) / 2.f - static_cast<float>(y),

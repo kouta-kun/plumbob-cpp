@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -9,7 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include "Base/Collections.hpp"
 #include "Base/Memory.hpp"
 #include "Base/Path.hpp"
 #include "Base/StringPool.hpp"
@@ -20,18 +20,36 @@ namespace SimsEngine::Content {
 
 class ObjectRegistry;
 
-// A file in the search path: pooled names and a read tag, no closure. `Archive` null means `Source` is a disk path;
-// otherwise the file is the archive entry at `ArchiveOffset` and `Source` reads "archive::entry".
-struct CharacterFile {
-    Base::Interned Name;
-    Base::Interned Folder;  // the same few folders name thousands of files
-    Base::Interned Source;
+// What a run of files shares: the logical folder they are listed under and, for archive members, their archive.
+struct CharacterContainer {
+    const std::string* Folder;       // pooled
+    const std::string* ArchivePath;  // pooled, as the path named it; null for loose files
     std::shared_ptr<Formats::FarArchive> Archive;
-    int ArchiveOffset = 0;
-    int ArchiveSize = 0;
+};
 
-    std::string Extension() const { return Base::Path::GetExtension(Name); }
+// A file in the search path, two pointers: there are tens of thousands. Its names are cut from the archive entry or
+// the disk path when asked for.
+class CharacterFile {
+public:
+    CharacterFile(const CharacterContainer& container, const Formats::FarArchive::Entry& entry)
+        : container_(&container), item_(&entry) {}
+    CharacterFile(const CharacterContainer& container, const std::string* pooledDiskPath)
+        : container_(&container), item_(pooledDiskPath) {}
+
+    std::string_view NameView() const;
+    std::string Name() const { return std::string(NameView()); }
+    const std::string& Folder() const { return *container_->Folder; }
+    // The disk path, or "archive::entry".
+    std::string Source() const;
+    std::string Extension() const { return Base::Path::GetExtension(Name()); }
     Base::ReadOnlyMemory Read() const;
+
+private:
+    const Formats::FarArchive::Entry& ArchiveEntry() const { return *static_cast<const Formats::FarArchive::Entry*>(item_); }
+    const std::string& DiskPath() const { return *static_cast<const std::string*>(item_); }
+
+    const CharacterContainer* container_;
+    const void* item_;  // an entry of container_->Archive, or a pooled disk path
 };
 
 class CharacterSearchPath {
@@ -39,14 +57,14 @@ public:
     using Folder = std::pair<std::string, std::vector<std::string>>;  // (Folder, Sources)
     using Pointer = std::shared_ptr<const CharacterSearchPath>;
 
-    CharacterSearchPath(const CharacterSearchPath&) = delete;  // the indexes point into files_
+    CharacterSearchPath(const CharacterSearchPath&) = delete;  // files_ points into containers_
     CharacterSearchPath& operator=(const CharacterSearchPath&) = delete;
 
     const std::vector<Folder>& Folders() const { return folders_; }
     const std::vector<CharacterFile>& Files() const { return files_; }
     const std::vector<const CharacterFile*>& Shadowed() const { return shadowed_; }
 
-    const CharacterFile* Find(const std::string& name) const { return byName_.GetValueOrDefault(std::string_view(name)); }
+    const CharacterFile* Find(const std::string& name) const;
     std::vector<const CharacterFile*> OfExtension(const std::string& extension) const;
 
     static Pointer Skins(const std::string& game, const ObjectRegistry* registry = nullptr);
@@ -58,7 +76,8 @@ private:
     class DiskStamp;
     using DownloadFolder = std::pair<std::string, std::optional<std::string>>;  // (Path, ArchivePrefix)
 
-    CharacterSearchPath(std::vector<Folder> folders, std::vector<CharacterFile> files);
+    CharacterSearchPath(std::vector<Folder> folders, std::deque<CharacterContainer> containers,
+                        std::vector<CharacterFile> files);
 
     static Pointer Memoized(const std::string& kind, const std::string& game, const ObjectRegistry* registry,
                             bool lastRegisteredFirst, const std::function<Pointer(std::uint8_t, DiskStamp&)>& build);
@@ -73,8 +92,9 @@ private:
     static std::optional<std::vector<std::string>> LoadDisabledDownloads(const std::string& game);
     static std::vector<DownloadFolder> DownloadFolders(const ObjectRegistry& registry, bool lastRegisteredFirst);
 
-    // Keys view the pooled names of files_, which never move or go away.
-    Base::Dictionary<std::string_view, const CharacterFile*, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> byName_;
+    // The first file of each name, as indices into files_ ordered by name ignoring case.
+    std::vector<std::uint32_t> byName_;
+    std::deque<CharacterContainer> containers_;
     std::vector<Folder> folders_;
     std::vector<CharacterFile> files_;
     std::vector<const CharacterFile*> shadowed_;

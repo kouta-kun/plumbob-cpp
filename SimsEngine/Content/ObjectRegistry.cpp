@@ -89,8 +89,8 @@ ParsedArchive GetOrParseArchiveIffs(const std::string& path, std::optional<std::
     auto files = std::make_shared<std::vector<CachedArchiveIff>>();
     ObjectRegistry::Errors bad;
     for (const auto& item : archive->Entries()) {
-        if (!EndsWith(item.Name, ".iff")) continue;
-        const auto source = path + "::" + item.Name;
+        if (!EndsWith(std::string(item.Name), ".iff")) continue;
+        const auto source = path + "::" + std::string(item.Name);
         std::shared_ptr<const IffFile> file;
         try {
             file = std::make_shared<const IffFile>(archive->ReadIff(item, source));
@@ -98,7 +98,7 @@ ParsedArchive GetOrParseArchiveIffs(const std::string& path, std::optional<std::
             bad.emplace_back(item.Name, error.what());
             continue;
         }
-        CachedArchiveIff cached{item.Name, file, ReadSemiGlobal(*file), {}};
+        CachedArchiveIff cached{std::string(item.Name), file, ReadSemiGlobal(*file), {}};
         for (const auto* chunk : file->OfType(ResourceType::Objd))
             cached.Objds.push_back(CachedObjd{chunk, Objd::Read(*file, *chunk)});
         files->push_back(std::move(cached));
@@ -125,9 +125,10 @@ std::mutex interactionLock;
 std::optional<std::string> ObjectEntry::CatalogString(int index, std::uint8_t language) const {
     const auto* chunk = File->Find(ResourceType::Ctss, Definition[ObjdField::CatalogStringsId]);
     if (!chunk) return std::nullopt;
-    const auto& strings = StringTable::CachedLanguage(*File, *chunk, language);
+    // Not CachedLanguage: that keeps every language of the table on the chunk for one or two strings.
+    auto strings = StringTable::UncachedLanguage(*File, *chunk, language);
     if (index < 0 || index >= static_cast<int>(strings.size())) return std::nullopt;
-    return strings[index];
+    return std::move(strings[index]);
 }
 
 std::shared_ptr<const InteractionTable> ObjectEntry::FindInteractionTable(
@@ -244,6 +245,7 @@ std::optional<std::string> ObjectRegistry::UiTextString(std::uint16_t tableId, i
 bool ObjectRegistry::Remove(std::uint32_t guid) {
     const auto entry = Find(guid);
     if (!entry) return false;
+    DerivedCache.reset();
     byGuid_.Remove(guid);
     const auto found = std::find(entries_.begin(), entries_.end(), entry);
     if (found != entries_.end()) entries_.erase(found);
@@ -252,6 +254,7 @@ bool ObjectRegistry::Remove(std::uint32_t guid) {
 
 void ObjectRegistry::RegisterFile(const std::shared_ptr<const IffFile>& file, const std::string& source, ObjectScan scan) {
     const auto semiGlobal = ReadSemiGlobal(*file);
+    DerivedCache.reset();
     for (const auto* chunk : file->OfType(ResourceType::Objd)) {
         auto entry = std::make_shared<const ObjectEntry>(ObjectEntry{
             static_cast<int>(entries_.size()), scan, source, file, chunk, Objd::Read(*file, *chunk), semiGlobal, nullptr});
@@ -263,6 +266,7 @@ void ObjectRegistry::RegisterFile(const std::shared_ptr<const IffFile>& file, co
 bool ObjectRegistry::ReplaceEntryFile(std::uint32_t guid, const std::shared_ptr<const IffFile>& file, bool markDirty) {
     const auto existing = Find(guid);
     if (!existing) return false;
+    DerivedCache.reset();
     const auto* chunk = file->Find(ResourceType::Objd, existing->Chunk->Id);
     if (!chunk) {
         const auto chunks = file->OfType(ResourceType::Objd);
@@ -355,12 +359,8 @@ std::shared_ptr<ObjectRegistry> ObjectRegistry::ScanCore(const std::string& game
     const auto registerDiskIff = [&](ObjectScan scan, const std::string& path, bool overridesArchives) {
         std::shared_ptr<const IffFile> file;
         try {
-            if (scan == ObjectScan::People) {
-                file = std::make_shared<const IffFile>(Base::ReadOnlyMemory(Base::ReadAllBytes(path)), path);
-                overridesArchives = false;
-            } else {
-                file = std::make_shared<const IffFile>(IffFile::OpenLazyReadOnly(path));
-            }
+            if (scan == ObjectScan::People) overridesArchives = false;
+            file = std::make_shared<const IffFile>(IffFile::OpenLazyReadOnly(path));
         } catch (const ResourceFormatException& error) {
             unreadable.emplace_back(path, error.what());
             return;
@@ -527,8 +527,7 @@ std::shared_ptr<ObjectRegistry> ObjectRegistry::ScanCore(const std::string& game
             }
         if (!uiTextPath) continue;
         try {
-            registry->uiText_ =
-                std::make_shared<const IffFile>(Base::ReadOnlyMemory(Base::ReadAllBytes(*uiTextPath)), *uiTextPath);
+            registry->uiText_ = std::make_shared<const IffFile>(IffFile::OpenLazyReadOnly(*uiTextPath));
         } catch (const ResourceFormatException& error) {
             unreadable.emplace_back(*uiTextPath, error.what());
         }

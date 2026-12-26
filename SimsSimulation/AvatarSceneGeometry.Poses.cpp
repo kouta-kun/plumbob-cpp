@@ -83,7 +83,7 @@ std::optional<std::vector<std::string>> AvatarSceneGeometry::ReadBodyStrings(XPe
 Base::Dictionary<std::string, std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> AvatarSceneGeometry::BuildTextureStemMap() {
     Base::Dictionary<std::string, std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> map;
     for (const auto& file : textures_->Files()) {
-        const std::string stem = Base::Path::GetFileNameWithoutExtension(file.Name);
+        const std::string stem = Base::Path::GetFileNameWithoutExtension(file.Name());
         if (!stem.empty()) map.TryAdd(SimsEngine::World::MaterialFiles::ToLowerInvariant(stem), stem);
     }
     return map;

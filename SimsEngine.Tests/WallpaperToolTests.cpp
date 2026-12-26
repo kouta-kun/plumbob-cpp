@@ -74,7 +74,7 @@ TEST_SUITE("WallpaperToolTests") {
         }
         REQUIRE(entry != nullptr);
 
-        const IffFile cursors(far->Read(*entry), entry->Name);
+        const IffFile cursors(far->Read(*entry), std::string(entry->Name));
         const auto* chunk = cursors.Find(ResourceType::Dgrp, 258);
         REQUIRE(chunk != nullptr);
         const auto dgrp = DrawGroup::Read(cursors, *chunk);

@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <memory>
 
 namespace Base {
 
@@ -285,6 +286,88 @@ std::optional<T> ParseInteger(const std::string& text) {
 
 }  // namespace
 
+Json::Json(const Json& other) : kind_(other.kind_), unescaped_(other.unescaped_), raw_(other.raw_) {
+    switch (other.Holds()) {
+        case Held::Text: new (&text_) std::string(other.text_); break;
+        case Held::Items: new (&items_) std::vector<Json>(other.items_); break;
+        case Held::Members: new (&members_) std::vector<std::pair<std::string, Json>>(other.members_); break;
+    }
+}
+
+Json::Json(Json&& other) noexcept { MoveFrom(other); }
+
+// `other` is a copy or was moved from the argument before this is torn down, so assigning a child of itself is safe.
+Json& Json::operator=(Json other) noexcept {
+    Destroy();
+    MoveFrom(other);
+    return *this;
+}
+
+void Json::Destroy() noexcept {
+    switch (Holds()) {
+        case Held::Text: std::destroy_at(&text_); break;
+        case Held::Items: std::destroy_at(&items_); break;
+        case Held::Members: std::destroy_at(&members_); break;
+    }
+}
+
+void Json::MoveFrom(Json& other) noexcept {
+    kind_ = other.kind_;
+    unescaped_ = other.unescaped_;
+    raw_ = other.raw_;
+    switch (other.Holds()) {
+        case Held::Text: new (&text_) std::string(std::move(other.text_)); break;
+        case Held::Items: new (&items_) std::vector<Json>(std::move(other.items_)); break;
+        case Held::Members: new (&members_) std::vector<std::pair<std::string, Json>>(std::move(other.members_)); break;
+    }
+}
+
+Json Json::Array(std::vector<Json> items) {
+    Json json;
+    json.Destroy();
+    json.kind_ = Kind::Array;
+    new (&json.items_) std::vector<Json>(std::move(items));
+    return json;
+}
+
+Json Json::Object() {
+    Json json;
+    json.Destroy();
+    json.kind_ = Kind::Object;
+    new (&json.members_) std::vector<std::pair<std::string, Json>>();
+    return json;
+}
+
+Json Json::RawArray(std::string text) {
+    Json json;
+    json.kind_ = Kind::Array;
+    json.raw_ = true;
+    json.text_ = std::move(text);
+    return json;
+}
+
+void Json::Materialize() const {
+    Json parsed = Parse(text_);
+    Json& self = const_cast<Json&>(*this);
+    self = std::move(parsed);
+}
+
+const std::string& Json::RawText() const {
+    static const std::string none;
+    return Holds() == Held::Text && !raw_ ? text_ : none;
+}
+
+const std::vector<Json>& Json::Items() const {
+    static const std::vector<Json> none;
+    if (raw_) Materialize();
+    return kind_ == Kind::Array ? items_ : none;
+}
+
+const std::vector<std::pair<std::string, Json>>& Json::Members() const {
+    static const std::vector<std::pair<std::string, Json>> none;
+    return kind_ == Kind::Object ? members_ : none;
+}
+
 Json::Json(long long value) : kind_(Kind::Number), text_(std::to_string(value)) {}
 Json::Json(unsigned long long value) : kind_(Kind::Number), text_(std::to_string(value)) {}
 Json::Json(double value) : kind_(Kind::Number), text_(FormatDouble(value)) {}
@@ -328,6 +411,7 @@ Json& Json::Set(std::string name, Json value) {
 
 Json& Json::Add(Json value) {
     if (kind_ != Kind::Array) throw InvalidOperationException("Not a JSON array");
+    if (raw_) Materialize();
     items_.push_back(std::move(value));
     return *this;
 }
@@ -464,6 +548,13 @@ void Json::WriteValue(std::string& out, bool indented, int depth) const {
             }
             break;
         case Kind::Array:
+            if (raw_) {
+                if (!indented) {
+                    out += text_;
+                    break;
+                }
+                Materialize();
+            }
             out += '[';
             for (std::size_t i = 0; i < items_.size(); i++) {
                 if (i != 0) out += ',';

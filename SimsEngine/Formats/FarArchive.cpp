@@ -22,9 +22,20 @@ struct Cached {
 std::mutex openCacheMutex;
 std::map<std::string, Cached> openCache;
 
-std::string Normalize(std::string name) {
-    std::replace(name.begin(), name.end(), '\\', '/');
-    return name;
+// Ordinal ignore-case order of two entry names with '\\' read as '/'.
+int CompareNames(std::string_view a, std::string_view b) {
+    while (true) {
+        const auto aEnd = a.find_first_of("/\\"), bEnd = b.find_first_of("/\\");
+        const bool aLast = aEnd == std::string_view::npos, bLast = bEnd == std::string_view::npos;
+        // The separator takes part in the order: a segment that ends here sorts as if '/' followed it.
+        const auto one = a.substr(0, aEnd), two = b.substr(0, bEnd);
+        if (aLast && bLast) return Base::CompareOrdinalIgnoreCase(one, two);
+        const int order = Base::CompareOrdinalIgnoreCase(one, two);
+        if (order != 0) return order;
+        if (aLast != bLast) return aLast ? -1 : 1;
+        a.remove_prefix(aEnd + 1);
+        b.remove_prefix(bEnd + 1);
+    }
 }
 }  // namespace
 
@@ -33,7 +44,7 @@ FarArchive::FarArchive(Base::ReadOnlyMemory data, std::string source)
     ResourceReader reader(data_, source_);
     const auto manifest = ReadHeader(reader, fileLength_);
     reader.Position = static_cast<int>(manifest);
-    entries_ = ReadManifest(reader, fileLength_);
+    ReadManifest(reader, fileLength_);
     BuildIndex();
 }
 
@@ -51,7 +62,7 @@ FarArchive::FarArchive(std::unique_ptr<Base::FileHandle> handle, std::int64_t fi
     if (manifestSize > INT_MAX)
         throw headerReader.Error("manifest size " + std::to_string(manifestSize) + " exceeds supported limits");
     ResourceReader manifestReader(ReadFromHandle(manifest, static_cast<int>(manifestSize)), source_);
-    entries_ = ReadManifest(manifestReader, fileLength);
+    ReadManifest(manifestReader, fileLength);
     BuildIndex();
 }
 
@@ -65,12 +76,14 @@ std::uint32_t FarArchive::ReadHeader(ResourceReader& reader, std::int64_t fileLe
     return manifest;
 }
 
-std::vector<FarArchive::Entry> FarArchive::ReadManifest(ResourceReader& reader, std::int64_t fileLength) {
+void FarArchive::ReadManifest(ResourceReader& reader, std::int64_t fileLength) {
     const auto count = reader.U32();
     if (count > static_cast<std::uint32_t>(reader.Remaining()) / 16)
         throw reader.Error(std::to_string(count) + " entries cannot fit in the manifest");
-    std::vector<Entry> entries;
-    entries.reserve(count);
+    entries_.reserve(count);
+    // Names go into one block; the views are made once it has stopped growing.
+    std::vector<std::uint32_t> ends;
+    ends.reserve(count);
     for (std::uint32_t index = 0; index < count; index++) {
         const auto size = reader.U32();
         const auto storedSize = reader.U32();
@@ -87,14 +100,24 @@ std::vector<FarArchive::Entry> FarArchive::ReadManifest(ResourceReader& reader, 
         if (offset > length || size > length - offset)
             throw reader.Error("entry " + name + " (" + std::to_string(offset) + "+" + std::to_string(size) +
                                ") is outside the file");
-        entries.push_back({std::move(name), static_cast<int>(offset), static_cast<int>(size)});
+        names_ += name;
+        ends.push_back(static_cast<std::uint32_t>(names_.size()));
+        entries_.push_back({{}, static_cast<int>(offset), static_cast<int>(size)});
     }
-    return entries;
+    names_.shrink_to_fit();
+    std::uint32_t start = 0;
+    for (std::uint32_t index = 0; index < count; index++) {
+        entries_[index].Name = std::string_view(names_).substr(start, ends[index] - start);
+        start = ends[index];
+    }
 }
 
 void FarArchive::BuildIndex() {
-    entriesByNormalizedName_.reserve(entries_.size());
-    for (std::size_t i = 0; i < entries_.size(); i++) entriesByNormalizedName_.try_emplace(Normalize(entries_[i].Name), i);
+    byName_.resize(entries_.size());
+    for (std::uint32_t i = 0; i < byName_.size(); i++) byName_[i] = i;
+    std::stable_sort(byName_.begin(), byName_.end(), [this](std::uint32_t a, std::uint32_t b) {
+        return CompareNames(entries_[a].Name, entries_[b].Name) < 0;
+    });
 }
 
 Base::Bytes FarArchive::ReadFromHandle(std::int64_t offset, int length) const {
@@ -134,7 +157,7 @@ Base::ReadOnlyMemory FarArchive::Read(const Entry& entry) const {
     if (handle_) {
         if (entry.Size == 0) return {};
         if (Outside(entry.Offset, entry.Size))
-            throw Base::ArgumentOutOfRangeException("entry " + entry.Name + " (" + std::to_string(entry.Offset) + "+" +
+            throw Base::ArgumentOutOfRangeException("entry " + std::string(entry.Name) + " (" + std::to_string(entry.Offset) + "+" +
                                                     std::to_string(entry.Size) + ") is outside " + source_);
         return ReadFromHandle(static_cast<std::uint32_t>(entry.Offset), entry.Size);
     }
@@ -175,17 +198,20 @@ void FarArchive::ReadSpan(int offset, std::span<std::uint8_t> destination) const
 }
 
 IffFile FarArchive::ReadIff(const Entry& entry, const std::optional<std::string>& sourceOverride) const {
-    const auto source = sourceOverride ? *sourceOverride : source_ + ":" + entry.Name;
+    const auto source = sourceOverride ? *sourceOverride : source_ + ":" + std::string(entry.Name);
     if (!handle_) return IffFile(data_.Slice(entry.Offset, entry.Size), source);
     if (Outside(entry.Offset, entry.Size))
-        throw Base::ArgumentOutOfRangeException("entry " + entry.Name + " (" + std::to_string(entry.Offset) + "+" +
+        throw Base::ArgumentOutOfRangeException("entry " + std::string(entry.Name) + " (" + std::to_string(entry.Offset) + "+" +
                                                 std::to_string(entry.Size) + ") is outside " + source_);
     return IffFile::FromFarEntry(shared_from_this(), entry, source);
 }
 
 const FarArchive::Entry* FarArchive::Find(const std::string& name) const {
-    const auto found = entriesByNormalizedName_.find(Normalize(name));
-    return found == entriesByNormalizedName_.end() ? nullptr : &entries_[found->second];
+    const auto found = std::lower_bound(byName_.begin(), byName_.end(), std::string_view(name),
+                                        [this](std::uint32_t index, std::string_view wanted) {
+                                            return CompareNames(entries_[index].Name, wanted) < 0;
+                                        });
+    return found != byName_.end() && CompareNames(entries_[*found].Name, name) == 0 ? &entries_[*found] : nullptr;
 }
 
 }  // namespace SimsEngine::Formats
