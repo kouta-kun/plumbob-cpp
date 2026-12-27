@@ -53,7 +53,7 @@ void DumpFoundations() {
         }
         const int orientation = round % 4;
         const SimsSimulation::LotCamera camera(orientation, 24, 24);
-        std::vector<SceneExporter::Mesh> meshes;
+        SceneExporter::MeshList meshes;
         SceneExporter::MeshVertexList vertices;
         const int salt = round;
         SceneExporter::FoundationTop top;

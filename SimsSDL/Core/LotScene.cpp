@@ -412,8 +412,8 @@ bool Finite(T value) {
 // its copy (cutaways and animation frames start from it); this builds only the client's.
 using Exporter = SimsSimulation::SceneExporter;
 
-template <class Out, class In, class Convert>
-std::vector<Out> Each(const std::vector<In>& source, Convert convert) {
+template <class Out, class List, class Convert>
+std::vector<Out> Each(const List& source, Convert convert) {
     std::vector<Out> result;
     result.reserve(source.size());
     for (const auto& item : source) result.push_back(convert(item));

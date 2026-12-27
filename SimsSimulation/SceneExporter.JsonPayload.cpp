@@ -10,8 +10,8 @@ using Base::Json;
 
 namespace {
 
-template <typename T>
-Json ListJson(const std::vector<T>& items) {
+template <typename List>
+Json ListJson(const List& items) {
     auto array = Json::Array();
     for (const auto& item : items) array.Add(item.ToJson());
     return array;

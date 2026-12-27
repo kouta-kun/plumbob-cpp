@@ -498,7 +498,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     std::vector<Texture>& textures = animating ? kept.Textures : ownTextures;
     const int animationStart = animating ? static_cast<int>(textures.size()) : 0;
     FileMap files;
-    std::vector<Mesh> meshes;
+    MeshList meshes;
     std::vector<SceneSprite> sprites;
     Base::HashSet<std::string>& missingResources = self->missingResources;
     std::shared_ptr<const IffFile> floorArtwork;
@@ -707,7 +707,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     std::optional<decltype(Kept::WallDepthTextureIds)> exportedWallDepthTextures;
     std::optional<decltype(Kept::WallStripTextures)> exportedWallStripTextures;
     std::optional<decltype(Kept::WallSplitTextureIds)> exportedWallSplitTextures;
-    std::optional<std::vector<Mesh>> exportedStaticMeshes;
+    std::optional<MeshList> exportedStaticMeshes;
     int wallSpriteStart = 0;
     int wallSpriteEnd = 0;
 
@@ -4513,9 +4513,8 @@ SceneExporter::BuildResult SceneExporter::Build(
         shifted.FloorShadowFar = ShiftShadow(mesh.FloorShadowFar);
         return shifted;
     };
-    std::vector<Mesh> shiftedMeshesArray;
-    shiftedMeshesArray.reserve(meshes.size());
-    std::optional<std::vector<Mesh>> shiftedStaticMeshesArray;
+    MeshList shiftedMeshesArray;
+    std::optional<MeshList> shiftedStaticMeshesArray;
     if (staticMeshCount > 0 && prevStatic != nullptr && prevStatic->ShiftedStaticMeshes && prevStatic->ShiftedStaticMeshes->size() == staticMeshCount &&
         shiftX == prevStatic->ShiftX && shiftY == prevStatic->ShiftY) {
         shiftedMeshesArray.insert(shiftedMeshesArray.end(), prevStatic->ShiftedStaticMeshes->begin(), prevStatic->ShiftedStaticMeshes->end());

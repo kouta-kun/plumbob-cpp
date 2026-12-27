@@ -5,6 +5,7 @@
 // SceneExporter*.cpp the same way. The record types write themselves with ToJson in the C# property order, with
 // the System.Text.Json rules the C# attributes ask for (camelCase; "WhenWritingNull" members are left out when
 // empty, the others are written as null).
+#include <deque>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -138,6 +139,8 @@ struct SceneExporter {
         std::optional<std::vector<int>> FoundationTop;
         Base::Json ToJson() const;
     };
+    // A deque: a lot's meshes are over 300 KB in one piece as an array, which the PS2's heap may not have.
+    using MeshList = std::deque<Mesh>;
     struct TerrainVertex {
         float X = 0, Y = 0;
         std::uint8_t R = 0, G = 0, B = 0, Dr = 0, Dg = 0, Db = 0, Grass = 0;
@@ -314,7 +317,7 @@ struct SceneExporter {
                                 const std::function<std::optional<int>(int, int)>& room,
                                 const std::function<std::optional<int>(int, int)>& roomAtPosition,
                                 const std::function<bool(int, int)>& include, const std::function<bool(int, int, int)>& walled,
-                                std::vector<Mesh>& meshes, MeshVertexList& meshVertices);
+                                MeshList& meshes, MeshVertexList& meshVertices);
     // ---- SceneExporter.Roofs.cs ----
     static std::vector<std::uint8_t> RoofStories(const SimsEngine::Formats::IffFile& lot, int lotSize, int stories);
     struct FlatWallFace {
@@ -577,7 +580,7 @@ struct SceneExporter {
         std::vector<SoundSourceRecord> SoundSources;
         std::vector<TerrainVertex> Terrain;
         float PlacementLift = 0;
-        std::vector<Mesh> Meshes;
+        MeshList Meshes;
         std::vector<CensorRect> CensorRects;
         std::vector<std::string> Limitations;
         std::vector<std::string> MissingResources;
@@ -769,8 +772,8 @@ struct SceneExporter {
         Base::Dictionary<std::tuple<int, int>, int, TupleHash> WallSplitTextureIds;
         std::optional<std::vector<TerrainVertex>> UnshiftedTerrain;
         std::optional<std::vector<TerrainVertex>> ShiftedTerrainArray;
-        std::optional<std::vector<Mesh>> UnshiftedStaticMeshes;
-        std::optional<std::vector<Mesh>> ShiftedStaticMeshes;
+        std::optional<MeshList> UnshiftedStaticMeshes;
+        std::optional<MeshList> ShiftedStaticMeshes;
         std::optional<std::vector<std::tuple<Vertex, int, int>>> StaticMeshVertices;
         float StaticMinX = 0, StaticMaxX = 0, StaticMinY = 0, StaticMaxY = 0;
         bool HasStaticBounds = false;
@@ -883,7 +886,7 @@ struct SceneExporter {
         const SimsEngine::Content::ObjectRegistry& registry, int lotSize, int viewLevel, const LotCamera& camera,
         const std::vector<float>& heights, float baseHeight, const std::function<bool(int, int)>& isInThumbnailLot,
         const RoofCoverageByLevel* roofGrids, const ShadowedObjectTiles& shadowedObjectTiles, std::vector<Texture>& textures,
-        FileMap& files, std::vector<SceneSprite>& sprites, std::vector<Mesh>& meshes, MeshVertexList& meshVertices);
+        FileMap& files, std::vector<SceneSprite>& sprites, MeshList& meshes, MeshVertexList& meshVertices);
 
     // ---- SceneExporter.SpriteModifiers.cs ----
     struct CapturedGroupObject {

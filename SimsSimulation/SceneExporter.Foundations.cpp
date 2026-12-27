@@ -154,7 +154,7 @@ void SceneExporter::EmitFoundations(const LotFoundation& foundation, const LotCa
                                     const std::function<std::optional<int>(int, int)>& room,
                                     const std::function<std::optional<int>(int, int)>& roomAtPosition,
                                     const std::function<bool(int, int)>& include, const std::function<bool(int, int, int)>& walled,
-                                    std::vector<Mesh>& meshes, MeshVertexList& meshVertices) {
+                                    MeshList& meshes, MeshVertexList& meshVertices) {
     using Base::Vector2;
     using Base::Vector3;
     const auto point = [&](float x, float y, float lift) { return Vector3(x, y, ground(x, y) + lift); };

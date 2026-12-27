@@ -131,7 +131,7 @@ void SceneExporter::EmitThumbnailAmbientOcclusion(const IffFile& lot, Simulation
                                                   const std::function<bool(int, int)>& isInThumbnailLot,
                                                   const RoofCoverageByLevel* roofGrids,
                                                   const ShadowedObjectTiles& shadowedObjectTiles, std::vector<Texture>& textures,
-                                                  FileMap& files, std::vector<SceneSprite>& sprites, std::vector<Mesh>& meshes,
+                                                  FileMap& files, std::vector<SceneSprite>& sprites, MeshList& meshes,
                                                   MeshVertexList& meshVertices) {
     auto Elevation = [&](float x, float y) { return ElevationAt(heights, baseHeight, x, y); };
 
