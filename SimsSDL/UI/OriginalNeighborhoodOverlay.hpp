@@ -153,9 +153,14 @@ private:
         int LineHeight = 0;
         std::vector<std::pair<CGRect, UIImage>> Portraits;
     };
+    // Only the box of a frame that is not the key colour is kept, at (X, Y) from the layer's position.
+    struct AnimationFrame {
+        UIImage Image;
+        int X = 0, Y = 0;
+    };
     struct Animation {
         CGPoint Position;
-        std::vector<UIImage> Frames;
+        std::vector<AnimationFrame> Frames;
     };
     struct Transformed {
         double Left, Top, Factor;

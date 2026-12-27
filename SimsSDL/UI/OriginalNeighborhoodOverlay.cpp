@@ -502,26 +502,38 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
         const int ox = static_cast<int>(std::round(positionX)), oy = static_cast<int>(std::round(positionY));
         Animation animation{{positionX, positionY}, {}};
         for (std::size_t frame = 0; frame < resources.size(); frame++) {
-            const SimsBitmap bitmap(content.Read(resources[frame].GetString()));
-            if (bitmap.Width() > 4096 || bitmap.Height() > 4096)
-                throw ContentError("Neighborhood animation frame exceeds 4096 pixels");
-            animation.Frames.push_back(CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true));
-            if (frame != 0) continue;
-            int left = bitmap.Width(), top = bitmap.Height(), right = 0, bottom = 0;
-            for (int y = 0; y < bitmap.Height(); y++)
-                for (int x = 0; x < bitmap.Width(); x++) {
-                    if (keyed(&bitmap.Rgba()[static_cast<std::size_t>(y * bitmap.Width() + x) * 4])) continue;
-                    left = std::min(left, x), top = std::min(top, y);
-                    right = std::max(right, x + 1), bottom = std::max(bottom, y + 1);
-                }
-            if (left >= right) continue;
-            Patch patch{ox + left, oy + top, right - left, bottom - top, {}};
-            patch.Rgba.reserve(static_cast<std::size_t>(patch.Width) * patch.Height * 4);
-            for (int y = top; y < bottom; y++) {
-                const auto from = bitmap.Rgba().begin() + static_cast<std::ptrdiff_t>(y * bitmap.Width() + left) * 4;
-                patch.Rgba.insert(patch.Rgba.end(), from, from + static_cast<std::ptrdiff_t>(patch.Width) * 4);
+            const auto data = content.Read(resources[frame].GetString());
+            const SimsBitmap header(data, std::pair{0, 0});
+            const int width = header.Width(), height = header.Height();
+            if (width > 4096 || height > 4096) throw ContentError("Neighborhood animation frame exceeds 4096 pixels");
+            // A frame is mostly the key colour: it is decoded a strip of rows at a time, once to find the box around
+            // what is not, and once to take that box, so that the whole picture is never held.
+            constexpr int Strip = 75;
+            int left = width, top = height, right = 0, bottom = 0;
+            for (int first = 0; first < height; first += Strip) {
+                const SimsBitmap strip(data, std::pair{first, std::min(Strip, height - first)});
+                const auto* pixel = strip.Rgba().data();
+                for (int y = first; y < std::min(first + Strip, height); y++)
+                    for (int x = 0; x < width; x++, pixel += 4) {
+                        if (keyed(pixel)) continue;
+                        left = std::min(left, x), top = std::min(top, y);
+                        right = std::max(right, x + 1), bottom = std::max(bottom, y + 1);
+                    }
             }
-            patches.push_back(std::move(patch));
+            if (left >= right) left = 0, top = 0, right = 1, bottom = 1;  // all key: one clear pixel
+            const int boxWidth = right - left, boxHeight = bottom - top;
+            Base::Bytes box;
+            box.reserve(static_cast<std::size_t>(boxWidth) * boxHeight * 4);
+            for (int first = top; first < bottom; first += Strip) {
+                const int rows = std::min(Strip, bottom - first);
+                const SimsBitmap strip(data, std::pair{first, rows});
+                for (int y = 0; y < rows; y++) {
+                    const auto from = strip.Rgba().begin() + static_cast<std::ptrdiff_t>(y * width + left) * 4;
+                    box.insert(box.end(), from, from + static_cast<std::ptrdiff_t>(boxWidth) * 4);
+                }
+            }
+            if (frame == 0) patches.push_back({ox + left, oy + top, boxWidth, boxHeight, box});
+            animation.Frames.push_back({CreateImage(boxWidth, boxHeight, std::move(box), true), left, top});
         }
         animations_.push_back(std::move(animation));
     }
@@ -1125,9 +1137,10 @@ std::vector<UIPart> OriginalNeighborhoodOverlay::DrawItems(CGSize canvas, float 
             const int totalFrames = pulsate_ ? count * 2 - 2 : count;
             const int frame = static_cast<int>(elapsed / frameDuration_) % std::max(1, totalFrames);
             const int current = frame < count ? frame : std::max(0, totalFrames - frame);
-            const auto& image = animation.Frames[static_cast<std::size_t>(current)];
+            const auto& shown = animation.Frames[static_cast<std::size_t>(current)];
+            const auto& image = shown.Image;
             items.push_back({image,
-                             {left + animation.Position.X * factor, top + animation.Position.Y * factor,
+                             {left + (animation.Position.X + shown.X) * factor, top + (animation.Position.Y + shown.Y) * factor,
                               image.Size.Width * factor, image.Size.Height * factor}});
         }
     };

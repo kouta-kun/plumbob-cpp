@@ -183,6 +183,7 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | SHA-1 hashes its input in place instead of copying it | hashing a 66 KB Sim texture asked for 133 KB (the copy doubled when the padding was added), a request that ended several stock runs; now nothing is allocated | yes: less work and memory anywhere |
 | PS2: the Sims' textures are put on the disc at half size (`ps2/make_iso.py`) | a quarter of the memory for each (a 256x256 one 17 KB, not 66); Sims are softer | no: a PC has the memory |
 | PS2: the compressor's output buffer is allocated once at its bound | packing a full-screen picture asked for 962 KB (a buffer grown by a few bytes doubled), now about 0.5 MB | no: the other platforms use compress2 |
+| Each neighbourhood animation frame trimmed to the box that is not the key colour, found and copied 75 rows at a time | the neighbourhood screen now loads on stock 32 MB (a full-screen frame was decoded into 1.9 MB, twice); same picture | yes: less memory anywhere |
 
 ## Buy and build mode
 
