@@ -43,7 +43,8 @@ unsigned InUse() {
 // A small block from the pool, anything else from the heap.
 void* Allocate(struct _reent* reent, std::size_t size) {
     void* block = pool::Take(reent, size);
-    return block ? block : __real__malloc_r(reent, size);
+    if (!block) block = __real__malloc_r(reent, size);
+    return block ? block : pool::Overflow(reent, size);
 }
 
 template <class... Values>

@@ -397,6 +397,7 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
             ready = true;
             std::printf("scene ready after %llu ms\n", static_cast<unsigned long long>(SDL_GetTicks()));
             Report("scene ready");
+            ps2::pool::Playing();
         }
         if (now - reported >= 5000) {
             const auto count = static_cast<int>(frames) - reportedFrames;
