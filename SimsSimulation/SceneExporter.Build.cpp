@@ -429,6 +429,14 @@ SceneExporter::BuildResult SceneExporter::Build(
     }
     const LotCamera& camera = *self->camera;
     const auto stamp = LightingStamp(world);
+    // A new lot (a wall or a floor was laid) or another turn of the camera builds the scene again, but an object's
+    // sprites make the same pictures as before. Their files are still in the directory, so a texture the last scene
+    // had is listed again as it was, with nothing read, decoded or written.
+    const Kept* priorArt = !animating && !lotThumbnail && prevStatic == nullptr && candidateStatic != nullptr &&
+                                   candidateStatic->CachedLightingHouse == house && candidateStatic->SpriteVariant == modifierVariant &&
+                                   candidateStatic->SpriteModifier == spriteModifier
+                               ? candidateStatic
+                               : nullptr;
     std::optional<SceneLighting::State> baseLighting;
     const Kept* lightingCacheSource = animating ? &kept : prevStatic;
     if (lightingCacheSource != nullptr && lightingCacheSource->CachedLightingHouse == house &&
@@ -523,6 +531,7 @@ SceneExporter::BuildResult SceneExporter::Build(
         }
         meshVertices = std::move(*prevStatic->StaticMeshVertices);
     }
+    Base::HashSet<std::string> carried;  // the files of the textures taken over
     std::vector<Texture> ownTextures;
     if (!animating && prevStatic != nullptr) ownTextures = std::move(prevStatic->Textures);
     std::vector<Texture>& textures = animating ? kept.Textures : ownTextures;
@@ -540,6 +549,11 @@ SceneExporter::BuildResult SceneExporter::Build(
         floorArtwork = kept.FloorArtwork;
     } else if (prevStatic != nullptr && prevStatic->HasFloorArtwork) {
         floorArtwork = std::move(prevStatic->FloorArtwork);
+        kept.FloorArtwork = floorArtwork;
+        kept.HasFloorArtwork = true;
+    } else if (priorArt != nullptr && priorArt->HasFloorArtwork) {
+        // The game's own floors.iff, not the lot's: what has been read of it need not be read again.
+        floorArtwork = priorArt->FloorArtwork;
         kept.FloorArtwork = floorArtwork;
         kept.HasFloorArtwork = true;
     } else {
@@ -567,6 +581,36 @@ SceneExporter::BuildResult SceneExporter::Build(
         kept.AvatarTextures = std::move(prevStatic->AvatarTextures);
     }
 
+    // A texture of an earlier scene as one of this scene's, or nothing if its file has gone.
+    const auto CarryTexture = [&](const Texture& texture) -> std::optional<int> {
+        const std::string path = Base::Path::Combine(directory, texture.File);
+        std::error_code error;
+        if (!(InMemorySessionAssets::IsInMemoryPath(directory) ? InMemorySessionAssets::ContainsFile(path)
+                                                               : std::filesystem::is_regular_file(path, error)))
+            return std::nullopt;
+        carried.Add(texture.File);
+        textures.push_back(texture);
+        return static_cast<int>(textures.size()) - 1;
+    };
+    const auto CarryIndex = [&](int index) -> std::optional<int> {
+        if (index < 0 || index >= static_cast<int>(priorArt->Textures.size())) return std::nullopt;
+        return CarryTexture(priorArt->Textures[static_cast<std::size_t>(index)]);
+    };
+    // Looks `key` up in one of the sprite texture dictionaries, then among the last scene's and the ones it retired.
+    using RetiredDict = decltype(Kept::RetiredTextures);
+    const auto FindSpriteTexture = [&](SpriteTextureDict& dictionary, SpriteTextureDict Kept::* prior, RetiredDict Kept::* retired,
+                                       const SpriteKey& key, int& index) {
+        if (dictionary.TryGetValue(key, index)) return true;
+        if (priorArt == nullptr) return false;
+        std::optional<int> taken;
+        if (const int* old = (priorArt->*prior).Find(key)) taken = CarryIndex(*old);
+        else if (const Texture* kept = (priorArt->*retired).Find(key)) taken = CarryTexture(*kept);
+        if (!taken) return false;
+        index = *taken;
+        dictionary.Set(key, index);
+        return true;
+    };
+
     const auto FloorShadowTexture = [&](int shadowId, int attenuation, int zoom) -> std::optional<int> {
         // floors.iff stores pre-authored shadow SPR2s at 0x300..0x350 for IDs 0/16; other IDs modulate base diamond (z-1)*0x100.
         if (!floorArtwork || shadowId < 0 || shadowId > 255 || attenuation >= 0xf8 || zoom < 1 || zoom > 3) return std::nullopt;
@@ -574,6 +618,17 @@ SceneExporter::BuildResult SceneExporter::Build(
         {
             std::optional<int> cached;
             if (floorShadowTextures.TryGetValue(key, cached)) return cached;
+            if (priorArt != nullptr && priorArt->FloorShadowTextures.TryGetValue(key, cached)) {
+                if (cached) cached = CarryIndex(*cached);
+                else {
+                    floorShadowTextures.Set(key, cached);
+                    return cached;
+                }
+                if (cached) {
+                    floorShadowTextures.Set(key, cached);
+                    return cached;
+                }
+            }
         }
         floorShadowBytesCache.TrimIfNeeded(512);
         const auto cachedPixels = floorShadowBytesCache.GetOrAdd({floorArtwork.get(), shadowId, attenuation, zoom}, [&]() -> FloorShadowBytes {
@@ -2628,7 +2683,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             const int spriteKey = part.SpriteId | (doubleAlpha ? 0x1000000 : 0) | (stageTag << 25);
             const SpriteKey key{guid, spriteKey, part.Frame};
             int existing = 0;
-            if (spriteTextures.TryGetValue(key, existing)) return existing;
+            if (FindSpriteTexture(spriteTextures, &Kept::SpriteTextures, &Kept::RetiredTextures, key, existing)) return existing;
             ByteArray bytes;
             if (overrideRgba != nullptr) {
                 bytes = std::make_shared<const std::vector<std::uint8_t>>(*overrideRgba);
@@ -2639,7 +2694,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             if (!bytes) return -1;
             const std::string stageSuffix = stageTag > 0 ? "-f" + std::to_string(stageTag) : "";
             const std::string baseName = "sprite-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + ".rgba";
-            const std::string name = doubleAlpha && files.ContainsKey(baseName)
+            const std::string name = doubleAlpha && (files.ContainsKey(baseName) || carried.Contains(baseName))
                                          ? "sprite-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + "-a2.rgba"
                                          : baseName;
             const int texture = static_cast<int>(textures.size());
@@ -2652,7 +2707,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             if (frame == nullptr) return std::nullopt;
             const SpriteKey key{guid, part.SpriteId | (stageTag << 25), part.Frame};
             int existing = 0;
-            if (spriteDepthTextures.TryGetValue(key, existing)) return existing;
+            if (FindSpriteTexture(spriteDepthTextures, &Kept::SpriteDepthTextures, &Kept::RetiredDepthTextures, key, existing)) return existing;
             const bool drift = FanSeasons::IsSnowDrift(guid);
             const DgrpPart pixels = overrideDepth == nullptr || drift ? ReadDgrpPart(*entry.File, part, id, nullptr) : DgrpPart{};
             ByteArray depthBytes = overrideDepth != nullptr ? std::make_shared<const std::vector<std::uint8_t>>(*overrideDepth)
@@ -2870,7 +2925,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                 const auto UploadRuntimeSlotFrame = [&](const IndexedFrame& targetFrame, int targetFrameIndex) -> int {
                     const SpriteKey key{0u, resourceId, targetFrameIndex};
                     int cachedTexture = 0;
-                    if (spriteTextures.TryGetValue(key, cachedTexture)) return cachedTexture;
+                    if (FindSpriteTexture(spriteTextures, &Kept::SpriteTextures, &Kept::RetiredTextures, key, cachedTexture)) return cachedTexture;
                     const auto palette = PaletteFor(*source, art->PaletteId());
                     if (!palette) {
                         missingResources.Add(slotPrefix + ":palette:" + std::to_string(art->PaletteId()));
@@ -2895,7 +2950,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                 const auto UploadRuntimeSlotDepth = [&](const IndexedFrame& targetFrame, int targetFrameIndex, int targetScale) -> int {
                     const SpriteKey key{0u, resourceId, targetFrameIndex};
                     int cachedDepth = 0;
-                    if (spriteDepthTextures.TryGetValue(key, cachedDepth)) return cachedDepth;
+                    if (FindSpriteTexture(spriteDepthTextures, &Kept::SpriteDepthTextures, &Kept::RetiredDepthTextures, key, cachedDepth)) return cachedDepth;
                     std::vector<std::uint8_t> depthBytes(static_cast<std::size_t>(targetFrame.Width) * static_cast<std::size_t>(targetFrame.Height));
                     const int rowShift = targetScale == 3 ? 1 : 0;
                     for (int row = 0; row < targetFrame.Height; row++) {
@@ -4574,7 +4629,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     if (inMemory) {
         if (previousWritten != nullptr && InMemorySessionAssets::TotalDirectBytesIn(directory) > 192LL * 1024 * 1024) {
             for (const auto& stale : *previousWritten) {
-                if (!files.ContainsKey(stale)) InMemorySessionAssets::DeleteFile(Base::Path::Combine(directory, stale));
+                if (!files.ContainsKey(stale) && !carried.Contains(stale)) InMemorySessionAssets::DeleteFile(Base::Path::Combine(directory, stale));
             }
             prunedOldRevisionFiles = true;
         }
@@ -4894,6 +4949,22 @@ SceneExporter::BuildResult SceneExporter::Build(
     exported->FloorLifts = std::move(floorLifts);
     Lap("write");
     if (retain != nullptr) {
+        // Remembers what the last scene listed and this one does not.
+        const auto Retire = [&](SpriteTextureDict Kept::* listed, decltype(Kept::RetiredTextures) Kept::* retired,
+                                const SpriteTextureDict& now) {
+            Kept* from = prevStatic != nullptr ? prevStatic : priorArt != nullptr ? candidateStatic : nullptr;
+            if (from == nullptr) return;
+            auto& into = kept.*retired;
+            into = std::move(from->*retired);
+            if (from == priorArt)
+                for (const auto& [key, index] : from->*listed)
+                    if (index >= 0 && index < static_cast<int>(from->Textures.size()))
+                        into.Set(key, from->Textures[static_cast<std::size_t>(index)]);
+            for (const auto& [key, index] : now) into.Remove(key);
+            if (into.Count() > 4096) into.Clear();  // a few turns of a full lot
+        };
+        Retire(&Kept::SpriteTextures, &Kept::RetiredTextures, spriteTextures);
+        Retire(&Kept::SpriteDepthTextures, &Kept::RetiredDepthTextures, spriteDepthTextures);
         kept.BaseTextureCount = static_cast<int>(textures.size());
         kept.Textures = std::move(textures);
         kept.SpriteTextures = std::move(spriteTextures);
