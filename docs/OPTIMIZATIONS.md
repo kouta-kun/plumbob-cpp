@@ -107,8 +107,8 @@ world is not touched. It runs when no block of 256 KB is to be had (heap or larg
 (`Base::Redo`). A refusal anywhere else, or within 10 s of a sweep made for one, ends the game as before. The price is a
 freeze of 11 to 16 s. PCSX2, house 5, with the region cut to 1 MB and 2 MB of ballast to provoke failures, six input
 timings, runs that stopped: 6 of 6 without it, 3 of 6 sweeping only after a refusal, 2 of 6 with both triggers. It frees
-about 6 MB, but the largest free block afterwards is often only 170 to 260 KB, and about half of the refusals seen in
-the refusal-only runs that stopped were outside drawing. In the normal build it ran 0 to 2 times in half an hour.
+about 6 MB, but the largest free block afterwards is often only 170 to 260 KB. Sweeping only after a refusal, 3 of the
+7 refusals seen were outside drawing, and each of those ended the run. In the normal build it ran 0 to 2 times in half an hour.
 
 ## Memory
 
