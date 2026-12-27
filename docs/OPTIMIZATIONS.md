@@ -24,6 +24,13 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 | Files laid out on the disc in the order a load reads them | measured with the above | no |
 | Catalog names and descriptions (CTSS) carried in the object index; a catalog page lists entries once, not three times | buy category 14 to 4.6 s and 13 to 3.4 s; index +0.14 MB | maybe: the single listing applies to the C# if it repeats it |
 
+| A scene built again (a wall or floor laid, the camera turned) lists the last one's sprite textures again, with nothing read or decoded: a new lot file had started the table empty, and every object's art was read to write files the session folder and the renderer already held. What a turn of the camera drops is remembered for the turn back | a wall, house 5: about 100 reads and 6.5 MB to 0-10 reads and under 0.7 MB; its export 7.5 to 1.1-1.4 s with fast CDVD, 9.2-9.9 to 1.0-1.5 s without. Turning the camera: about 100 to 69 reads the first time, 7 turning back (export 1.4 s without fast CDVD). Highest address used no higher; picture unchanged | yes, if the C# decodes and writes the art again on a rebuild: check |
+| `ArtPictures.bin` on the disc beside `walls.iff` and `floors.iff`, not last | the seek distance of a wall's reads 30-430 MB to 0-70 MB, of the load's scene export 2.4 to 1.6 GB; a drive's seek times are not measured | no |
+
+Disc cache block size, worked out from a log of every request (load, four walls, a turn): with the same 832 KB, 32 KB and
+16 KB blocks read less data (32 and 26 MB of 42 at load) but in more reads and more seeks (505 and 595 to 370), and
+reading ahead when a miss follows the last one changed little. The blocks stay 64 KB.
+
 ## Holding less
 
 | Optimization | Measured | Upstream |
