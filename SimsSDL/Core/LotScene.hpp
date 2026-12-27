@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "Base/CornerList.hpp"
 #include "Base/Memory.hpp"
 #include "SimsSDL/Core/LotZoom.hpp"
 #include "SimsSDL/Core/SceneModels.hpp"
@@ -162,10 +163,12 @@ struct LotScene {
         std::uint8_t R = 0, G = 0, B = 0;
         // Darkest grass palette shade (DR/DG/DB) and wear state (Grass: 0 = green, 255 = brown).
         std::optional<std::uint8_t> DR, DG, DB, Grass;
+        bool operator==(const TerrainVertex&) const = default;
     };
 
-    // In pieces: one array for a whole lot is larger than a fragmented 32 MB heap can give.
-    using TerrainList = std::deque<TerrainVertex>;
+    // Six corners a tile, each grid point kept once. In pieces: one array for a whole lot is larger than a fragmented
+    // 32 MB heap can give.
+    using TerrainList = ::Base::CornerList<TerrainVertex>;
 
     struct SceneryType {
         std::uint32_t Guid = 0;

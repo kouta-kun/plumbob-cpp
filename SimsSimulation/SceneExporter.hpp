@@ -23,6 +23,7 @@
 
 #include "Base/Base64.hpp"
 #include "Base/Collections.hpp"
+#include "Base/CornerList.hpp"
 #include "Base/HalfImage.hpp"
 #include "Base/Json.hpp"
 #include "SimsEngine/Content/ObjectRegistry.hpp"
@@ -144,9 +145,10 @@ struct SceneExporter {
     struct TerrainVertex {
         float X = 0, Y = 0;
         std::uint8_t R = 0, G = 0, B = 0, Dr = 0, Dg = 0, Db = 0, Grass = 0;
+        bool operator==(const TerrainVertex&) const = default;
         Base::Json ToJson() const;
     };
-    using TerrainList = std::deque<TerrainVertex>;  // in pieces, as MeshList
+    using TerrainList = ::Base::CornerList<TerrainVertex>;  // six corners a tile, each grid point kept once
     struct WallStyleArt {
         std::shared_ptr<const SimsEngine::Formats::IffFile> File;
         std::uint16_t SpriteBase = 0;

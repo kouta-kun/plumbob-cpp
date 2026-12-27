@@ -45,7 +45,7 @@ LotScene FlatScene(int size) {
             for (const auto& p : {ground(x, y), ground(x + 1, y), ground(x + 1, y + 1), ground(x + 1, y + 1),
                                   ground(x, y + 1), ground(x, y)})
                 {
-                auto& vertex = vertices.emplace_back();
+                auto& vertex = vertices.Unshared();
                 vertex.X = p.X;
                 vertex.Y = p.Y;
             }

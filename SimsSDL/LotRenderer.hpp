@@ -219,7 +219,7 @@ private:
     GPUBufferPtr MakeLotTerrain(bool skipOuterSkirtRing = false, GPUBufferPtr reuse = {});
     GPUBufferPtr MakeTerrain(std::size_t count, const std::function<LotScene::TerrainVertex(std::size_t)>& vertexAt,
                              const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing = false,
-                             const std::vector<std::uint32_t>* indices = nullptr, GPUBufferPtr reuse = {});
+                             const std::vector<std::uint32_t>* indices = nullptr);
     // Grows the ground, roads and trees around the lot to cover the canvas.
     void UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer* command);
     std::pair<GPUBufferPtr, GPUTexturePtr> DepthResetQuad();

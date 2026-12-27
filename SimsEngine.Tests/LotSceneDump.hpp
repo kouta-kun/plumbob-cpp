@@ -34,6 +34,11 @@ struct SceneDump {
         for (const auto& item : v) Put(static_cast<const T&>(item));
         out << "] ";
     }
+    template <class T>
+    void Put(const ::Base::CornerList<T>& v) {
+        out << v.size() << ':';
+        for (const auto& item : v) Put(item);
+    }
     void Put(const std::vector<bool>& v) {
         out << '[' << v.size() << ": ";
         for (const bool item : v) Put(item);

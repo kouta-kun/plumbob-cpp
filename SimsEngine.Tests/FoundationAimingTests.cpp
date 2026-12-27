@@ -22,7 +22,7 @@ Vector2 Ground(int vx, int vy) {
 bool Raised(int x, int y) { return (x == 2 || x == 3) && y == 2; }
 
 LotScene FoundationScene() {
-    LotScene::TerrainList vertices(Size * Size * 6);
+    auto vertices = LotScene::TerrainList::Separate(Size * Size * 6);
     for (int y = 0; y < Size; y++) {
         for (int x = 0; x < Size; x++) {
             const Vector2 up{0.0f, Raised(x, y) ? Lift : 0.0f};
@@ -30,7 +30,7 @@ LotScene FoundationScene() {
                                         Ground(x + 1, y + 1), Ground(x, y + 1), Ground(x, y)};
             for (int corner = 0; corner < 6; corner++) {
                 const Vector2 shown = corners[corner] - up;
-                auto& vertex = vertices[static_cast<std::size_t>((y * Size + x) * 6 + corner)];
+                auto& vertex = vertices.Points()[static_cast<std::size_t>((y * Size + x) * 6 + corner)];
                 vertex.X = shown.X;
                 vertex.Y = shown.Y;
             }

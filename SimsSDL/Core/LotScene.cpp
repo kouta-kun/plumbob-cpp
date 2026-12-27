@@ -103,6 +103,8 @@ template <class T>
 void Get(const Json& json, std::vector<T>& out);
 template <class T>
 void Get(const Json& json, std::deque<T>& out);
+template <class T>
+void Get(const Json& json, ::Base::CornerList<T>& out);
 
 template <class T>
 void Get(const Json& json, std::vector<T>& out) {
@@ -124,6 +126,17 @@ void Get(const Json& json, std::deque<T>& out) {
         T value{};
         Get(item, value);
         out.push_back(std::move(value));
+    }
+}
+
+template <class T>
+void Get(const Json& json, ::Base::CornerList<T>& out) {
+    if (!json.IsArray()) Bad("expected an array");
+    out.clear();
+    for (const auto& item : json.Items()) {
+        T value{};
+        Get(item, value);
+        out.push_back(value);
     }
 }
 
@@ -581,7 +594,7 @@ LotScene FromExported(const Exporter::ExportedLotScene& payload) {
 
     const std::size_t terrainCount = payload.Terrain.size();
     if (!payload.LotThumbnail) {
-        auto& placement = s.PlacementVertices.emplace();
+        auto& placement = s.PlacementVertices.emplace(payload.LotSize);
         for (std::size_t i = 0; i < terrainCount; i++) {
             const auto& vertex = payload.Terrain[i];
             const float overhang = payload.OverhangLift && i / 6 < payload.OverhangLift->size() ? (*payload.OverhangLift)[i / 6] : 0.f;
@@ -589,7 +602,7 @@ LotScene FromExported(const Exporter::ExportedLotScene& payload) {
         }
     }
     if (payload.LotThumbnail) {  // no placement vertices: the ground is stored as drawn
-        auto& terrain = s.TerrainVertices.emplace();
+        auto& terrain = s.TerrainVertices.emplace(payload.LotSize);
         for (const auto& vertex : payload.Terrain) terrain.push_back(ToTerrainVertex(vertex, vertex.Y));
     } else {
         s.PlacementLift = payload.PlacementLift;
@@ -666,7 +679,7 @@ LotScene::TerrainVertex LotScene::TerrainAt(std::size_t index) const {
 
 void LotScene::RestoreTerrain() {
     if (TerrainVertices || !HasTerrain()) return;
-    TerrainList terrain;
+    TerrainList terrain(LotWidth.value_or(0));
     for (std::size_t i = 0; i < TerrainCount(); i++) terrain.push_back(TerrainAt(i));
     TerrainVertices = std::move(terrain);
 }

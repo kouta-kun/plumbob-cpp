@@ -30,7 +30,7 @@ LotScene PlacementScene() {
     auto& terrain = scene.TerrainVertices.emplace();
     for (const auto& [x, y] : {std::pair{100.0f, 100.0f}, {132.0f, 116.0f}, {100.0f, 132.0f}, {100.0f, 100.0f},
                                {68.0f, 116.0f}, {100.0f, 132.0f}}) {
-        auto& vertex = terrain.emplace_back();
+        auto& vertex = terrain.Unshared();
         vertex.X = x;
         vertex.Y = y;
     }
@@ -114,11 +114,11 @@ TEST_SUITE("ClientCoreLayoutAndSceneTests") {
                                     std::optional<std::vector<std::uint8_t>> diagonals = std::nullopt,
                                     std::optional<std::vector<float>> lifts = std::nullopt) {
             constexpr int width = 8, height = 8;
-            LotScene::TerrainList verts(width * height * 6);
+            auto verts = LotScene::TerrainList::Separate(width * height * 6);
             for (int y = 0; y < height; y++)
                 for (int x = 0; x < width; x++)
                     for (int c = 0; c < 6; c++) {
-                        auto& vertex = verts[static_cast<std::size_t>((y * width + x) * 6 + c)];
+                        auto& vertex = verts.Points()[static_cast<std::size_t>((y * width + x) * 6 + c)];
                         vertex.X = static_cast<float>(x * 100 + c);
                         vertex.Y = static_cast<float>(y * 100 + c);
                     }

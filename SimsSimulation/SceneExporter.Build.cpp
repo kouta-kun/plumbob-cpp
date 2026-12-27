@@ -506,7 +506,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     const auto& WallMountExtra = self->WallMountExtra;
     Base::HashSet<int>& nonInteractiveIds = self->nonInteractiveIds;
 
-    TerrainList terrain;                                     // animating: unused (the C# null)
+    TerrainList terrain(lotSize);                            // animating: unused (the C# null)
     std::vector<std::tuple<Vertex, int, int>> meshVertices;   // animating: unused
     if (prevStatic == nullptr && last) {
         terrain = std::move(last->Terrain);  // for its memory
@@ -515,7 +515,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     if (!animating && prevStatic != nullptr) {
         // The scene as last exported has the static geometry, moved by the kept shift: no second copy of it is kept.
         terrain = last ? std::move(last->Terrain) : prevStatic->Exported->Terrain;
-        for (auto& vertex : terrain) {
+        for (auto& vertex : terrain.Points()) {
             vertex.X -= prevStatic->ShiftX;
             vertex.Y -= prevStatic->ShiftY;
         }
@@ -1022,7 +1022,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     if (!IsInThumbnailLot(x, y)) continue;
                     TerrainVertex top = terrainPoint(static_cast<float>(x), static_cast<float>(y));
                     if (stairwells && stairwells->Contains({x, y})) {
-                        terrain.insert(terrain.end(), 6, top);
+                        for (int corner = 0; corner < 6; corner++) terrain.push_back(top);
                         continue;
                     }
                     TerrainVertex right = terrainPoint(static_cast<float>(x + 1), static_cast<float>(y));
@@ -1048,7 +1048,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                         if (cMaxY > thumbFootprintMaxY) thumbFootprintMaxY = cMaxY;
                         if (!keepAllThumbnailTerrain) continue;
                     }
-                    terrain.insert(terrain.end(), {top, right, bottom, bottom, left, top});
+                    terrain.Append({top, right, bottom, bottom, left, top});
                 }
 
             // Keep lower-story floors visible through upper-story cutouts and for object depth.
@@ -4483,7 +4483,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     const float sceneHeight = maxY - minY + 4;
     // The terrain and the meshes are moved into place where they are and handed to the scene: a moved copy beside each
     // was too much for the PS2.
-    for (auto& v : terrain) {
+    for (auto& v : terrain.Points()) {
         v.X = v.X + shiftX;
         v.Y = v.Y + shiftY;
     }
