@@ -103,7 +103,7 @@ constexpr int ScreenWidth = 640, ScreenHeight = 448;
 constexpr unsigned SweepBelow = SIMS_SWEEP_BELOW_KB * 1024;
 // A sweep freezes the game for seconds: not again soon, and less so if the last one did not help. A refusal this soon
 // after one swept for ends the game.
-constexpr Uint64 SweepRest = 120'000, VainSweepRest = 600'000, RefusalRest = 60'000;
+constexpr Uint64 SweepRest = 120'000, VainSweepRest = 600'000, RefusalRest = 10'000;
 
 void Report(const char* what) {
     const auto m = mallinfo();
@@ -346,8 +346,16 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         // Here the last frame's work is over, whether or not something in it swallowed a std::bad_alloc. One refused
         // where only the picture was being made is made good by a sweep; any other ends the game.
         const bool refused = ps2::oom::Failed();
-        if (refused && (!ps2::oom::Recoverable() || !ready || !live->OnlyPlaying() || SDL_GetTicks() < refusalFinal))
-            ps2::oom::Stop();
+        if (refused) {
+            const char* final = !ps2::oom::Recoverable()         ? "not made only in drawing"
+                                : !ready || !live->OnlyPlaying() ? "not while playing a house"
+                                : SDL_GetTicks() < refusalFinal  ? "again, just after a sweep"
+                                                                 : nullptr;
+            if (final) {
+                std::printf("sweep: none for a refusal %s\n", final);
+                ps2::oom::Stop();
+            }
+        }
         // Whatever takes long is in what comes before the drawing: loading a lot, opening the catalog.
         ps2::BusyBegin();
         // Here none of the overlay's code is running, and a house being played needs none of it.
