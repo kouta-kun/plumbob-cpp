@@ -177,6 +177,7 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | Surroundings: road vertices and ground points collected in deques; road meshes cut into pieces of 2046 vertices (PS2) | no more 190 to 260 KB single blocks there; the surroundings no longer appear in out-of-memory stops | maybe: the deques |
 | Surroundings' ground written straight into its vertex buffer, the old one released first; its index list a deque | 141 KB twice and another 141 KB block less at a rebuild | no |
 | Uncompressed 8-bit BMP textures go to the GS as their indices and palette, with no 32-bit copy (PS2) | no 256 KB request for a 256x256 one; the picture is unchanged | no |
+| Depth sprites over 32 KB in an archive read a frame at a time (same result on 2,700 sprites) | no block the size of the whole sprite (141 KB ended three stock runs) | yes: less memory on any platform |
 
 ## Buy and build mode
 

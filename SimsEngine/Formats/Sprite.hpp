@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <cstdint>
 #include <vector>
 
@@ -67,6 +68,7 @@ public:
 private:
     DepthSprite(std::uint32_t version, int paletteId, std::vector<DepthFrame> frames)
         : version_(version), paletteId_(paletteId), frames_(std::move(frames)) {}
+    static std::optional<DepthSprite> ReadInPieces(const IffFile& file, const IffChunk& chunk);
     static DepthFrame ReadFrame(ResourceReader& reader);
     static void Align(ResourceReader& reader);
 

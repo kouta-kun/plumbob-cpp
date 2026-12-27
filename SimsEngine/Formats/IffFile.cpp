@@ -129,6 +129,12 @@ Base::ReadOnlyMemory IffChunk::Data() const {
     return bytes;
 }
 
+Base::ReadOnlyMemory IffChunk::Piece(int offset, int length) const {
+    if (offset < 0 || length < 0 || offset > BodyLength() - length) throw Base::ArgumentOutOfRangeException("chunk piece");
+    return std::make_shared<const Base::Bytes>(
+        static_cast<const FarArchive*>(origin_.Owner())->ReadSliceBytes(start_ + offset, length));
+}
+
 void IffChunk::SetData(Base::ReadOnlyMemory value) {
     const std::lock_guard lock(lazyDataMutex);
     source_ = static_cast<std::uint32_t>(Source::Memory);
@@ -417,6 +423,10 @@ const IffChunk* IffFile::Find(ResourceType type, std::uint16_t id) const {
     const auto wanted = ChunkKey(type, id);
     const auto found = std::ranges::lower_bound(chunksByTypeAndId_, wanted, {}, key);
     return found == chunksByTypeAndId_.end() || key(*found) != wanted ? nullptr : &chunks_[*found];
+}
+
+ResourceReader IffFile::Reader(const IffChunk& chunk, Base::ReadOnlyMemory part) const {
+    return ResourceReader(std::move(part), source_, chunk.ToString());
 }
 
 ResourceReader IffFile::Reader(const IffChunk& chunk) const {

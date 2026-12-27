@@ -93,7 +93,62 @@ IndexedFrame Sprite::ReadFrame(ResourceReader& reader, bool bigEndian) {
     throw reader.Error("frame has no end command");
 }
 
+// A large sprite read a frame at a time: whole, it is a block a small heap may not have. Nothing when anything about it
+// is unusual; the whole read then says what.
+std::optional<DepthSprite> DepthSprite::ReadInPieces(const IffFile& file, const IffChunk& chunk) {
+    const int length = chunk.BodyLength();
+    if (length < 12) return std::nullopt;
+    auto head = file.Reader(chunk, chunk.Piece(0, 12));
+    const auto version = head.U32();
+    std::vector<DepthFrame> frames;
+    int paletteId;
+    if (version == 1000) {
+        const auto count = head.U32();
+        paletteId = head.S32();
+        if (std::int64_t{count} > (length - 12) / 4) return std::nullopt;
+        auto table = file.Reader(chunk, chunk.Piece(12, static_cast<int>(count) * 4));
+        std::vector<int> offsets(count);
+        for (auto& offset : offsets) offset = table.S32();
+        auto starts = offsets;
+        std::sort(starts.begin(), starts.end());
+        frames.reserve(count);
+        for (const int offset : offsets) {
+            if (offset < 12 || offset > length) return std::nullopt;
+            const auto next = std::upper_bound(starts.begin(), starts.end(), offset);
+            const int end = next == starts.end() ? length : std::min(*next, length);
+            auto reader = file.Reader(chunk, chunk.Piece(offset, end - offset));
+            frames.push_back(ReadFrame(reader));
+        }
+    } else if (version == 1001) {
+        paletteId = head.S32();
+        const auto count = head.U32();
+        if (std::int64_t{count} > (length - 12) / 8) return std::nullopt;
+        int position = 12;
+        for (std::uint32_t index = 0; index < count; index++) {
+            if (position > length - 8) return std::nullopt;
+            auto header = file.Reader(chunk, chunk.Piece(position, 8));
+            header.U32();
+            const int size = header.S32();
+            position += 8;
+            if (size < 0 || size > length - position) return std::nullopt;
+            auto reader = file.Reader(chunk, chunk.Piece(position, size));
+            frames.push_back(ReadFrame(reader));
+            position += size;
+        }
+    } else {
+        return std::nullopt;
+    }
+    return DepthSprite(version, paletteId < 0 ? -1 : paletteId, std::move(frames));
+}
+
 DepthSprite DepthSprite::Read(const IffFile& file, const IffChunk& chunk) {
+    constexpr int Large = 32 * 1024;
+    if (chunk.ReadsInPieces() && chunk.BodyLength() > Large) {
+        try {
+            if (auto sprite = ReadInPieces(file, chunk)) return std::move(*sprite);
+        } catch (const ResourceFormatException&) {
+        }
+    }
     auto reader = file.Reader(chunk);
     const auto version = reader.U32();
     std::vector<DepthFrame> frames;

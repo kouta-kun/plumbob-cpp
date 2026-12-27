@@ -124,6 +124,9 @@ public:
     Base::Interned Label;
 
     Base::ReadOnlyMemory Data() const;
+    // Whether part of the body can be read on its own: it is in an archive and not held.
+    bool ReadsInPieces() const { return GetSource() == Source::Archive; }
+    Base::ReadOnlyMemory Piece(int offset, int length) const;  // only for such a chunk; within BodyLength()
     bool OwnsBytes() const { return GetSource() == Source::Memory; }  // diagnostics: the body is held in memory, not read on demand
     int BodyLength() const { return static_cast<int>(length_); }
     void SetData(Base::ReadOnlyMemory value);  // `with { Data = value }`
@@ -177,6 +180,8 @@ public:
     std::vector<const IffChunk*> OfType(ResourceType type) const;
     const IffChunk* Find(ResourceType type, std::uint16_t id) const;
     ResourceReader Reader(const IffChunk& chunk) const;
+    // For a part of the chunk's body.
+    ResourceReader Reader(const IffChunk& chunk, Base::ReadOnlyMemory part) const;
 
     IffFile WithChunkDataResized(ResourceType type, std::uint16_t id, Base::ReadOnlyMemory replacement) const;
     IffFile WithAddedChunk(ResourceType type, std::uint16_t id, Base::ReadOnlyMemory data, std::uint16_t flags = 0,
