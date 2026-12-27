@@ -148,11 +148,11 @@ OriginalHouseholdCreationOverlay::OriginalHouseholdCreationOverlay(const GameCon
     traitSlot_ = (content.Language().Code == 3 || content.Language().Code == 4) ? FontSlot::F12 : FontSlot::F14;
     outerFill_ = CreateImage(1, 1, Base::Bytes{0, 50, 0, 255});
 
-    familyBackground_ = DecodeImage(content.Read("UIGraphics/Nbhd/DsgnFamBkg.bmp"), false);
-    simBackground_ = DecodeImage(content.Read("UIGraphics/Nbhd/CreateACharBack.bmp"), false);
-    for (const auto& image : {familyBackground_, simBackground_})
-        if (image.Size.Width != 800 || image.Size.Height != 600)
-            throw ContentError("Original family creation backgrounds are not 800\xC3\x97" "600");
+    const auto background = [&content](const char* path) {
+        return LoadBackgroundStrips(content, path, "Original family creation backgrounds are not 800\xC3\x97" "600");
+    };
+    familyBackground_ = background("UIGraphics/Nbhd/DsgnFamBkg.bmp");
+    simBackground_ = background("UIGraphics/Nbhd/CreateACharBack.bmp");
     tileButton_ = DecodeImage(content.Read("UIGraphics/Nbhd/NbhdTileBtn.bmp"));
 
     struct Asset {
@@ -299,10 +299,13 @@ std::vector<OriginalHouseholdCreationOverlay::DrawItem> OriginalHouseholdCreatio
     const auto [left, top, factor] = Transform(canvas, uiScale);
     const double panelWidth = 800.0 * factor;
     const double panelHeight = 600.0 * factor;
-    const UIImage& background = page_ == Page::Family ? familyBackground_ : simBackground_;
+    const auto& background = page_ == Page::Family ? familyBackground_ : simBackground_;
 
-    // Keep index 0 as the base panel background so the 3D previews go directly after it.
-    std::vector<DrawItem> items{{background, {left, top, panelWidth, panelHeight}}};
+    // The base panel background comes first, so the 3D previews go directly after its strips.
+    std::vector<DrawItem> items;
+    for (int strip = 0; strip < BackgroundStripCount; strip++)
+        items.push_back({background[static_cast<std::size_t>(strip)],
+                         {left, top + strip * BackgroundStripRows * factor, panelWidth, BackgroundStripRows * factor}});
 
     const double topH = top > 0 ? std::ceil(top) : 0;
     const double bottomY = std::floor(top + panelHeight);

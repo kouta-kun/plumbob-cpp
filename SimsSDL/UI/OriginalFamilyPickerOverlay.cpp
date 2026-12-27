@@ -68,11 +68,14 @@ OriginalFamilyPickerOverlay::OriginalFamilyPickerOverlay(int house, std::vector<
       font10_(LoadFont(content, "UIGraphics/Fonts/variablesans_10.ffn", &font12_)),
       tooltipFont_(LoadFont(content, "UIGraphics/Fonts/variablesans_08.ffn", &font10_)) {
     outerFill_ = CreateImage(1, 1, Base::Bytes{0, 50, 0, 255});
+    const auto background = [&content](const char* path) {
+        return LoadBackgroundStrips(content, path, "The family picker's background is not 800\xC3\x97" "600");
+    };
     try {
-        background_ = Upload(content, isMagicTown ? "UIGraphics/Nbhd/PickBkgMagic.bmp" : "UIGraphics/Nbhd/PickBkg.bmp");
+        background_ = background(isMagicTown ? "UIGraphics/Nbhd/PickBkgMagic.bmp" : "UIGraphics/Nbhd/PickBkg.bmp");
     } catch (const std::exception&) {
         if (!isMagicTown) throw;
-        background_ = Upload(content, "UIGraphics/Nbhd/PickBkg.bmp");
+        background_ = background("UIGraphics/Nbhd/PickBkg.bmp");
     }
     row_ = Upload(content, "UIGraphics/Nbhd/FamilyPickItemBkg.bmp");
     peopleTemplate_ = Upload(content, "UIGraphics/cpanel/People/PeopleTemplate.bmp");
@@ -393,7 +396,9 @@ void OriginalFamilyPickerOverlay::Draw(const UIFrame& frame, std::vector<UIDraw>
     if (SuppressTooltips) SetActiveTooltip(std::nullopt);
 
     std::vector<UIPart> items;
-    items.push_back({background_, {0, 0, 800, 600}});
+    for (int strip = 0; strip < BackgroundStripCount; strip++)
+        items.push_back({background_[static_cast<std::size_t>(strip)],
+                         {0, static_cast<double>(strip * BackgroundStripRows), 800, BackgroundStripRows}});
     items.push_back({title_, {(800.0 - title_.Size.Width) / 2.0, 6.0 - FontPaddingPx, title_.Size.Width, title_.Size.Height}});
 
     for (int slot = 0; slot < L::RowsPerPage; slot++) {

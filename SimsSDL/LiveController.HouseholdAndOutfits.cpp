@@ -66,7 +66,8 @@ public:
         Append(draws, creation_.DrawItems(canvas, 1.0f), 1.0f);
         std::map<int, Base::Vector4> rects;
         for (const auto& [key, rect] : creation_.PreviewRects(canvas, 1.0f)) rects[key] = ScaledRect(rect, 1.0f);
-        renderer_.PreviewPlacement = std::make_pair(0, std::move(rects));  // after the background
+        renderer_.PreviewPlacement =  // after the background
+            std::make_pair(BackgroundStripCount - 1, std::move(rects));
     }
     bool Covers(const UIFrame&, CGPoint) const override { return true; }
     bool Modal() const override { return true; }

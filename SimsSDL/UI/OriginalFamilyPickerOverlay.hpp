@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "SimsSDL/Core/Packs.hpp"
+#include "SimsSDL/UI/BackgroundStrips.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
 #include "SimsSDL/UI/OriginalUIStrings.hpp"
 #include "SimsSDL/UI/UIOverlay.hpp"
@@ -88,7 +89,8 @@ private:
     std::vector<Family> families_;
     bool isMagicTown_, quickTips_;
     SimsBitmapFont font16_, font12_, font10_, tooltipFont_;
-    UIImage outerFill_, background_, row_, peopleTemplate_, tileButton_, title_, cancelNormal_, cancelHover_;
+    BackgroundStrips background_;
+    UIImage outerFill_, row_, peopleTemplate_, tileButton_, title_, cancelNormal_, cancelHover_;
     std::optional<UIImage> scrollBar_;
     std::map<Control, std::pair<UIImage, int>> buttons_;
     CGRect cancelRect_{};
