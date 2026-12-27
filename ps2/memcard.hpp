@@ -3,7 +3,7 @@
 #include <functional>
 #include <string>
 
-// The save on a memory card: one directory, PLUMBOB, with the icon the console's browser shows and one file holding
+// The save on a memory card: one directory, BASIMS-00001PLUMBOB, with the icon the console's browser shows and one file holding
 // everything the game has changed (ps2/savestore.hpp). A new save is written whole beside the old one and read back
 // before the old one goes, so that pulling the card, or the plug, leaves one of the two.
 namespace ps2::card {

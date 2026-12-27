@@ -8,13 +8,19 @@
 #include <mutex>
 #include <set>
 
+#include "Base/Exceptions.hpp"
+#include "Base/Shortage.hpp"
 #include "ps2/vfs.hpp"
+
 
 namespace ps2::store {
 
 namespace {
 
 using Base::SaveDelta::Bytes;
+
+// The name of a blob's base when it is the disc's file of the blob's own path, which need not be written twice.
+constexpr const char* Itself = "=";
 
 struct Change {
     std::string Path;
@@ -89,7 +95,7 @@ void Pack(const std::string& path) {
     std::string used;
     if (vfs::DiscFile file; Original(path, file)) {
         used = path;
-        packed = Base::SaveDelta::Pack(content, base, path);
+        packed = Base::SaveDelta::Pack(content, base, Itself);
     } else {
         for (const auto& name : Bases(path, content.size())) {
             if (!ReadOriginal(name, base)) continue;
@@ -103,25 +109,30 @@ void Pack(const std::string& path) {
     }
     std::printf("save: %s %u bytes, packed to %u (against %s)\n", path.c_str(), static_cast<unsigned>(content.size()),
                 static_cast<unsigned>(packed.Blob.size()), used.empty() ? "nothing" : used.c_str());
-    Change& change = Changes[key];
-    change.Path = path;
-    change.Deleted = false;
-    change.Size = packed.Size;
-    change.Blob = std::make_shared<const Bytes>(std::move(packed.Blob));
-    change.Read.reset();
-    vfs::SetPacked(path, change.Size);
+    Change made{path, false, std::make_shared<const Bytes>(std::move(packed.Blob)), packed.Size, {}};
+    Changes[key] = std::move(made);
+    vfs::SetPacked(path, packed.Size);
+}
+
+// Runs work that needs memory for a while; false if there was none, and the game goes on without.
+template <class Work>
+bool Try(const std::string& path, Work&& work) {
+    try {
+        if (Base::Redo(work)) return true;
+        std::printf("save: no memory for %s\n", path.c_str());
+        if (Base::RecoveredFromShortage) Base::RecoveredFromShortage();
+    } catch (const std::exception& error) {
+        std::printf("save: %s: %s\n", path.c_str(), error.what());
+    }
+    return false;
 }
 
 void TryPack(const std::string& path) {
-    const auto key = Key(path);
-    try {
-        Pack(path);
-        Unpacked.erase(key);
-    } catch (const std::exception& error) {
-        // It stays whole in memory, and is tried again before the next write to the card.
-        std::printf("save: %s not packed yet: %s\n", path.c_str(), error.what());
-        Unpacked[key] = path;
-    }
+    // What is not packed stays whole in memory, and is tried again before the next write to the card.
+    if (Try(path, [&] { Pack(path); }))
+        Unpacked.erase(Key(path));
+    else
+        Unpacked[Key(path)] = path;
 }
 
 // Puts the table as `change` says, or as the disc has it without one.
@@ -183,18 +194,19 @@ std::shared_ptr<Memory> Unpack(const std::string& path) {
     if (found == Changes.end() || found->second.Deleted) return nullptr;
     Change& change = found->second;
     if (auto memory = change.Read.lock()) return memory;
-    try {
+    std::shared_ptr<Memory> memory;
+    const bool made = Try(path, [&] {
         const auto of = Base::SaveDelta::ReadBase(*change.Blob);
         Bytes base;
-        if (!of.Path.empty() && !ReadOriginal(of.Path, base)) return nullptr;
-        auto memory = std::make_shared<Memory>();
-        Base::SaveDelta::Unpack(*change.Blob, base, *memory);
-        change.Read = memory;
-        return memory;
-    } catch (const std::exception& error) {
-        std::printf("save: %s cannot be unpacked: %s\n", path.c_str(), error.what());
-        return nullptr;
-    }
+        const std::string& from = of.Path == Itself ? change.Path : of.Path;
+        if (!from.empty() && !ReadOriginal(from, base)) throw Base::IOException("The disc's " + from + " cannot be read");
+        auto whole = std::make_shared<Memory>();
+        Base::SaveDelta::Unpack(*change.Blob, base, *whole);
+        memory = std::move(whole);
+    });
+    if (!made) return nullptr;
+    change.Read = memory;
+    return memory;
 }
 
 void Begin() {
@@ -253,9 +265,10 @@ bool Apply(std::vector<Base::SaveDelta::Parsed>&& entries) {
         if (entry.Deleted) continue;
         const auto of = Base::SaveDelta::ReadBase(entry.Blob);
         if (of.Path.empty()) continue;
+        const std::string& from = of.Path == Itself ? entry.Path : of.Path;
         Bytes base;
-        if (!ReadOriginal(of.Path, base) || base.size() != of.Size || Base::SaveDelta::Crc(base) != of.Crc) {
-            std::printf("save: this disc's %s is not the one the save was made with\n", of.Path.c_str());
+        if (!ReadOriginal(from, base) || base.size() != of.Size || Base::SaveDelta::Crc(base) != of.Crc) {
+            std::printf("save: this disc's %s is not the one the save was made with\n", from.c_str());
             return false;
         }
     }

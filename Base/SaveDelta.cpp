@@ -18,7 +18,12 @@ std::uint32_t Big32(const std::uint8_t* at) {
     return static_cast<std::uint32_t>(at[0]) << 24 | at[1] << 16 | at[2] << 8 | at[3];
 }
 std::uint32_t Little32(const std::uint8_t* at) {
-    return static_cast<std::uint32_t>(at[3]) << 24 | at[2] << 16 | at[1] << 8 | at[0];
+    // Through memory: the PS2 compiler makes this an unaligned word load (lwl, lwr), which under PCSX2 can leave the
+    // upper half of the 64-bit register clear where a comparison expects the sign, so that a CRC with its top bit set
+    // did not equal the same CRC computed.
+    const volatile std::uint32_t value =
+        static_cast<std::uint32_t>(at[3]) << 24 | at[2] << 16 | at[1] << 8 | at[0];
+    return value;
 }
 void PutBig32(std::uint8_t* at, std::uint32_t value) {
     for (int i = 0; i < 4; i++) at[i] = static_cast<std::uint8_t>(value >> (24 - 8 * i));
@@ -270,7 +275,7 @@ void Encode(ByteSpan target, ByteSpan base, Deflater& out) {
     literal(target.size());
 }
 
-void Decode(Inflater& in, ByteSpan base, Bytes& out) {
+void Decode(Inflater& in, ByteSpan base, std::span<std::uint8_t> out) {
     std::size_t done = 0, expect = 0;
     std::size_t literal = 0;  // of the last literal, which the copy's place is counted past
     while (done < out.size()) {
@@ -379,13 +384,17 @@ void Unpack(ByteSpan data, ByteSpan base, std::vector<char>& out) {
     const Blob blob = Open(data);
     if (base.size() != blob.Base.Size || Crc(base) != blob.Base.Crc)
         throw InvalidDataException("The save was made with another copy of " + blob.Base.Path);
-    Bytes form(blob.Shrunk);
-    {
-        Inflater inflater(blob.Stream);
+    Inflater inflater(blob.Stream);
+    if (blob.Shrunk == blob.Size) {
+        // Nothing was shrunk: straight into the file, without a second copy of it.
+        out.resize(blob.Size);
+        Decode(inflater, base, {reinterpret_cast<std::uint8_t*>(out.data()), out.size()});
+    } else {
+        Bytes form(blob.Shrunk);
         Decode(inflater, base, form);
+        out.reserve(blob.Size);
+        Widen(ByteSpan(form), out);
     }
-    out.reserve(blob.Size);
-    Widen(ByteSpan(form), out);
     if (out.size() != blob.Size || Crc(ByteSpan(reinterpret_cast<const std::uint8_t*>(out.data()), out.size())) != blob.Crc)
         throw InvalidDataException("A damaged file in the save");
 }

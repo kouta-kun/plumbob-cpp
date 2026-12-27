@@ -232,6 +232,32 @@ finish opening in four minutes before the last row (one preview alone took 33 MB
 Not yet: a tool change that does re-export in build mode (walls, doors and windows) holds two scenes at once and takes
 the peak to 46 MB.
 
+## The save on the memory card
+
+A card is 8 MB, shared with other games. The desktop build writes a house save 1.66 MB large (the house 385 KB, the
+same again for the slot, and once more in base64 in the slot's envelope). Prototype figures in the first three rows are
+zlib totals of the files a desktop server wrote for: two new Sims; house 5 played; house 5 after building.
+
+| What | Effect | Upstream? |
+|---|---|---|
+| No slot copies and no envelope (`SimulationServer::SlotCopies`): only the game's own files are kept, and loading a slot reads them | played house 203 to 64 KB, built 196 to 62 KB | no: the desktop keeps its slots |
+| Each file as copies from the disc's copy of it plus the new bytes, then zlib (`Base/SaveDelta.hpp`); a new Sim's file against the disc Sim nearest in size | played 64 to 11 KB, built 62 to 10.5 KB; new family 34 to 24 KB | maybe: any port with a small save device |
+| A new Sim's portraits (43 KB of 24-bit BMPs) kept with 16 bits a pixel (lossy: the lowest bits of each colour) | new family 24 to 12.5 KB; a Sim 6.5 KB | maybe |
+| A base that is the file's own disc copy not named again in the save | about 50 bytes a file | no |
+| Changed files are held in memory packed, unpacked while open, and written to the card as they are | a changed house holds 8 KB, not 400 KB (or 1.2 MB with the slot's); writing the card needs no copy of anything | no |
+| Commits write in place, undone from the packed forms if a write fails (`AtomicSaveCommitter::InPlace`): no temporaries, no journal of old copies | a save no longer holds two more copies of every file it writes | no |
+
+On the card there are also `icon.sys` (964 bytes) and the icon (640 bytes); the card gives each file whole kilobytes.
+
+On the PS2 (PCSX2, stock 32 MB): a new one-Sim family is a 7.0 KB save (the Sim's file 56.9 to 6.5 KB, the
+neighbourhood 15.3 KB to 340 bytes). House 5 after some play is 384 KB packed to 7.8-8.5 KB, its runtime sidecar
+21-31 KB to 2-8 KB, the neighbourhood 16 KB to 590 bytes; with the family, 17-23 KB. A house after building has only been
+measured on the desktop (first table rows).
+
+Memory: packing house 5 takes about 1.6 MB for a moment, the largest cost; writing the card needs a 4 KB
+buffer beside what is already held; reading a 4-file save at start-up takes under 0.5 MB. The high-water mark of RAM
+stayed at 28.5 MB of 32 through saving, reloading, buy and build mode.
+
 ## Simulation
 
 | What | Effect (PCSX2) | Upstream? |

@@ -1,5 +1,6 @@
 #include "SimsSimulation/SimulationServer.SaveState.hpp"
 
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -142,8 +143,18 @@ Json ToValue(T& value) {
     } else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::string>) {
         return Json(value);
     } else if constexpr (std::is_floating_point_v<T>) {
-        if (std::isnan(value)) return Json("NaN");
-        if (std::isinf(value)) return Json(value > 0 ? "Infinity" : "-Infinity");
+        // By the bits for a float: the PS2's FPU has no NaN or infinity, and std::isnan is false there for the NaN a
+        // route's motion starts as, which was then written as "n.an".
+        if constexpr (sizeof(T) == 4) {
+            const auto bits = std::bit_cast<std::uint32_t>(value);
+            if ((bits & 0x7f800000u) == 0x7f800000u) {
+                if (bits & 0x007fffffu) return Json("NaN");
+                return Json(bits >> 31 ? "-Infinity" : "Infinity");
+            }
+        } else {
+            if (std::isnan(value)) return Json("NaN");
+            if (std::isinf(value)) return Json(value > 0 ? "Infinity" : "-Infinity");
+        }
         return Json(value);
     } else if constexpr (std::is_integral_v<T>) {
         if constexpr (std::is_signed_v<T>) return Json(static_cast<long long>(value));

@@ -5,6 +5,8 @@
 #include "ps2/gs.hpp"
 #include "ps2/oom.hpp"
 #include "ps2/savestore.hpp"
+#include <reent.h>
+#include <dirent.h>
 #include <malloc.h>
 
 #include <algorithm>
@@ -710,6 +712,15 @@ int __wrap_fioGetstat(const char* name, void* out) {
     if (!node) return NoEntry;
     Describe(*node, *static_cast<Stat*>(out));
     return 0;
+}
+
+// errno is one for all threads here, and libstdc++'s directory iterator takes any it finds after the last readdir for a
+// failed listing: another thread's failed call during a listing then stopped the game. A listing just ends.
+dirent* __real_readdir(DIR*);
+dirent* __wrap_readdir(DIR* directory) {
+    dirent* const entry = __real_readdir(directory);
+    if (!entry) _impure_ptr->_errno = 0;  // not `errno`, which the PS2SDK's headers here make another variable
+    return entry;
 }
 
 }  // extern "C"

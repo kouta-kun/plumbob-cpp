@@ -36,7 +36,7 @@ if [ "$1" = load ]; then
     sources=$( common; echo ps2/main.cpp )
 else
     name=sims_ps2
-    extra="-Wl,--wrap=pthread_create -Wl,--wrap=_malloc_r"
+    extra="-Wl,--wrap=pthread_create -Wl,--wrap=_malloc_r -Wl,--wrap=readdir"  # readdir: ps2/vfs.cpp
     for call in free realloc calloc memalign malloc_usable_size; do  # ps2/pool_malloc.cpp
         extra="$extra -Wl,--wrap=_${call}_r"
     done

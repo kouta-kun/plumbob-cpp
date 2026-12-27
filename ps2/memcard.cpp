@@ -14,18 +14,23 @@
 #include "ps2/savestore.hpp"
 #include "ps2/vfs.hpp"
 
+
 namespace ps2::card {
 
 namespace {
 
 using Base::SaveDelta::Bytes;
 
-constexpr const char* Directory = "/PLUMBOB";
-constexpr const char* SaveFile = "/PLUMBOB/save.dat";
-constexpr const char* NewFile = "/PLUMBOB/save.new";
-constexpr const char* KeptFile = "/PLUMBOB/save.bak";
-constexpr const char* IconSys = "/PLUMBOB/icon.sys";
-constexpr const char* IconFile = "/PLUMBOB/plumbob.icn";
+// Named as the console's games name theirs: the area (BA), the disc's serial (SIMS_000.01 in ps2/make_iso.py) and a
+// name. PCSX2's folder cards show a game only the directories with its serial.
+#define SAVE_DIRECTORY "/BASIMS-00001PLUMBOB"
+constexpr const char* Directory = SAVE_DIRECTORY;
+// The save is in one of these: a new one is written under the other name, and the old one deleted once the new one is
+// read back. (The console's own card server has no rename.) The higher write number wins.
+constexpr const char* SaveFiles[2] = {SAVE_DIRECTORY "/save.a", SAVE_DIRECTORY "/save.b"};
+constexpr const char* KeptFile = SAVE_DIRECTORY "/save.bak";
+constexpr const char* IconSys = SAVE_DIRECTORY "/icon.sys";
+constexpr const char* IconFile = SAVE_DIRECTORY "/plumbob.icn";
 constexpr Uint64 RetryAfter = 30'000;
 constexpr std::size_t LargestSave = 4 << 20;
 
@@ -230,7 +235,6 @@ bool WriteBytes(int port, const char* name, const Bytes& bytes) {
 
 // --- loading -----------------------------------------------------------------------------------------------------
 
-// The newest whole save on the card: save.dat, or save.new when a write was cut off between the two.
 bool Parse(int port, const char* name, std::vector<Base::SaveDelta::Parsed>& entries, Base::SaveDelta::Header& header) {
     Bytes file;
     if (!ReadFile(port, name, file)) return false;
@@ -243,33 +247,38 @@ bool Parse(int port, const char* name, std::vector<Base::SaveDelta::Parsed>& ent
     }
 }
 
+// Which of the two files holds the newest whole save, and what is in it; -1 when neither has one. A write cut off
+// leaves half a file, which does not count.
+int Newest(int port, std::vector<Base::SaveDelta::Parsed>& entries, Base::SaveDelta::Header& header) {
+    int newest = -1;
+    for (int i = 0; i < 2; i++) {
+        std::vector<Base::SaveDelta::Parsed> found;
+        Base::SaveDelta::Header its;
+        if (!Parse(port, SaveFiles[i], found, its) || (newest >= 0 && its.Sequence <= header.Sequence)) continue;
+        entries = std::move(found);
+        header = its;
+        newest = i;
+    }
+    return newest;
+}
+
+bool HasSave(int port) { return Exists(port, SaveFiles[0]) || Exists(port, SaveFiles[1]); }
+
 std::uint32_t NewLineage() {
     std::uint32_t count;
     asm volatile("mfc0 %0, $9" : "=r"(count));
     return (count ^ static_cast<std::uint32_t>(SDL_GetTicks()) * 0x9E3779B1u) | 1;
 }
 
+// The CRC of what the save would hold: the one Write ends the file with. (A CRC over the whole file, its own CRC
+// included, comes out the same whatever is in it.)
 std::uint32_t CrcOf(const std::vector<Base::SaveDelta::Entry>& entries) {
     std::uint32_t crc = 0;
     Base::SaveDelta::Write({}, entries, [&](const void* data, std::size_t size) {
-        crc = Base::SaveDelta::Crc({static_cast<const std::uint8_t*>(data), size}, crc);
+        if (size == 8) std::memcpy(&crc, data, sizeof crc);  // the last part: the CRC and the end mark
         return true;
     });
     return crc;
-}
-
-// What a write cut off earlier left: a whole save.new with no whole save.dat beside it is the save, and takes its
-// place; any other save.new is half a save.
-void Settle(int port) {
-    if (!Exists(port, NewFile)) return;
-    std::vector<Base::SaveDelta::Parsed> entries;
-    Base::SaveDelta::Header header;
-    if (Parse(port, NewFile, entries, header) && !Parse(port, SaveFile, entries, header)) {
-        Wait(mcDelete(port, 0, SaveFile));
-        Wait(mcRename(port, 0, NewFile, "save.dat"));
-    } else {
-        Wait(mcDelete(port, 0, NewFile));
-    }
 }
 
 // What went wrong, or nothing once the save is on the card.
@@ -283,22 +292,31 @@ std::string WriteSave(const std::vector<Base::SaveDelta::Entry>& entries, const 
         const Card card = Look(candidate, clusters);
         unformatted = unformatted || card == Card::Unformatted;
         if (card != Card::Usable) continue;
-        if (port < 0 || Exists(candidate, SaveFile)) port = candidate, freeClusters = clusters;
-        if (candidate == Port || Exists(candidate, SaveFile)) break;
+        const bool saved = HasSave(candidate);
+        if (port < 0 || saved) port = candidate, freeClusters = clusters;
+        if (candidate == Port || saved) break;
     }
     if (port < 0)
         return unformatted ? "The memory card is not formatted. The game has not been saved."
                            : "There is no memory card. The game has not been saved.";
 
     // A cluster is a kilobyte; the directory and its entries take a few beside the files.
-    Settle(port);
+    // The save that is there stays until the new one is whole; anything else under the other name goes.
+    int old = -1;
+    Base::SaveDelta::Header theirs;
+    {
+        std::vector<Base::SaveDelta::Parsed> parsed;
+        old = Newest(port, parsed, theirs);
+    }
+    const int next = old == 0 ? 1 : 0;
+    Wait(mcDelete(port, 0, SaveFiles[next]));
     Look(port, freeClusters);
     const std::size_t size = Base::SaveDelta::WrittenSize(entries);
     int needed = static_cast<int>((size + 1023) / 1024) + 1;
     if (!Exists(port, IconSys)) needed += 9;
     const auto full = [&] {
         return "The memory card is full: the save needs " + std::to_string(needed) +
-               " KB free. The game has not been saved; the save already on the card is kept.";
+               " KB free. The game has not been saved" + (old >= 0 ? "; the save already on the card is kept." : ".");
     };
     if (freeClusters < needed) return full();
     if (writing) writing();
@@ -313,35 +331,31 @@ std::string WriteSave(const std::vector<Base::SaveDelta::Entry>& entries, const 
         }
     }
 
-    // Another game's save under this name (the card was changed, or was made with another disc) is kept, not lost.
-    Bytes head;
-    if (ReadFile(port, SaveFile, head, 16) && head.size() == 16) {
-        std::uint32_t theirs;
-        std::memcpy(&theirs, head.data() + 8, 4);
-        if (theirs != Lineage) {
-            Wait(mcDelete(port, 0, KeptFile));
-            Wait(mcRename(port, 0, SaveFile, "save.bak"));
-        }
+    // Another game's save (the card was changed, or it was made with another disc) is kept aside, not lost.
+    bool keep = false;
+    if (old >= 0 && theirs.Lineage != Lineage) {
+        Bytes whole;
+        Wait(mcDelete(port, 0, KeptFile));
+        keep = !ReadFile(port, SaveFiles[old], whole) || !WriteBytes(port, KeptFile, whole);
     }
     if (Lineage == 0) Lineage = NewLineage();
+    const std::uint32_t number = std::max(Sequence, old >= 0 ? theirs.Sequence : 0) + 1;
 
     {
-        Writer file(port, NewFile);
-        const bool written = Base::SaveDelta::Write({Lineage, Sequence + 1}, entries,
+        Writer file(port, SaveFiles[next]);
+        const bool written = Base::SaveDelta::Write({Lineage, number}, entries,
                                                     [&](const void* data, std::size_t n) { return file.Put(data, n); }) &&
                              file.Close();
         const std::uint32_t crc = file.Crc();
-        if (!written || !Verify(port, NewFile, size, crc)) {
+        if (!written || !Verify(port, SaveFiles[next], size, crc)) {
             file.Close();
-            Wait(mcDelete(port, 0, NewFile));
+            Wait(mcDelete(port, 0, SaveFiles[next]));
             return failed;
         }
     }
-    Wait(mcDelete(port, 0, SaveFile));
-    if (Wait(mcRename(port, 0, NewFile, "save.dat")) != 0)
-        std::printf("card: save.new was not renamed; it is read as it is\n");
+    if (old >= 0 && !keep) Wait(mcDelete(port, 0, SaveFiles[old]));
     Port = port;
-    Sequence++;
+    Sequence = number;
     std::printf("card: %u files, %u bytes written to slot %d\n", static_cast<unsigned>(entries.size()),
                 static_cast<unsigned>(size), port + 1);
     return {};
@@ -368,14 +382,12 @@ std::string Load() {
         if (card == Card::None) continue;
         anyCard = true;
         if (card != Card::Usable) continue;
-        std::vector<Base::SaveDelta::Parsed> entries, other;
-        Base::SaveDelta::Header header, otherHeader;
-        bool found = Parse(port, SaveFile, entries, header);
-        if (!found) {
-            unreadable = unreadable || Exists(port, SaveFile);
-            found = Parse(port, NewFile, entries, header);
+        std::vector<Base::SaveDelta::Parsed> entries;
+        Base::SaveDelta::Header header;
+        if (Newest(port, entries, header) < 0) {
+            unreadable = unreadable || HasSave(port);
+            continue;
         }
-        if (!found) continue;
         const std::size_t count = entries.size();
         if (!store::Apply(std::move(entries)))
             return "The save on the memory card was made with a different game disc and was not loaded. "

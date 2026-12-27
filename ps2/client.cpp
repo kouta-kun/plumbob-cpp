@@ -468,8 +468,8 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         live->Tick(canvas);
         if (live->Failed()) throw Base::InvalidOperationException(*live->Failed());
         tickTime += SDL_GetTicks() - beforeTick;
-        // What the game has written since the last frame goes to the card, once its thread is done loading.
-        if (ready && live->SceneReady() && ps2::card::Pending()) {
+        // What the game has written since the last frame goes to the card.
+        if (ready && ps2::card::Pending()) {
             const auto problem = ps2::card::Flush(ps2::ShowSaving);
             if (!problem.empty()) cardMessage = problem;
         }
