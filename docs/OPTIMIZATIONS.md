@@ -180,6 +180,7 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | Depth sprites over 32 KB in an archive read a frame at a time (same result on 2,700 sprites) | no block the size of the whole sprite (141 KB ended three stock runs) | yes: less memory on any platform |
 | A Sim texture's bytes moved into the cache, not copied | one 133 KB block less while it loads | yes |
 | PS2: requests of 24 KB or more made while a house is played come from a 3 MB region of their own (`ps2/big.hpp`), which also takes what the heap cannot | on stock 32 MB all nine timing scripts ran to their end and two ran past 5,000 game seconds; before, five of the nine ran out between 1,169 and 1,312 | no: a PC has the memory and virtual addresses |
+| SHA-1 hashes its input in place instead of copying it | hashing a 66 KB Sim texture asked for 133 KB (the copy doubled when the padding was added), a request that ended several stock runs; now nothing is allocated | yes: less work and memory anywhere |
 
 ## Buy and build mode
 
