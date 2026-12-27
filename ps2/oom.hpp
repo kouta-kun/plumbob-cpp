@@ -18,6 +18,16 @@ struct Fallible {
     ~Fallible();
 };
 
+// The heap as it is: what is in use, free in holes and not yet claimed, and the largest single block to be had
+// (found by trying). Only between allocations of one's own, on the one thread that runs.
+struct Room {
+    unsigned InUse, Holes, Unclaimed, Largest;
+    unsigned Blocks64;  // of 64 KB that can be had at once: what the large requests have to go round
+};
+Room Measure();
+// Gives the reserve up without a shortage, so that Rearm can take it back from a better place.
+void ReleaseReserve();
+
 bool Low();     // the reserve has been spent
 bool Rearm();   // takes it back, if there is room
 bool Failed();  // an allocation has been refused: what was being done is unfinished, so the game should not go on

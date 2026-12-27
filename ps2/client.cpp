@@ -94,6 +94,31 @@ namespace {
 
 constexpr int ScreenWidth = 640, ScreenHeight = 448;
 
+// Experimental "level 2" sweep (docs/OPTIMIZATIONS.md): everything that can be made again is dropped at once and made
+// again, in the hope that the freed blocks join. Off unless built with, say, EXTRA_CXXFLAGS=-DLEVEL2_BELOW_KB=200.
+#ifndef LEVEL2_BELOW_KB
+#define LEVEL2_BELOW_KB 0  // sweep when the largest free block is smaller
+#endif
+#ifndef LEVEL2_EVERY_S
+#define LEVEL2_EVERY_S 0  // sweep this often, from the lot's start
+#endif
+#ifndef LEVEL2_COOLDOWN_S
+#define LEVEL2_COOLDOWN_S 60  // between sweeps for LEVEL2_BELOW_KB
+#endif
+#ifndef LEVEL2_KEEP_CACHES
+#define LEVEL2_KEEP_CACHES 0  // drop only the scene and what was made from it, not what was decoded from files
+#endif
+#ifndef LEVEL2_LOG_S
+#define LEVEL2_LOG_S 0  // log the heap this often
+#endif
+
+void ReportRoom(const char* when) {
+    const auto room = ps2::oom::Measure();
+    std::printf("level2: %-8s t %llu s, largest block %u KB, free in holes %u KB, unclaimed %u KB, in use %u KB, 64 KB blocks %u\n", when,
+                static_cast<unsigned long long>(SDL_GetTicks() / 1000), room.Largest / 1024, room.Holes / 1024,
+                room.Unclaimed / 1024, room.InUse / 1024, room.Blocks64);
+}
+
 void Report(const char* what) {
     const auto m = mallinfo();
     std::printf("MEM %-24s in use %6.2f MB, RAM used up to %6.2f MB (image ends at %.2f MB)\n", what,
@@ -303,6 +328,7 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
     Uint64 tickTime = 0, drawTime = 0, longestFrame = 0;
     bool ready = false;
     int calm = 0;  // frames of nothing but the house
+    Uint64 looked = 0, logged = 0, swept = 0, sweepBegan = 0;
     while (!live->QuitRequested()) {
         // Here the last frame's work is over, whether or not something in it swallowed a std::bad_alloc.
         if (ps2::oom::Failed()) ps2::oom::Stop();
@@ -311,6 +337,39 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         // Here none of the overlay's code is running, and a house being played needs none of it.
         calm = ready && live->OnlyPlaying() ? calm + 1 : 0;  // not while the loader thread runs
         if (calm > 30) ps2::overlay::Release();
+        constexpr bool Level2 = LEVEL2_BELOW_KB > 0 || LEVEL2_EVERY_S > 0;
+        bool sweeping = false;
+        if ((Level2 || LEVEL2_LOG_S > 0) && calm > 30 && SDL_GetTicks() - looked >= 2000) {
+            looked = SDL_GetTicks();
+            if (swept == 0) swept = looked;
+            if (LEVEL2_LOG_S > 0 && looked - logged >= LEVEL2_LOG_S * 1000ull) {
+                logged = looked;
+                ReportRoom("now");
+            }
+            bool due = LEVEL2_EVERY_S > 0 && looked - swept >= LEVEL2_EVERY_S * 1000ull;
+            if (!due && LEVEL2_BELOW_KB > 0 && looked - swept >= LEVEL2_COOLDOWN_S * 1000ull)
+                due = ps2::oom::Measure().Largest < LEVEL2_BELOW_KB * 1024u;
+            if (Level2 && due) {
+                ReportRoom("before");
+                sweepBegan = SDL_GetTicks();
+                if (live->DropRebuildable(!LEVEL2_KEEP_CACHES)) {
+                    ps2::DropDrawBuffers();
+                    if (!LEVEL2_KEEP_CACHES) {
+                        ps2::DropCacheBlocks();
+                        SimsEngine::Formats::PackedCurves::ReleaseDecoded();
+                    }
+                    ReportRoom("dropped");
+                    // The reserve may move as well.
+                    ps2::oom::ReleaseReserve();
+                    const Uint64 dropped = SDL_GetTicks();
+                    live->RebuildDropped();
+                    std::printf("level2: drop %llu ms, export and load %llu ms\n",
+                                static_cast<unsigned long long>(dropped - sweepBegan),
+                                static_cast<unsigned long long>(SDL_GetTicks() - dropped));
+                    sweeping = true;
+                }
+            }
+        }
         if (live->Next()) {
             const auto next = *live->Next();
             start(next, lot->Zoom());
@@ -391,6 +450,14 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         ps2::DrawCursor(pointer.X, pointer.Y);
         drawTime += SDL_GetTicks() - beforeDraw;
         ps2::Present();
+        // The first picture after a sweep has made the last of it again (the surroundings, the textures).
+        if (sweeping) {
+            const Uint64 took = SDL_GetTicks() - sweepBegan;
+            if (ps2::oom::Rearm()) ps2::RestoreCache();
+            ReportRoom("rebuilt");
+            std::printf("level2: sweep and rebuild took %llu ms\n", static_cast<unsigned long long>(took));
+            swept = SDL_GetTicks();
+        }
 
         frames++;
         if (!ready && live->SceneReady()) {

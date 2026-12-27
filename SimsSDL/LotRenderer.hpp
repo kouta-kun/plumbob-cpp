@@ -61,6 +61,9 @@ public:
     void LoadScene(const std::string& path, bool keepSurroundings = false);
     // Drops the textures nothing shows and the picking masks, both read again when wanted. Only between frames.
     void ReleaseUnusedTextures();
+    // Experimental (ps2/client.cpp): drops the scene and everything made from it or that can be uploaded again. Nothing
+    // is drawn until LoadScene has run again. Only between frames.
+    void DropRebuildable();
     float VisualZoomFactor() const { return visualZoomFactor_; }
     bool IsZoomInterpolating() const { return visualZoomFactor_ != Factor(zoom_); }
 

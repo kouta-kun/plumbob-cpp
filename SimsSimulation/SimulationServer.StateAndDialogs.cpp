@@ -1,3 +1,5 @@
+#include "SimsSimulation/InMemorySessionAssets.hpp"
+#include "SimsSimulation/AvatarSceneGeometry.hpp"
 #include "SimsSimulation/SimulationServer.hpp"
 #include "Base/MemMark.hpp"
 
@@ -1730,6 +1732,22 @@ std::string SimulationServer::Export(bool includeState) {
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - exportStarted).count());
     return scenePath;
 }
+
+void SimulationServer::DropRebuildable(bool caches) {
+    animationState = {};
+    pieHead.reset();
+    wallPreview.reset();
+    roofPreview.reset();
+    stateFloorsCache.reset();
+    stateWallsCache.reset();
+    InMemorySessionAssets::DeleteDirectory(SceneDirectory());
+    if (!caches) return;
+    SceneExporter::ReleaseDecodedArt();
+    SceneExporter::ForgetFileCaches();
+    if (registry) AvatarSceneGeometry::For(game, registry.get())->ReleaseCaches();
+}
+
+void SimulationServer::RebuildScene() { Export(false); }
 
 void SimulationServer::ExportCutawayChange(bool includeState) {
     const auto exportLot = ExportedLot();

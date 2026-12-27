@@ -317,6 +317,25 @@ void LiveController::UpdatePanel(const Base::Json& message) {
     panelState_.reset();
 }
 
+bool LiveController::DropRebuildable(bool caches) {
+    auto* server = bridge_.Server();
+    if (!server || !SceneReady()) return false;
+    bridge_.TakeAnimation();
+    renderer_.DropRebuildable();
+    server->DropRebuildable(caches);
+    return true;
+}
+
+void LiveController::RebuildDropped() {
+    auto* server = bridge_.Server();
+    if (!server) return;
+    server->RebuildScene();
+    for (const auto& message : bridge_.Received()) {
+        SimulationEvent(message);
+        UpdatePanel(message);
+    }
+}
+
 // --- what is read from an inline server ---------------------------------------------------------------------------
 
 std::string LiveController::Clock() const {

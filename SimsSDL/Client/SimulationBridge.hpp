@@ -45,6 +45,8 @@ public:
     std::string Send(const std::string& operation, Base::Json parameters = Base::Json::Object());
     // The messages received since the last call. Also hands over requests that did not fit the server's queue.
     std::vector<Base::Json> Poll();
+    // The same without stepping an inline server.
+    std::vector<Base::Json> Received();
     // The newest animation frame not yet taken. The server sends the next one once this one is taken, or after a
     // quarter of a second.
     std::optional<SceneAnimation> TakeAnimation();

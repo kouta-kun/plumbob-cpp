@@ -72,6 +72,13 @@ public:
 
     // One per registry, kept by it (the C# uses a ConditionalWeakTable) and not to be used after it.
     static std::shared_ptr<AvatarSceneGeometry> For(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
+    // Drops the decoded textures, animations and body strings, all read again when wanted.
+    void ReleaseCaches() {
+        const std::scoped_lock guard(instanceLock_);
+        textureCache_ = {};
+        animations_ = {};
+        bodyStringsCache_.clear();
+    }
 
     bool HasHandPropMesh(std::uint32_t guid);
 

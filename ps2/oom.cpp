@@ -126,6 +126,32 @@ void Add(const char* what, void (*release)()) {
 Fallible::Fallible() { g_fallible++; }
 Fallible::~Fallible() { g_fallible--; }
 
+Room Measure() {
+    __malloc_lock(_REENT);
+    const Figures heap = Heap();
+    const unsigned largest = LargestBlock(_REENT);
+    // Each block holds the one before it.
+    void* held = nullptr;
+    unsigned blocks = 0;
+    while (void* block = __real__malloc_r(_REENT, 64 * 1024)) {
+        *static_cast<void**>(block) = held;
+        held = block;
+        blocks++;
+    }
+    while (held) {
+        void* const block = held;
+        held = *static_cast<void**>(block);
+        std::free(block);
+    }
+    __malloc_unlock(_REENT);
+    return {heap.InUse, heap.Holes, heap.Unclaimed, largest, blocks};
+}
+
+void ReleaseReserve() {
+    std::free(g_reserve);
+    g_reserve = nullptr;
+}
+
 bool Low() { return !g_reserve; }
 
 bool Rearm() {

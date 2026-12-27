@@ -100,6 +100,15 @@ House 5 played for a few minutes (PCSX2). Reload times are CPU time in the emula
 
 ## Under consideration
 
+**A sweep of everything that can be made again** (`ps2/client.cpp`, off unless built with
+`EXTRA_CXXFLAGS=-DLEVEL2_BELOW_KB=200` or `-DLEVEL2_EVERY_S=300`). Between frames the drawn scene, its textures and
+buffers, the exported files and every cache are dropped and made again; the world is not touched. PCSX2, house 5,
+measured at ddf8e84: in use falls from about 19.8 to 11.4 MB, but the largest free block of a fragmented heap only
+grows from 70 to 160 KB to 250 to 600 KB (before the heap has reached its end it hardly changes). Runs that ran out
+of memory without it mostly did not with it. The price is a freeze of 8 to 19 s of which the drop is 20 to 30 ms, the
+export and load 8 to 12 s. `-DLEVEL2_KEEP_CACHES=1` keeps what was decoded from the game's files; the export is no
+faster for it in any way that matters (8 to 11 s).
+
 ## Memory
 
 | What | Effect (PCSX2, house 5 loaded) | Upstream? |

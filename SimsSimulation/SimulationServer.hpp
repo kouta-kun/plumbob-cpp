@@ -91,6 +91,11 @@ public:
     // Run as separate calls, for a client that steps the server from its own loop. Begin announces the server and
     // exports the lot; Step does one pass of the loop; End releases the audio.
     void Begin(std::shared_ptr<LineChannel> input);
+    // Experimental (ps2/client.cpp): drops the exported scene, its files and every cache that drawing it fills, then
+    // exports again. The world is not touched. Between calls of Step.
+    // Without `caches`, what was decoded from the game's files is kept, which the export would only read again.
+    void DropRebuildable(bool caches);
+    void RebuildScene();
     // With a budget (seconds), no further request or tick is started once it is used up, and a tick longer than it
     // is followed by as long without one, so that the caller's frames go on. A tick, a request and an export are not
     // interrupted. Returns the seconds until there is more to do, or nothing once the server has quit.
