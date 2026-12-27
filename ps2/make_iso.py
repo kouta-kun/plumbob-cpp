@@ -2,18 +2,21 @@
 """make_iso.py <elf> <game> <workspace> <out.iso>: a self-booting disc with the client and the game's files.
 
 The files go into a few large archives (P0.PAK, ...) listed in FILES.IDX, which ps2/vfs.cpp serves as "pak:/game"
-and "pak:/work". Only the base game goes on it (see KEEP). Needs xorriso, PS2DEV and PS2SDK.
+and "pak:/work". Only the base game goes on it (see KEEP). Needs xorriso, Pillow, PS2DEV and PS2SDK.
 The disc also carries indexes of the game's files (tools/index), which spare the console reading them all at start-up,
-and the catalog's pictures, made ahead by the same program.
+and the catalog's pictures, made ahead by the same program. The Sims' textures go on it at half size.
 The program that makes them is built with CMake into ps2/build/host; SIMS_INDEX names one already built.
 The disc holds the game's own data: it is for its owner only.
 """
+import io
 import os
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+
+from PIL import Image
 
 PAK_LIMIT = 1 << 30  # offsets are 32-bit and signed on the IOP
 # The base game only. A disc above CD size is read as a DVD, which the console's driver does not read without a UDF
@@ -97,8 +100,30 @@ def english_iff(data):
     return bytes(out) if at == len(data) else data
 
 
-def rewrite_far(data, keep):
-    """A FAR archive of the entries keep() names, their IFF files English only."""
+# The Sims' textures: everything painted on them is in these two folders, as 8-bit BMPs.
+SIM_TEXTURES = ('gamedata/skins/', 'gamedata/textures/')
+
+
+def half_bmp(data):
+    """An 8-bit uncompressed BMP at half the size, with its own palette; anything else as it is. A console has little
+    memory for the Sims' textures and draws them small."""
+    if len(data) < 54 or data[:2] != b'BM' or struct.unpack_from('<H', data, 28)[0] != 8 or struct.unpack_from('<I', data, 30)[0]:
+        return data
+    width, height = struct.unpack_from('<ii', data, 18)
+    if width < 16 or abs(height) < 16:
+        return data
+    picture = Image.open(io.BytesIO(data))
+    if picture.mode not in ('P', 'L'):
+        return data
+    colours = picture if picture.mode == 'P' else picture.convert('P')
+    small = picture.convert('RGB').resize((width // 2, abs(height) // 2), Image.Resampling.BOX)
+    out = io.BytesIO()
+    small.quantize(palette=colours, dither=Image.Dither.NONE).save(out, 'BMP')
+    return out.getvalue()
+
+
+def rewrite_far(data, keep, textures=False):
+    """A FAR archive of the entries keep() names, their IFF files English only and, with textures, its BMPs halved."""
     at = struct.unpack_from('<I', data, 12)[0]
     count, at = struct.unpack_from('<I', data, at)[0], at + 4
     body, manifest, kept = bytearray(data[:16]), bytearray(), 0
@@ -111,6 +136,8 @@ def rewrite_far(data, keep):
         entry = data[offset:offset + size]
         if name.lower().endswith(b'.iff'):
             entry = english_iff(entry)
+        elif textures and name.lower().endswith(b'.bmp'):
+            entry = half_bmp(entry)
         manifest += struct.pack('<IIII', len(entry), len(entry), len(body), length) + name
         body += entry
         kept += 1
@@ -125,16 +152,21 @@ def shared_keeps(name):
 
 
 def for_disc(name, source, scratch):
-    """The file to put on the disc for a game file: the game's own, or an English-only copy of it in scratch."""
+    """The file to put on the disc for a game file: the game's own, or in scratch an English-only copy of it, or a
+    Sim texture at half size."""
     lower = name.lower()
-    if not (lower.startswith(('gamedata/', 'expansionshared/')) and lower.endswith(('.iff', '.far'))):
+    textures = lower.startswith(SIM_TEXTURES)
+    if not (textures and lower.endswith('.bmp') or
+            lower.startswith(('gamedata/', 'expansionshared/')) and lower.endswith(('.iff', '.far'))):
         return source
     with open(source, 'rb') as original:
         data = original.read()
     if lower.endswith('.iff'):
         made = english_iff(data)
+    elif lower.endswith('.bmp'):
+        made = half_bmp(data)
     elif data.startswith(b'FAR!byAZ'):
-        made = rewrite_far(data, shared_keeps if lower.endswith('expansionshared.far') else lambda _: True)
+        made = rewrite_far(data, shared_keeps if lower.endswith('expansionshared.far') else lambda _: True, textures)
     else:
         return source
     if made == data:
