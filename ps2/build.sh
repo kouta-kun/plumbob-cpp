@@ -48,7 +48,7 @@ fi
 # The client's code for the neighbourhood screens and for buy and build mode can leave memory (ps2/overlay.hpp).
 export OVERLAY='^-'
 if [ "$1" != load ]; then
-    OVERLAY='SimsSimulation/(Neighborhood(Edits|Export|Families)|HouseholdAppearance(Preview)?)\.cpp'
+    OVERLAY='SimsSimulation/(Neighborhood(Edits|Export)|HouseholdAppearance(Preview)?)\.cpp'
     OVERLAY="$OVERLAY|SimsSDL/UI/Original(Neighborhood|HouseholdCreation|FamilyPicker|OutfitPicker|Build|Buy)Overlay"
     OVERLAY="$OVERLAY|SimsSDL/UI/(OriginalCatalogPopup|RoofShapeIconArt)|SimsSDL/LiveController\.(Neighborhood|HouseholdAndOutfits)"
     OVERLAY="$OVERLAY|SimsSDL/LiveController\.(BuyBuild|Roofs|WallScaffold|BuildRefusals)"

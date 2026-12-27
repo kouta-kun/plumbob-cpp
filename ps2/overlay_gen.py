@@ -28,6 +28,21 @@ for path in inside:
             functions.add(name)
         elif kind == 'W':
             shared.add(name)
+# A virtual call goes through the class's table, which gets no stub: a method in the overlay is only safe for a class
+# whose objects are used while their screen is up, when the overlay is loaded. Those are named here.
+SCREENS = ('OriginalFamilyPickerOverlay', 'OriginalNeighborhoodOverlay', 'OriginalOutfitPickerOverlay')
+readelf = nm[:-len('nm')] + 'objdump'
+for path in inside:
+    defined = {name for kind, name in symbols(path, '--defined-only') if kind == 'T'}
+    table = None
+    for line in subprocess.run([readelf, '-r', path], capture_output=True, text=True, check=True).stdout.splitlines():
+        if line.startswith('RELOCATION RECORDS FOR ['):
+            table = line if '_ZTV' in line else None
+            continue
+        parts = line.split()
+        if table and len(parts) == 3 and parts[2] in defined and not any(s in table for s in SCREENS):
+            sys.exit(f'overlay: {path} has a class whose virtual methods would be in the overlay ({table.split("[")[1][:-2]}); '
+                     'keep its file out of the overlay (build.sh)')
 wanted = set()
 for path in objects:
     if '/ovl/' not in path:
