@@ -51,6 +51,20 @@ struct Texture {
     std::shared_ptr<const Base::Bytes> Data;
     Image::View View;
     bool Narrow = false;  // 4 bit
+    // A wall (Image::Composite): this is its art, drawn `OffsetY` rows down through the mask.
+    std::unique_ptr<Texture> Mask;
+    int OffsetY = 0;
+    bool Seal = false;
+
+    int Drawn() const { return Height + (Mask ? OffsetY : 0); }  // rows
+    bool OpaqueAt(int x, int y) const {
+        if (!Mask) return (View.Colour(View.IndexAt(x, y)) >> 24) >= 126;
+        const auto layer = [&](int row) {
+            return row >= 0 && row < View.Height && (Mask->View.Colour(Mask->View.IndexAt(x, row)) >> 24) != 0 &&
+                   (View.Colour(View.IndexAt(x, row)) >> 24) >= 126;
+        };
+        return layer(y - OffsetY) || (Seal && layer(y - OffsetY + 1));
+    }
 };
 std::vector<std::unique_ptr<Texture>> g_textures;
 std::vector<std::uint32_t> g_freeNames;
@@ -58,14 +72,11 @@ std::uint64_t g_textureBytes = 0;
 
 Texture* Find(std::uint32_t name) { return name && name <= g_textures.size() ? g_textures[name - 1].get() : nullptr; }
 
-std::size_t Bytes(const Texture& t) { return t.View.IndexBytes(); }
+std::size_t Bytes(const Texture& t) { return t.View.IndexBytes() + (t.Mask ? t.Mask->View.IndexBytes() : 0); }
 
 // Points the GS's record of a texture at a picture. False when the bytes are not one.
-bool Store(Texture& t, std::shared_ptr<const Base::Bytes> data) {
-    // DMA reads whole quadwords; the heap's blocks start on one.
-    if (reinterpret_cast<std::uintptr_t>(data->data()) % 16) data = std::make_shared<const Base::Bytes>(*data);
-    const auto view = Image::Read(*data);
-    if (!view || reinterpret_cast<std::uintptr_t>(data->data()) % 16) return false;
+// `picture` is within `data`, which is held for as long as the texture is.
+bool Lay(Texture& t, std::shared_ptr<const Base::Bytes> data, const Image::View* view) {
     t.Data = std::move(data);
     t.View = *view;
     t.Width = view->Width;
@@ -83,11 +94,27 @@ bool Store(Texture& t, std::shared_ptr<const Base::Bytes> data) {
     return true;
 }
 
+bool Store(Texture& t, std::shared_ptr<const Base::Bytes> data) {
+    // DMA reads whole quadwords; the heap's blocks start on one.
+    if (reinterpret_cast<std::uintptr_t>(data->data()) % 16) data = std::make_shared<const Base::Bytes>(*data);
+    if (reinterpret_cast<std::uintptr_t>(data->data()) % 16) return false;
+    t.Mask.reset();
+    if (const auto view = Image::Read(*data)) return Lay(t, std::move(data), &*view);
+    const auto wall = Image::ReadComposite(*data);
+    if (!wall) return false;
+    t.Mask = std::make_unique<Texture>();
+    Lay(*t.Mask, data, &wall->Mask);
+    Lay(t, std::move(data), &wall->Art);
+    t.OffsetY = wall->OffsetY;
+    t.Seal = wall->Seal;
+    return true;
+}
+
 // --- register packets ----------------------------------------------------------------------------------------------
 
 enum Register : std::uint64_t {
     RegPrim = 0x00, RegRgbaq = 0x01, RegSt = 0x02, RegXyz = 0x05, RegTex0 = 0x06, RegClamp = 0x08, RegTex1 = 0x14,
-    RegTexFlush = 0x3F, RegScissor = 0x40, RegAlpha = 0x42, RegTest = 0x47, RegZbuf = 0x4E,
+    RegTexFlush = 0x3F, RegScissor = 0x40, RegAlpha = 0x42, RegTest = 0x47, RegFrame = 0x4C, RegZbuf = 0x4E,
 };
 constexpr std::size_t MaxPending = 2000;
 std::uint64_t g_pending[MaxPending * 2];
@@ -176,7 +203,7 @@ void Point(const Vertex& v, bool textured, float su, float sv) {
 
 // Puts the texture in VRAM and selects it; sets the factors from picture coordinates to the GS's.
 void Select(Texture& t, bool linear, bool repeat, float& su, float& sv) {
-    if (repeat && (!std::has_single_bit(static_cast<unsigned>(t.Width)) || !std::has_single_bit(static_cast<unsigned>(t.Height)))) {
+    if (repeat && !t.Mask && (!std::has_single_bit(static_cast<unsigned>(t.Width)) || !std::has_single_bit(static_cast<unsigned>(t.Height)))) {
         // The GS only repeats powers of two: resample the picture to the next ones.
         const int width = static_cast<int>(std::bit_ceil(static_cast<unsigned>(t.Width)));
         const int height = static_cast<int>(std::bit_ceil(static_cast<unsigned>(t.Height)));
@@ -273,6 +300,39 @@ void Rectangle(float x, float y, float w, float h, float u0, float v0, float uw,
     if (bottom > screenH) { vb -= (bottom - screenH) * dv; bottom = screenH; }
     Point({left, top, z, ul, vt, color}, textured, su, sv);
     Point({right, bottom, z, ur, vb, color}, textured, su, sv);
+}
+
+// A wall: its mask written into the frame buffer's alpha bit, which its art is then tested against. Nothing but that bit
+// is read again, so it needs no clearing. `color` and `blended` are the art's; the rectangle is one of what is drawn,
+// whose rows the art's lie `OffsetY` down in.
+void Wall(Texture& t, const float (&rect)[4], const float (&uv)[4], bool flip, Rgba color, bool blended, bool linear) {
+    if (uv[3] <= 0 || t.Height <= 0) return;
+    // uv is of what is drawn.
+    const auto frame = [](std::uint32_t masked) {
+        Write(RegFrame, GS_SETREG_FRAME(g_gs->ScreenBuffer[g_gs->ActiveBuffer & 1] / 8192, g_gs->Width / 64,
+                                        g_gs->PSM, masked));
+    };
+    const float rows = static_cast<float>(t.View.Height), drawn = static_cast<float>(t.Drawn());
+    for (int layer = t.Seal ? 1 : 0; layer >= 0; layer--) {
+        // The rows of the art this layer shows, then the part of the rectangle they cover.
+        const float top = uv[1] * drawn - static_cast<float>(t.OffsetY - layer);
+        const float span = uv[3] * drawn;
+        const float from = std::max(top, 0.0f), to = std::min(top + span, rows);
+        if (to <= from) continue;
+        const float y = rect[1] + (from - top) / span * rect[3], h = (to - from) / span * rect[3];
+        float su = 1, sv = 1;
+        Select(*t.Mask, linear, false, su, sv);
+        frame(0x00FFFFFF);  // alpha alone
+        Apply({ZTest::Off, false, true, true});
+        Write(RegTest, GS_SETREG_TEST(1, 1, 0, 0, 0, 0, 1, 1));  // every pixel, the clear ones too
+        Rectangle(rect[0], y, rect[2], h, uv[0], from / rows, uv[2], (to - from) / rows, flip, 0.0f,
+                  {255, 255, 255, 255}, true, su, sv);
+        Select(t, linear, false, su, sv);
+        frame(0);
+        Apply({ZTest::Off, blended, true, true});
+        Write(RegTest, GS_SETREG_TEST(1, 6, 0, 0, 1, 1, 1, 1));  // where the mask put its bit
+        Rectangle(rect[0], y, rect[2], h, uv[0], from / rows, uv[2], (to - from) / rows, flip, 0.0f, color, true, su, sv);
+    }
 }
 
 // --- the passes ------------------------------------------------------------------------------------------------------
@@ -416,8 +476,8 @@ void WriteSpriteDepths() {
             if (x1 <= x0 || y1 <= y0) continue;
             if (!met) {
                 met = true;
-                for (int i = 0; i < color->View.Colours; i++)
-                    opaque[i] = (color->View.Colour(i) >> 24) >= 126;
+                if (!color->Mask)
+                    for (int i = 0; i < color->View.Colours; i++) opaque[i] = (color->View.Colour(i) >> 24) >= 126;
                 const float near = q.DepthInterval.X, step = (q.DepthInterval.Y - near) / 254.0f;
                 for (int l = 0; l < 128; l++)
                     z[l] = static_cast<std::uint16_t>(
@@ -437,13 +497,15 @@ void WriteSpriteDepths() {
             }
             for (int y = y0; y < y1; y++) {
                 const float v = (static_cast<float>(y) + 0.5f - q.Rect.Y) / q.Rect.W;
-                const int cy = std::clamp(static_cast<int>(v * static_cast<float>(color->Height)), 0, color->Height - 1);
+                const int cy = std::clamp(static_cast<int>(v * static_cast<float>(color->Drawn())), 0, color->Drawn() - 1);
                 const int dy = std::clamp(static_cast<int>(v * static_cast<float>(dh)), 0, dh - 1);
                 const auto* depths = &mask[static_cast<std::size_t>(dy) * dw];
                 int start = x0, level = -1;  // of the run at hand; -1: clear
                 for (int x = x0; x < x1; x++) {
                     const int here =
-                        opaque[color->View.IndexAt(columns[x - x0], cy)] ? depths[depthColumns[x - x0]] >> 1 : -1;
+                        (color->Mask ? color->OpaqueAt(columns[x - x0], cy) : opaque[color->View.IndexAt(columns[x - x0], cy)])
+                            ? depths[depthColumns[x - x0]] >> 1
+                            : -1;
                     if (here == level) continue;
                     if (level >= 0) Run(start, x, y, z[level]);
                     start = x;
@@ -550,6 +612,7 @@ void DeleteTexture(std::uint32_t name) {
     if (!texture) return;
     dmaKit_wait_fast();
     gsKit_TexManager_free(g_gs, &texture->Gs);
+    if (texture->Mask) gsKit_TexManager_free(g_gs, &texture->Mask->Gs);
     g_textureBytes -= Bytes(*texture);
     g_stats.Textures--;
     g_stats.TextureBytes = g_textureBytes;
@@ -637,6 +700,11 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             const Rgba color = program == Program::Ghost
                                    ? Rgba{255, 255, 255, Byte(q.CanvasPadding.W)}
                                    : Rgba{Byte(Gamma(q.Tint.X)), Byte(Gamma(q.Tint.Y)), Byte(Gamma(q.Tint.Z)), Byte(q.Tint.W)};
+            if (texture->Mask) {
+                Wall(*texture, {q.Rect.X, q.Rect.Y, q.Rect.Z, q.Rect.W}, {q.UvRect.X, q.UvRect.Y, q.UvRect.Z, q.UvRect.W},
+                     q.CanvasPadding.Z > 0.0f, color, blended, linear);
+                break;
+            }
             Select(*texture, linear, repeat, su, sv);
             Apply({ZTest::Off, blended, true, true});
             Rectangle(q.Rect.X, q.Rect.Y, q.Rect.Z, q.Rect.W, q.UvRect.X, q.UvRect.Y, q.UvRect.Z, q.UvRect.W,
@@ -652,12 +720,20 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             const auto* instances = reinterpret_cast<const Instance*>(g_pass.Storage->Cpu.data());
             const auto first = std::bit_cast<std::uint32_t>(q.DepthInterval.X);
             const auto available = g_pass.Storage->Cpu.size() / sizeof(Instance);
-            Select(*texture, linear, repeat, su, sv);
-            Apply({ZTest::Off, blended, true, true});
+            if (!texture->Mask) {
+                Select(*texture, linear, repeat, su, sv);
+                Apply({ZTest::Off, blended, true, true});
+            }
             for (Uint32 i = 0; i < vertexCount / 6; i++) {
                 if (first + i >= available) break;
                 const Instance& in = instances[first + i];
                 if (in.Params[1] < -0.5f) continue;
+                if (texture->Mask) {
+                    Wall(*texture, {in.Rect[0], in.Rect[1], in.Rect[2], in.Rect[3]}, {in.Uv[0], in.Uv[1], in.Uv[2], in.Uv[3]},
+                         in.Params[0] > 0.0f,
+                         {Byte(in.Tint[0]), Byte(in.Tint[1]), Byte(in.Tint[2]), Byte(in.Tint[3])}, blended, linear);
+                    continue;
+                }
                 Rectangle(in.Rect[0], in.Rect[1], in.Rect[2], in.Rect[3], in.Uv[0], in.Uv[1], in.Uv[2], in.Uv[3],
                           in.Params[0] > 0.0f, 0.0f,
                           {Byte(in.Tint[0]), Byte(in.Tint[1]), Byte(in.Tint[2]), Byte(in.Tint[3])}, true, su, sv);

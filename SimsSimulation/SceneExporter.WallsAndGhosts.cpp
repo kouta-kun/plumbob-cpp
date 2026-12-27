@@ -341,6 +341,8 @@ SceneExporter::Texture SceneExporter::StoreArt(FileMap& files, const std::string
 SceneExporter::ByteArray SceneExporter::FullArt(const Texture& texture, ByteArray stored) {
     if (const auto view = Base::GsImage::Read(*stored))  // what is composed from art needs its pixels
         stored = std::make_shared<const std::vector<std::uint8_t>>(Base::GsImage::ToRgba(*view, 0, view->Width));
+    else if (const auto wall = Base::GsImage::ReadComposite(*stored))
+        stored = std::make_shared<const std::vector<std::uint8_t>>(Base::GsImage::CompositeToRgba(*wall));
     if (!texture.Half) return stored;
     return std::make_shared<const std::vector<std::uint8_t>>(
         Base::HalfImage::Double(stored->data(), texture.Width, texture.Height, texture.Encoding == "depth8" ? 1 : 4));
@@ -546,13 +548,31 @@ int SceneExporter::ResolveWallTexture(const IffFile* wallArtwork, const std::str
     const std::string name = "wall-" + std::to_string(pattern) + "-" + styleName + "-" + std::to_string(frame) + "-" +
                              (down ? "down" : "up") + "-" + std::to_string(zoom) + sealSuffix + ".rgba";
     if (HalfArt && zoom == 1 && maskFile == wallArtwork && frame >= 0 && frame < 4) {
-        if (auto made = ArtPictures::Find(gameRoot, ArtPictures::Name('w', patternFile->Source(), patternChunk->Id),
-                                          ArtPictures::WallVariant(maskChunk->Id, frame, effectiveSealTop, soften))) {
+        const auto Keep = [&](int width, int height, ByteArray bytes) {
             const int result = static_cast<int>(textures.size());
-            textures.push_back(Texture{name, made->Width, made->Height, "rgba", true, true});
-            files.Set(name, std::move(made->Gs));
+            textures.push_back(Texture{name, width, height, "rgba", true, true});
+            files.Set(name, std::move(bytes));
             wallTextures.Set(key, result);
             return result;
+        };
+        const auto source = patternFile->Source();
+        if (soften) {
+            // A fence's rim is softened, which the GS cannot do while drawing: made whole when the disc is built.
+            if (auto made = ArtPictures::Find(gameRoot, ArtPictures::Name('w', source, patternChunk->Id),
+                                              ArtPictures::WallVariant(maskChunk->Id, frame, effectiveSealTop)))
+                return Keep(made->Width, made->Height, std::move(made->Gs));
+        } else if (const auto art = ArtPictures::Find(gameRoot, ArtPictures::Name('a', source, patternChunk->Id), frame)) {
+            // The art and the mask as they are: the GS puts them together as it draws (ps2/gs.cpp).
+            if (const auto mask = ArtPictures::Find(gameRoot, ArtPictures::Name('m', wallArtwork->Source(), maskChunk->Id),
+                                                    ArtPictures::MaskVariant(frame, art->Width, art->Height))) {
+                const int extraTop = effectiveSealTop && frame == 3 ? 2 : 0;
+                const int height = art->Height + extraTop;
+                auto wall = Base::GsImage::MakeComposite(
+                    *art->Gs, *mask->Gs, Base::HalfImage::Half(height) - Base::HalfImage::Half(art->Height),
+                    effectiveSealTop);
+                if (!wall.empty())
+                    return Keep(art->Width, height, std::make_shared<const std::vector<std::uint8_t>>(std::move(wall)));
+            }
         }
     }
     const auto patternSprite = CachedSprite(*patternFile, *patternChunk);

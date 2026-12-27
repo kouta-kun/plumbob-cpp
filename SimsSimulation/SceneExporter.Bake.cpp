@@ -1,5 +1,7 @@
 // What the walls and floors of the game's files are composed into, all of it (no C# counterpart): ArtPictures.bin.
 #include <algorithm>
+#include <set>
+#include <tuple>
 
 #include "SimsEngine/Formats/IffFile.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
@@ -102,27 +104,53 @@ void SceneExporter::BakeArchitectureArt(const std::string& gameRoot, const ArtSi
         }
     }
 
+    // The sizes of the art met, which the masks are then made for.
+    std::set<std::tuple<int, int, int>> sizes;  // frame, width, height
     const auto wall = [&](const IffFile& file, int spriteId) {
         const auto* chunk = file.Find(ResourceType::Spr1, static_cast<std::uint16_t>(spriteId));
         if (!chunk) return;
-        const auto name = ArtPictures::Name('w', file.Source(), spriteId);
         const auto sprite = CachedSprite(file, *chunk);
         const auto colors = PaletteFor(file, WallPaletteId(sprite->PaletteId()));
         if (!colors || colors->empty()) return;
+        const int frames = static_cast<int>(std::min(sprite->Frames().size(), std::size_t{4}));
+        for (int frame = 0; frame < frames; frame++) {
+            const IndexedFrame& art = sprite->Frames()[static_cast<std::size_t>(frame)];
+            // The art alone: composed with a mask that hides nothing.
+            IndexedFrame whole = art;
+            std::fill(whole.Opaque.begin(), whole.Opaque.end(), 1);
+            const auto made = ComposeWall(art, *colors, whole, frame, WallZoom, false, false);
+            sink(ArtPictures::Name('a', file.Source(), spriteId), static_cast<std::uint32_t>(frame), made.Width, made.Height,
+                 made.Bytes);
+            sizes.insert({frame, art.Width, art.Height});
+        }
+        // The fences.
         for (const auto& mask : masks) {
+            if (!mask.Soft) continue;
             const auto maskSprite = CachedSprite(*walls, *mask.Chunk);
-            const int frames = static_cast<int>(std::min({sprite->Frames().size(), maskSprite->Frames().size(), std::size_t{4}}));
-            for (int frame = 0; frame < frames; frame++) {
+            for (int frame = 0; frame < std::min(frames, static_cast<int>(maskSprite->Frames().size())); frame++) {
                 for (const bool sealTop : {false, true}) {
                     if (sealTop && mask.Down) continue;
                     const auto made = ComposeWall(sprite->Frames()[static_cast<std::size_t>(frame)], *colors,
                                                   maskSprite->Frames()[static_cast<std::size_t>(frame)], frame, WallZoom,
-                                                  sealTop, mask.Soft);
-                    sink(name, ArtPictures::WallVariant(mask.Chunk->Id, frame, sealTop, mask.Soft), made.Width, made.Height,
-                         made.Bytes);
+                                                  sealTop, true);
+                    sink(ArtPictures::Name('w', file.Source(), spriteId),
+                         ArtPictures::WallVariant(mask.Chunk->Id, frame, sealTop), made.Width, made.Height, made.Bytes);
                 }
             }
         }
+    };
+    // A mask scaled to the art it cuts, as ComposeWall samples it: white where the wall shows.
+    const auto maskFor = [&](const IffChunk& chunk, int frame, int width, int height) {
+        const auto sprite = CachedSprite(*walls, chunk);
+        if (frame >= static_cast<int>(sprite->Frames().size())) return;
+        const IndexedFrame& mask = sprite->Frames()[static_cast<std::size_t>(frame)];
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(width) * height * 4);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                if (mask.Opaque[static_cast<std::size_t>((y * mask.Height / height) * mask.Width + x * mask.Width / width)])
+                    std::fill_n(&rgba[(static_cast<std::size_t>(y) * width + x) * 4], 4, 255);
+        sink(ArtPictures::Name('m', walls->Source(), chunk.Id), ArtPictures::MaskVariant(frame, width, height), width, height,
+             rgba);
     };
     const auto floor = [&](const IffFile& file, int spriteId, bool road) {
         const auto* chunk = file.Find(ResourceType::Spr2, static_cast<std::uint16_t>(spriteId));
@@ -166,6 +194,9 @@ void SceneExporter::BakeArchitectureArt(const std::string& gameRoot, const ArtSi
         } catch (const std::exception&) {
         }
     }
+    for (const auto& mask : masks)
+        if (!mask.Soft)
+            for (const auto& [frame, width, height] : sizes) maskFor(*mask.Chunk, frame, width, height);
 }
 
 }  // namespace SimsSimulation

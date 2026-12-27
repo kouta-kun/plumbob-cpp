@@ -857,7 +857,9 @@ std::shared_ptr<const Base::Bytes> LotScene::NativeTexture(const Texture& textur
     if (!file.starts_with(prefix)) throw ContentError("Lot texture escapes scene directory");
     if (!stored) stored = std::make_shared<const Base::Bytes>(Base::ReadAllBytes(file));
     const auto view = Base::GsImage::Read(*stored);
-    if (!view || view->Width != texture.Width || view->Height != texture.Height)
+    const auto wall = view ? std::nullopt : Base::GsImage::ReadComposite(*stored);
+    if (view ? view->Width != texture.Width || view->Height != texture.Height
+             : !wall || wall->Width != texture.Width || wall->Height != texture.Height)
         throw ContentError("Truncated lot texture: " + texture.File);
     return stored;
 }
@@ -877,12 +879,14 @@ Base::Bytes LotScene::DecodeTextureBytes(const Texture& texture, Base::Bytes dat
     }
     if (encoding == "gsi") {
         const auto view = Base::GsImage::Read(data);
-        if (!view || view->Width != texture.Width || view->Height != texture.Height)
+        const auto wall = view ? std::nullopt : Base::GsImage::ReadComposite(data);
+        if (view ? view->Width != texture.Width || view->Height != texture.Height
+                 : !wall || wall->Width != texture.Width || wall->Height != texture.Height)
             throw ContentError("Truncated lot texture: " + texture.File);
 #ifdef _EE
         return data;  // uploaded as it is
 #else
-        return Base::GsImage::ToRgba(*view, 0, view->Width);
+        return view ? Base::GsImage::ToRgba(*view, 0, view->Width) : Base::GsImage::CompositeToRgba(*wall);
 #endif
     }
     if (encoding == "bmp") {

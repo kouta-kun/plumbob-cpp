@@ -157,22 +157,44 @@ TEST_CASE("Art pictures are found by their sprite and variant") {
     const auto name = Art::Name('w', "/a/b/WallThing.wll", 1793);
     CHECK(name == "w/wallthing.wll/1793");
     Art::Writer writer;
-    writer.Add(name, Art::WallVariant(515, 1, false, false), 15, 16, picture);
-    writer.Add(name, Art::WallVariant(515, 2, true, false), 15, 16, picture);
+    writer.Add(name, Art::WallVariant(515, 1, false), 15, 16, picture);
+    writer.Add(name, Art::WallVariant(515, 2, true), 15, 16, picture);
     writer.Add(Art::Name('f', "floors.iff", 513), 0, 16, 16, picture);
     CHECK(writer.Pictures() == 1);
     const auto dir = std::filesystem::temp_directory_path() / ("sims-art-test-" + Base::NewGuidN());
     std::filesystem::create_directories(dir);
     Base::WriteAllBytes((dir / std::string(Art::FileName)).string(), writer.Finish());
-    const auto found = Art::Find(dir.string(), name, Art::WallVariant(515, 2, true, false));
+    const auto found = Art::Find(dir.string(), name, Art::WallVariant(515, 2, true));
     REQUIRE(found);
     CHECK(found->Width == 15);
     CHECK(found->Height == 16);
     CHECK(*found->Gs == picture);
-    CHECK_FALSE(Art::Find(dir.string(), name, Art::WallVariant(515, 3, true, false)));
+    CHECK_FALSE(Art::Find(dir.string(), name, Art::WallVariant(515, 3, true)));
     CHECK_FALSE(Art::Find(dir.string(), Art::Name('f', "other.flr", 513), 0));
     Art::Release();
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("A wall drawn from its art and mask shows the art where the mask does") {
+    namespace Image = Base::GsImage;
+    // 2x3 art of one colour under a mask that leaves out its top left pixel and its whole bottom row.
+    const Base::Bytes art(6, 0), mask{0, 1, 1, 1, 0, 0};
+    constexpr std::uint32_t ArtColours[1] = {0x80302010}, MaskColours[2] = {0, 0xFFFFFFFF};
+    const auto wall = Image::MakeComposite(Image::Make(art.data(), 2, 3, ArtColours, 1),
+                                           Image::Make(mask.data(), 2, 3, MaskColours, 2), 1, true);
+    const auto read = Image::ReadComposite(wall);
+    REQUIRE(read);
+    CHECK(read->Height == 4);
+    // A row down for the seal, and drawn again a row higher.
+    const auto rgba = Image::CompositeToRgba(*read);
+    const std::vector<int> expected{0, 1, 1, 1, 1, 1, 0, 0};
+    for (int i = 0; i < 8; i++) {
+        CHECK((rgba[static_cast<std::size_t>(i) * 4 + 3] != 0) == (expected[static_cast<std::size_t>(i)] != 0));
+        CHECK(read->OpaqueAt(i % 2, i / 2) == (expected[static_cast<std::size_t>(i)] != 0));
+    }
+    CHECK(rgba[4] == 0x10);
+    CHECK(rgba[7] == 255);
+    CHECK_FALSE(Image::ReadComposite(Base::Bytes(wall.begin(), wall.end() - 16)));
 }
 
 TEST_CASE("A GS picture is the bitmap it was made from") {

@@ -318,4 +318,90 @@ inline Bytes ToRgba(const View& view, int left, int columns) {
     return out;
 }
 
+// --- a wall: its art and the mask that cuts it, drawn as one picture ---------------------------------------------------
+//
+// "GSM1"; the width and height of what is drawn (2 bytes each); the rows above the art (1); 1 to seal (1); 0 (2); the
+// art's size in bytes (4). Then the art and the mask, both pictures as above and both of the same size. The mask has
+// two colours, clear and opaque. Sealed, the art is drawn a row higher first, masked the same way, which closes the
+// seam to the ceiling.
+
+struct Composite {
+    int Width = 0, Height = 0, OffsetY = 0;
+    bool Seal = false;
+    View Art, Mask;
+
+    // Whether the pixel (of what is drawn) shows, by the art's own colours and the mask's.
+    bool OpaqueAt(int x, int y) const {
+        const auto layer = [&](int row) {
+            return row >= 0 && row < Art.Height && (Mask.Colour(Mask.IndexAt(x, row)) >> 24) != 0 &&
+                   (Art.Colour(Art.IndexAt(x, row)) >> 24) != 0;
+        };
+        return layer(y - OffsetY) || (Seal && layer(y - OffsetY + 1));
+    }
+};
+
+inline bool IsComposite(const std::uint8_t* data, std::size_t size) {
+    return size >= HeaderSize && !std::memcmp(data, "GSM1", 4);
+}
+
+inline std::optional<Composite> ReadComposite(const std::uint8_t* data, std::size_t size) {
+    if (!IsComposite(data, size)) return std::nullopt;
+    Composite out;
+    out.Width = data[4] | (data[5] << 8);
+    out.Height = data[6] | (data[7] << 8);
+    out.OffsetY = data[8];
+    out.Seal = data[9] != 0;
+    std::uint32_t artBytes;
+    std::memcpy(&artBytes, data + 12, 4);
+    if (artBytes % 16 || artBytes > size - HeaderSize) return std::nullopt;
+    const auto art = Read(data + HeaderSize, artBytes);
+    const auto mask = Read(data + HeaderSize + artBytes, size - HeaderSize - artBytes);
+    if (!art || !mask || art->Width != out.Width || art->Height + out.OffsetY != out.Height ||
+        mask->Width != art->Width || mask->Height != art->Height)
+        return std::nullopt;
+    out.Art = *art;
+    out.Mask = *mask;
+    return out;
+}
+inline std::optional<Composite> ReadComposite(const Bytes& data) { return ReadComposite(data.data(), data.size()); }
+
+// Empty when the two do not fit each other.
+inline Bytes MakeComposite(const Bytes& art, const Bytes& mask, int offsetY, bool seal) {
+    const auto view = Read(art);
+    if (!view || art.size() % 16) return {};
+    Bytes out(HeaderSize + art.size() + mask.size());
+    std::memcpy(out.data(), "GSM1", 4);
+    const int height = view->Height + offsetY;
+    out[4] = static_cast<std::uint8_t>(view->Width), out[5] = static_cast<std::uint8_t>(view->Width >> 8);
+    out[6] = static_cast<std::uint8_t>(height), out[7] = static_cast<std::uint8_t>(height >> 8);
+    out[8] = static_cast<std::uint8_t>(offsetY);
+    out[9] = seal;
+    const auto artBytes = static_cast<std::uint32_t>(art.size());
+    std::memcpy(out.data() + 12, &artBytes, 4);
+    std::memcpy(out.data() + HeaderSize, art.data(), art.size());
+    std::memcpy(out.data() + HeaderSize + art.size(), mask.data(), mask.size());
+    if (!ReadComposite(out)) return {};
+    return out;
+}
+
+// What the GS draws of one, as pixels: for what is composed further from it, and for picking.
+inline Bytes CompositeToRgba(const Composite& wall) {
+    Bytes out(static_cast<std::size_t>(wall.Width) * wall.Height * 4);
+    for (int layer = wall.Seal ? 1 : 0; layer >= 0; layer--)
+        for (int y = 0; y < wall.Height; y++) {
+            const int row = y - wall.OffsetY + layer;
+            if (row < 0 || row >= wall.Art.Height) continue;
+            for (int x = 0; x < wall.Width; x++) {
+                if ((wall.Mask.Colour(wall.Mask.IndexAt(x, row)) >> 24) == 0) continue;
+                const auto colour = wall.Art.Colour(wall.Art.IndexAt(x, row));
+                const unsigned alpha = colour >> 24;
+                if (!alpha) continue;
+                auto* pixel = &out[(static_cast<std::size_t>(y) * wall.Width + x) * 4];
+                for (int c = 0; c < 3; c++) pixel[c] = static_cast<std::uint8_t>(Channel(colour, c));
+                pixel[3] = static_cast<std::uint8_t>(std::min(255u, (alpha * 255 + 64) / 128));
+            }
+        }
+    return out;
+}
+
 }  // namespace Base::GsImage

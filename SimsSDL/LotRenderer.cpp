@@ -397,6 +397,8 @@ const PickMask& LotRenderer::Mask(int texture) {
     PickMask mask;
     if (const auto view = Base::GsImage::Read(pixels))  // the PS2's: only its alpha is wanted
         pixels = Base::GsImage::ToRgba(*view, 0, view->Width);
+    else if (const auto wall = Base::GsImage::ReadComposite(pixels))
+        pixels = Base::GsImage::CompositeToRgba(*wall);
     if (info.IsDepth())
         mask = std::move(pixels);
     else
