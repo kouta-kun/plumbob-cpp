@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 
+#include "Base/FloatClass.hpp"
 #include "Base/Exceptions.hpp"
 #include "Base/Number.hpp"
 #include "Base/Path.hpp"
@@ -38,13 +39,13 @@ AvatarSceneGeometry::RootTransform AvatarSceneGeometry::PrepareRootTransform(
     const std::optional<Vector3>& attachmentRoot, std::optional<float> inheritedRootDirection, float subTickAlpha, std::int64_t updates) {
     (void)camera;
     const auto& route = person->NativeRoute;
-    float rootFtileX = (person->AnimatorRootX && std::isfinite(*person->AnimatorRootX)
+    float rootFtileX = (person->AnimatorRootX && Base::IsFinite(*person->AnimatorRootX)
                             ? *person->AnimatorRootX
-                            : route && std::isfinite(route->MotionX) ? route->MotionX : static_cast<float>(person->Position.X)) +
+                            : route && Base::IsFinite(route->MotionX) ? route->MotionX : static_cast<float>(person->Position.X)) +
                        person->AnimatorDisplacementX;
-    float rootFtileY = (person->AnimatorRootY && std::isfinite(*person->AnimatorRootY)
+    float rootFtileY = (person->AnimatorRootY && Base::IsFinite(*person->AnimatorRootY)
                             ? *person->AnimatorRootY
-                            : route && std::isfinite(route->MotionY) ? route->MotionY : static_cast<float>(person->Position.Y)) +
+                            : route && Base::IsFinite(route->MotionY) ? route->MotionY : static_cast<float>(person->Position.Y)) +
                        person->AnimatorDisplacementY;
     const float baseRootDirection = AvatarDirection::RootDirection(person->AnimatorRootDirection, (*person)[ObjectData::Direction],
                                                                    person->AnimatorDisplacementDirection, inheritedRootDirection);

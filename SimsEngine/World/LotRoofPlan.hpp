@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Formats/IffFile.hpp"
 
 namespace SimsEngine::World {
@@ -89,7 +90,7 @@ struct DrawnRoof {
     friend bool operator==(const DrawnRoof& a, const DrawnRoof& b) {
         const auto same = [](const std::optional<float>& left, const std::optional<float>& right) {
             if (left.has_value() != right.has_value()) return false;
-            return !left || *left == *right || (std::isnan(*left) && std::isnan(*right));
+            return !left || *left == *right || (Base::IsNaN(*left) && Base::IsNaN(*right));
         };
         return a.SamePlace(b) && same(a.Pitch, b.Pitch) && a.Window == b.Window && same(a.Rise, b.Rise) &&
                a.Edge == b.Edge && a.Baked == b.Baked;

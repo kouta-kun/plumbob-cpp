@@ -9,6 +9,7 @@
 #include <limits>
 #include <set>
 
+#include "Base/FloatClass.hpp"
 #include "Base/File.hpp"
 #include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
@@ -426,8 +427,8 @@ void LotRenderer::ClearAppearancePreview(std::optional<int> key) {
 
 std::vector<GPUBufferPtr> LotRenderer::MakeMeshes(const LotScene::MeshList& meshes, float previewScale,
                                                   float maxProjectedY, float centerV, float& maxTurntableSpan) {
-    const bool hasTurntableBasis = previewScale > 0.0f && std::isfinite(previewScale) && std::isfinite(maxProjectedY) &&
-                                   std::isfinite(centerV);
+    const bool hasTurntableBasis = previewScale > 0.0f && Base::IsFinite(previewScale) && Base::IsFinite(maxProjectedY) &&
+                                   Base::IsFinite(centerV);
     float maxRadius = 0.0f;
     std::vector<GPUBufferPtr> result;
     result.reserve(meshes.size());

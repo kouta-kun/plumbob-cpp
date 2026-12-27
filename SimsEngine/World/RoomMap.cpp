@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/World/RoomMap.hpp"
 
 #include <algorithm>
@@ -24,7 +25,7 @@ constexpr int FloodFillSides[4][3] = {{0, 1, 8}, {0, -1, 2}, {1, 0, 4}, {-1, 0, 
 // MathF.Min: NaN propagates and -0 is below +0.
 float DotNetMin(float a, float b) {
     if (a != b) {
-        if (!std::isnan(a)) return a < b ? a : b;
+        if (!Base::IsNaN(a)) return a < b ? a : b;
         return a;
     }
     return std::signbit(a) ? a : b;

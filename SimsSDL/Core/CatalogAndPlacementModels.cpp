@@ -1,4 +1,5 @@
 // CatalogAndPlacementModels.cs
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/Core/CatalogAndPlacementModels.hpp"
 
 #include <algorithm>
@@ -322,7 +323,7 @@ PlacementPreview::GhostData PlacementPreview::GhostData::FromJson(const Base::Js
 }
 
 void PlacementPreview::GhostData::Validate(bool wallSurface) const {
-    if (!std::isfinite(X) || !std::isfinite(Y) || std::fabs(X) > 65536.0f || std::fabs(Y) > 65536.0f ||
+    if (!Base::IsFinite(X) || !Base::IsFinite(Y) || std::fabs(X) > 65536.0f || std::fabs(Y) > 65536.0f ||
         Scene.Sprites.size() > 2048 || Scene.Textures.size() > 4096 || Scene.Meshes || Scene.HasTerrain())
         throw ContentError("Invalid placement ghost");
 

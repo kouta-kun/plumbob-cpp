@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "Base/FloatClass.hpp"
 #include "Base/GsImage.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "Base/MemMark.hpp"
@@ -655,7 +656,7 @@ void LotRenderer::AdvancePreviewTurntable(float dtSeconds, bool active) {
         previewTurntableSeconds_ = 0.0f;
         return;
     }
-    if (std::isfinite(dtSeconds) && dtSeconds > 0.0f)
+    if (Base::IsFinite(dtSeconds) && dtSeconds > 0.0f)
         previewTurntableSeconds_ = std::fmod(previewTurntableSeconds_ + dtSeconds, period);
 }
 

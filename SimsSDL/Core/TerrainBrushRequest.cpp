@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/Core/TerrainBrushRequest.hpp"
 
 #include <algorithm>
@@ -47,11 +48,11 @@ Base::Json ArchitectureCommandRequest::Payload() const {
 }
 
 std::int16_t TerrainHeightDrag::Delta(double startY, double endY, double viewportScale, TerrainBrushMode mode) {
-    if (!std::isfinite(startY) || !std::isfinite(endY) || !std::isfinite(viewportScale) || viewportScale <= 0)
+    if (!Base::IsFinite(startY) || !Base::IsFinite(endY) || !Base::IsFinite(viewportScale) || viewportScale <= 0)
         throw ContentError("Terrain height drag requires finite screen positions and viewport scale");
 
     const double heightLevels = std::round((startY - endY) / (viewportScale * SceneUnitsPerHeightLevel));
-    if (!std::isfinite(heightLevels)) throw ContentError("Terrain height drag is outside the supported range");
+    if (!Base::IsFinite(heightLevels)) throw ContentError("Terrain height drag is outside the supported range");
 
     double direction;
     switch (mode) {

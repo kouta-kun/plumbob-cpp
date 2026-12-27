@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "Base/FloatClass.hpp"
 #include "Base/File.hpp"
 #include "Base/Path.hpp"
 #include "SimsEngine/Simulation/LotGeometry.hpp"
@@ -201,8 +202,8 @@ Json SceneExporter::FinalizeGhostObject(const std::string& directory, Kept& kept
     std::vector<SceneSprite> ghostSprites = sprites;
     std::ranges::stable_sort(ghostSprites, [](const SceneSprite& a, const SceneSprite& b) {
         // Comparer<float>.Default: NaN sorts before every number.
-        if (std::isnan(a.Depth)) return !std::isnan(b.Depth);
-        if (std::isnan(b.Depth)) return false;
+        if (Base::IsNaN(a.Depth)) return !Base::IsNaN(b.Depth);
+        if (Base::IsNaN(b.Depth)) return false;
         return a.Depth < b.Depth;
     });
     for (auto& s : ghostSprites) {

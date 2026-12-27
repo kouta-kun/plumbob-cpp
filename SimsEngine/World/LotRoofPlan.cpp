@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
 
 #include <algorithm>
@@ -20,7 +21,7 @@ namespace {
 std::uint8_t Byte(int value) { return static_cast<std::uint8_t>(value); }
 
 // (byte) of a double that is in range or NaN, which .NET 9 makes 0.
-std::uint8_t Byte(double value) { return std::isnan(value) ? std::uint8_t{0} : static_cast<std::uint8_t>(value); }
+std::uint8_t Byte(double value) { return Base::IsNaN(value) ? std::uint8_t{0} : static_cast<std::uint8_t>(value); }
 
 void Append(Base::Bytes& data, const DrawnRoof& roof) {
     for (const int value : {roof.Level, roof.X, roof.Y, roof.Width, roof.Depth, static_cast<int>(roof.Shape), roof.Facing})

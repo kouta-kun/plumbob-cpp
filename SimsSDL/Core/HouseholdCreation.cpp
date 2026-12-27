@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/Core/HouseholdCreation.hpp"
 
 #include <algorithm>
@@ -168,13 +169,13 @@ void HouseholdAppearancePreview::Validate() const {
         const auto& vertices = mesh.Vertices;
         vertexCount += static_cast<long long>(vertices.size());
         if (mesh.Texture < 0 || mesh.Texture >= static_cast<int>(Textures.size()) || mesh.ObjectID != 0 ||
-            !std::isfinite(mesh.Depth) || mesh.Layer != 1 || mesh.Roof.has_value() || mesh.Floor.has_value() ||
+            !Base::IsFinite(mesh.Depth) || mesh.Layer != 1 || mesh.Roof.has_value() || mesh.Floor.has_value() ||
             mesh.Unlit == true || vertices.empty() || vertices.size() % 3 != 0 || vertexCount > 250'000)
             throw ContentError("Invalid household preview mesh");
 
         for (const auto& v : vertices) {
-            if (!std::isfinite(v.X) || !std::isfinite(v.Y) || !std::isfinite(v.Z) || !std::isfinite(v.U) ||
-                !std::isfinite(v.V) || !std::isfinite(v.NX) || !std::isfinite(v.NY) || !std::isfinite(v.NZ) ||
+            if (!Base::IsFinite(v.X) || !Base::IsFinite(v.Y) || !Base::IsFinite(v.Z) || !Base::IsFinite(v.U) ||
+                !Base::IsFinite(v.V) || !Base::IsFinite(v.NX) || !Base::IsFinite(v.NY) || !Base::IsFinite(v.NZ) ||
                 !(v.X >= 0.0f && v.X <= 1.0f) || !(v.Y >= 0.0f && v.Y <= 1.0f) || !(v.Z >= 0.0f && v.Z <= 1.0f) ||
                 std::fabs(v.U) > 16.0f || std::fabs(v.V) > 16.0f || std::fabs(v.NX) > 1.01f ||
                 std::fabs(v.NY) > 1.01f || std::fabs(v.NZ) > 1.01f)

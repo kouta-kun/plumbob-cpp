@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSimulation/RuntimeAdapters.hpp"
 
 #include <algorithm>
@@ -540,7 +541,7 @@ void HitAudioRuntime::SetVolume(const std::string& group, float volume) {
     std::lock_guard lock(sync_);
     const auto normalizedGroup = Base::ToUpperInvariant(group);
     const auto entry = std::find_if(volumes_.begin(), volumes_.end(), [&](const auto& v) { return v.first == normalizedGroup; });
-    if (entry == volumes_.end() || !std::isfinite(volume) || volume < 0.0f || volume > 1.0f)
+    if (entry == volumes_.end() || !Base::IsFinite(volume) || volume < 0.0f || volume > 1.0f)
         throw Base::ArgumentException("Invalid audio group volume");
 
     entry->second = volume;
@@ -1070,7 +1071,7 @@ void HitAudioRuntime::LoadPersistedVolumes() {
             float parsed[4];
             for (std::size_t i = 0; i < 4; i++) {
                 const auto value = array->Items()[i].TrySingle();
-                if (!value || !std::isfinite(*value)) return;
+                if (!value || !Base::IsFinite(*value)) return;
                 parsed[i] = *value;
             }
             for (std::size_t i = 0; i < 4; i++) assign(Keys[i], parsed[i]);
@@ -1080,7 +1081,7 @@ void HitAudioRuntime::LoadPersistedVolumes() {
         for (const char* key : Keys) {
             const auto* property = root.Find(key);
             const auto value = property != nullptr ? property->TrySingle() : std::nullopt;
-            if (value && std::isfinite(*value)) assign(key, *value);
+            if (value && Base::IsFinite(*value)) assign(key, *value);
         }
     } catch (const std::exception&) {
     }

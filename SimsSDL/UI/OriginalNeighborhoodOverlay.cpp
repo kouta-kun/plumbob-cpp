@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "Base/GsImage.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
@@ -483,7 +484,7 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     const auto& entries = Items(manifest, "entries");
     const auto& layers = Items(manifest, "animationLayers");
     if (Whole(manifest, "schemaVersion") != 2 || mode_ <= 0 || canvasWidth_ != 800 || canvasHeight_ != 600 ||
-        !std::isfinite(houseScale_) || houseScale_ <= 0 || houseScale_ > 4 || entries.size() > 256 ||
+        !Base::IsFinite(houseScale_) || houseScale_ <= 0 || houseScale_ > 4 || entries.size() > 256 ||
         frameDuration <= 0 || frameDuration > 600 || layers.size() > 16)
         throw ContentError("Invalid neighborhood manifest");
 
@@ -523,7 +524,7 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     for (const auto& layer : layers) {
         const float positionX = Real(layer, "positionX"), positionY = Real(layer, "positionY");
         const auto& resources = Items(layer, "frameResources");
-        if (!std::isfinite(positionX) || !std::isfinite(positionY) || resources.empty() || resources.size() > 32)
+        if (!Base::IsFinite(positionX) || !Base::IsFinite(positionY) || resources.empty() || resources.size() > 32)
             throw ContentError("Invalid neighborhood animation layer");
         const int ox = static_cast<int>(std::round(positionX)), oy = static_cast<int>(std::round(positionY));
         Animation animation{{positionX, positionY}, {}};
@@ -641,7 +642,7 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
             throw ContentError("Invalid neighborhood manifest");
         seen.push_back(entry.House);
         if (entry.House == 99) continue;
-        if (entry.House < 0 || entry.House > 100 || !std::isfinite(entry.X) || !std::isfinite(entry.Y) ||
+        if (entry.House < 0 || entry.House > 100 || !Base::IsFinite(entry.X) || !Base::IsFinite(entry.Y) ||
             entry.ClosedImageWidth <= 0 || entry.ClosedImageHeight <= 0 || entry.OpenImageWidth <= 0 ||
             entry.OpenImageHeight <= 0 || entry.ClosedImageWidth > 2048 || entry.ClosedImageHeight > 2048 ||
             entry.OpenImageWidth > 2048 || entry.OpenImageHeight > 2048)

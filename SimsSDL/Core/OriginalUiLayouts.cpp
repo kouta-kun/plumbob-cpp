@@ -1,4 +1,5 @@
 // OriginalUiLayouts.cs
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/Core/OriginalUiLayouts.hpp"
 
 #include <algorithm>
@@ -200,7 +201,7 @@ CGRect OriginalUniversalControl::Rect(CGSize canvas, std::optional<CGSize> helpB
 
 const OriginalUniversalControl* OriginalUniversalControl::Hit(CGPoint point, CGSize canvas, double scale,
                                                               std::optional<CGSize> helpButtonSize) {
-    if (!std::isfinite(scale) || scale <= 0) return nullptr;
+    if (!Base::IsFinite(scale) || scale <= 0) return nullptr;
     const CGPoint local{point.X / scale, point.Y / scale};
     const CGSize scaledCanvas{canvas.Width / scale, canvas.Height / scale};
     for (auto control = All.rbegin(); control != All.rend(); ++control)
@@ -225,7 +226,7 @@ CGPoint PluginCategoryPosition(int index) {
 }
 
 int Columns(CGSize canvas, int pluginViewCount) {
-    if (!std::isfinite(canvas.Width)) return 1;
+    if (!Base::IsFinite(canvas.Width)) return 1;
     const double reserved = 435.0 + ExtraLeftWidth(pluginViewCount);
     return std::max(1, static_cast<int>(std::min(32.0, std::max(0.0, canvas.Width - reserved) / 45.0)));
 }
@@ -238,7 +239,7 @@ double GridStartX(CGSize canvas, int pluginViewCount, int& cols) {
     cols = Columns(canvas, pluginViewCount);
     const double extra = ExtraLeftWidth(pluginViewCount);
     const double baseStartX = 415.0 + extra;
-    if (!std::isfinite(canvas.Width)) return baseStartX;
+    if (!Base::IsFinite(canvas.Width)) return baseStartX;
     const double reserved = 435.0 + extra;
     const double slack = std::max(0.0, canvas.Width - reserved - cols * 45.0);
     return baseStartX + std::floor(slack * 0.5);
@@ -267,7 +268,7 @@ namespace OriginalBuildLayout {
 int HistoryFrameIndex(bool enabled) { return enabled ? 0 : 3; }
 
 int Columns(CGSize canvas) {
-    if (!std::isfinite(canvas.Width)) return 1;
+    if (!Base::IsFinite(canvas.Width)) return 1;
     return std::max(1, std::min(32, static_cast<int>(std::max(0.0, canvas.Width - 617.0) / 45.0)));
 }
 
@@ -285,7 +286,7 @@ namespace {
 
 double GridStartX(CGSize canvas, int& cols) {
     cols = Columns(canvas);
-    if (!std::isfinite(canvas.Width)) return 597.0;
+    if (!Base::IsFinite(canvas.Width)) return 597.0;
     const double slack = std::max(0.0, canvas.Width - 617.0 - cols * 45.0);
     return 597.0 + std::floor(slack * 0.5);
 }

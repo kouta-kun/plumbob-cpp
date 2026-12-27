@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/GetDistanceToPrimitive.hpp"
 
 #include <cmath>
@@ -35,7 +36,7 @@ double GetDistanceToPrimitive::DistanceBetween(XObject* self, XObject* other) {
 }
 
 std::int16_t GetDistanceToPrimitive::Ftol16(double value) {
-    return std::isnan(value) || value >= 9223372036854775808.0 || value < -9223372036854775808.0
+    return Base::IsNaN(value) || value >= 9223372036854775808.0 || value < -9223372036854775808.0
                ? static_cast<std::int16_t>(0)
                : static_cast<std::int16_t>(static_cast<std::int64_t>(value));
 }

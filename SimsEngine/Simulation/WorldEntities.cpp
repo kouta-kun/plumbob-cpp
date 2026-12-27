@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/WorldEntities.hpp"
 
 #include <algorithm>
@@ -340,7 +341,7 @@ std::shared_ptr<AvatarAnimationPlayback> AvatarAnimationPlayback::RestoreState(
     const int soundCount = state.SoundEvents ? static_cast<int>(state.SoundEvents->size()) : 0;
     if (state.FrameCount < 0 || state.StandardOffset.size() != 3 || badSample || state.NextEventIndex < -1 ||
         state.NextEventIndex > static_cast<int>(state.Events.size()) || state.NextSoundEventIndex < -1 ||
-        state.NextSoundEventIndex > soundCount || (state.PracticeScale && !std::isfinite(*state.PracticeScale)) ||
+        state.NextSoundEventIndex > soundCount || (state.PracticeScale && !Base::IsFinite(*state.PracticeScale)) ||
         (state.PracticeWeightFadeActive &&
          (!state.PracticeWeightFadeStartMils || !state.PracticeWeightFadeEndMils || !state.PracticeWeightFadeStart ||
           !state.PracticeWeightFadeTarget)))

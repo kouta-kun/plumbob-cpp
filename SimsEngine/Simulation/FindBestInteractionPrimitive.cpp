@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/FindBestInteractionPrimitive.hpp"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ namespace {
 
 // unchecked((int)float), which .NET saturates and turns NaN into 0.
 int ToInt32(float value) {
-    if (std::isnan(value)) return 0;
+    if (Base::IsNaN(value)) return 0;
     if (value >= 2147483648.0f) return INT_MAX;
     if (value <= -2147483648.0f) return INT_MIN;
     return static_cast<int>(value);
@@ -392,7 +393,7 @@ PrimitiveResult FindBestInteractionPrimitive::Execute(const TreeContext& context
                     } else {
                         const float scale = vanillaScore + 1.0f;
                         // Math.Max returns NaN for a NaN argument.
-                        score = (probed / probeInput) * (std::isnan(scale) ? scale : std::max(0.01f, scale)) - 1.0f;
+                        score = (probed / probeInput) * (Base::IsNaN(scale) ? scale : std::max(0.01f, scale)) - 1.0f;
                     }
                 }
             }

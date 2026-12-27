@@ -1,4 +1,5 @@
 // AvatarSceneGeometry.cs, slice 1: construction, resource lookup, textures, the plumbob, skates and hand props.
+#include "Base/FloatClass.hpp"
 #include "Base/GsImage.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
 
@@ -639,9 +640,9 @@ Matrix4x4 AvatarSceneGeometry::SourceFrameMatrix(const std::optional<SkateFrame>
     const auto invalid = [] { return Base::InvalidDataException("Source skate attachment frame has invalid CRES transform data"); };
     if (!frame || !frame->Translation || !frame->Rotation || frame->Translation->size() != 3 || frame->Rotation->size() != 4) throw invalid();
     for (const float value : *frame->Translation)
-        if (!std::isfinite(value)) throw invalid();
+        if (!Base::IsFinite(value)) throw invalid();
     for (const float value : *frame->Rotation)
-        if (!std::isfinite(value)) throw invalid();
+        if (!Base::IsFinite(value)) throw invalid();
     const auto& r = *frame->Rotation;
     const Quaternion rotation{r[0], r[1], r[2], r[3]};
     if (Base::LengthSquared(rotation) < 0.99f || Base::LengthSquared(rotation) > 1.01f)
@@ -760,7 +761,7 @@ const std::unordered_map<std::uint32_t, AvatarSceneGeometry::HandPropBinding>& A
     if (schema != 1 || props == nullptr) throw Base::InvalidDataException("Hand prop attachment metadata has an unsupported schema");
 
     const auto parseMatrix = [](const std::optional<std::vector<float>>& values, const std::string& key, const char* label) {
-        if (!values || values->size() != 12 || !std::ranges::all_of(*values, [](float v) { return std::isfinite(v); }))
+        if (!values || values->size() != 12 || !std::ranges::all_of(*values, [](float v) { return Base::IsFinite(v); }))
             throw Base::InvalidDataException("Hand prop " + key + " has invalid " + label + " transform");
         const auto& v = *values;
         Matrix4x4 m;
@@ -894,7 +895,7 @@ AvatarSceneGeometry::SkateMesh AvatarSceneGeometry::ParseSkateObj(const std::str
             const auto fail = [&] { return Base::InvalidDataException("Skate OBJ " + stem + ".obj line " + std::to_string(lineNumber) + " has an invalid coordinate"); };
             if (index >= fields.size()) throw fail();
             const auto value = Base::TryParseSingle(fields[index]);
-            if (!value || !std::isfinite(*value) || std::fabs(*value) > 1000) throw fail();
+            if (!value || !Base::IsFinite(*value) || std::fabs(*value) > 1000) throw fail();
             return *value;
         };
         if (fields[0] == "v") {

@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
 
 #include <algorithm>
@@ -342,8 +343,8 @@ void SimulationWorld::TickAnchorRootPinning(XPerson* person) {
         return;
     }
     if (!person->AnimatorAnchorBone || person->AnimatorAnchorBone->empty() || !person->AnimatorRootX ||
-        !person->AnimatorRootY || !std::isfinite(*person->AnimatorRootX) ||
-        !std::isfinite(*person->AnimatorRootY)) {
+        !person->AnimatorRootY || !Base::IsFinite(*person->AnimatorRootX) ||
+        !Base::IsFinite(*person->AnimatorRootY)) {
         person->AnimatorAnchorInitialized = false;
         return;
     }
@@ -357,7 +358,7 @@ void SimulationWorld::TickAnchorRootPinning(XPerson* person) {
     const float rootDirection = AvatarDirection::RootDirection(
         person->AnimatorRootDirection, (*person)[ObjectData::Direction], person->AnimatorDisplacementDirection);
     const float angle = AvatarDirection::LotFacingAngle(rootDirection);
-    const float bodyScale = std::isfinite(person->AnimatorBodyScale) && person->AnimatorBodyScale > 0.0f
+    const float bodyScale = Base::IsFinite(person->AnimatorBodyScale) && person->AnimatorBodyScale > 0.0f
                                 ? person->AnimatorBodyScale
                                 : 1.0f;
     // Vector3.Transform((0, 0, bz), Matrix4x4.CreateRotationY(angle)) * bodyScale + (ry, 0, rx) / scale
@@ -551,7 +552,7 @@ bool SimulationWorld::UpdateAnimatorRootDirection(SimulationWorld& world, XPerso
 
     const float rootX = person->AnimatorRootX.value_or(route.MotionX);
     const float rootY = person->AnimatorRootY.value_or(route.MotionY);
-    if (!std::isfinite(rootX) || !std::isfinite(rootY)) return false;
+    if (!Base::IsFinite(rootX) || !Base::IsFinite(rootY)) return false;
     const auto lookahead = RouteExecutor::ResolveRouteLookahead(world, person, route, rootX, rootY);
     if (lookahead.AdvancedCursor) {
         route = lookahead.Route;
@@ -611,7 +612,7 @@ void SimulationWorld::ApplyAnimatorRouteEntryGate(XPerson* person, bool routeHea
         return;
     const auto targetX = static_cast<float>(route.MotionTargetX);
     const auto targetY = static_cast<float>(route.MotionTargetY);
-    const float remainingDistance = std::isfinite(rootX) && std::isfinite(rootY)
+    const float remainingDistance = Base::IsFinite(rootX) && Base::IsFinite(rootY)
                                         ? std::sqrt(Squared(targetX - rootX) + Squared(targetY - rootY))
                                         : 0.0f;
     const bool finalSegment = !route.MotionPath || route.MotionPath->size() <= 1 || route.MotionTargetIsDestination;
@@ -647,8 +648,8 @@ void SimulationWorld::ApplyAnimatorRouteEntryGate(XPerson* person, bool routeHea
             if (route.MotionAnimationIndex < 0 && HasRootMotion(startClip)) {
                 person->AnimatorGaitEntryState = 0;
                 person->AnimatorPoolTransitionState = 0;
-                const float originX = std::isfinite(rootX) ? rootX : static_cast<float>(person->Position.X);
-                const float originY = std::isfinite(rootY) ? rootY : static_cast<float>(person->Position.Y);
+                const float originX = Base::IsFinite(rootX) ? rootX : static_cast<float>(person->Position.X);
+                const float originY = Base::IsFinite(rootY) ? rootY : static_cast<float>(person->Position.Y);
                 route.MotionAnimationIndex = startSkill;
                 route.MotionFrame = 0.0f;
                 route.MotionPracticeFrame = 0.0f;
@@ -720,7 +721,7 @@ void SimulationWorld::TickRouteLocomotionFade(XPerson* person) {
         const float expiryRootX = person->AnimatorRootX.value_or(route.MotionX);
         const float expiryRootY = person->AnimatorRootY.value_or(route.MotionY);
         const float distanceToTarget =
-            std::isfinite(expiryRootX) && std::isfinite(expiryRootY)
+            Base::IsFinite(expiryRootX) && Base::IsFinite(expiryRootY)
                 ? std::sqrt(Squared(targetX - expiryRootX) + Squared(targetY - expiryRootY))
                 : std::numeric_limits<float>::infinity();
         if ((*person)[ObjectData::WalkStyle] != 1 && distanceToTarget < 2.0f &&
@@ -758,7 +759,7 @@ void SimulationWorld::TickRouteLocomotionFade(XPerson* person) {
 
     const float rootX = person->AnimatorRootX.value_or(route.MotionX);
     const float rootY = person->AnimatorRootY.value_or(route.MotionY);
-    if (!std::isfinite(rootX) || !std::isfinite(rootY)) return;
+    if (!Base::IsFinite(rootX) || !Base::IsFinite(rootY)) return;
     const float distance = std::sqrt(Squared(targetX - rootX) + Squared(targetY - rootY));
 
     std::optional<Character::LocomotionFadeResult> fade;
@@ -811,7 +812,7 @@ void SimulationWorld::TickRouteFollowTransition(XPerson* person) {
         return;
     }
     if (route.MotionAnimationIndex != -1) return;
-    if (!std::isfinite(rootX) || !std::isfinite(rootY) || std::fabs(rootX - route.MotionX) > 0.000001f ||
+    if (!Base::IsFinite(rootX) || !Base::IsFinite(rootY) || std::fabs(rootX - route.MotionX) > 0.000001f ||
         std::fabs(rootY - route.MotionY) > 0.000001f)
         return;
 

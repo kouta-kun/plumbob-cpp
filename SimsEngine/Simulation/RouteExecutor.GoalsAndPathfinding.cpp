@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/RouteExecutor.hpp"
 #include "Base/Shortage.hpp"
 
@@ -1633,7 +1634,7 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
                                                                     startRoom, endRoom, visitedCount,
                                                                     rejectedPlacements, rejectedEdges, visitedRooms});
     }
-    if (!std::isfinite(pathCost)) return false;
+    if (!Base::IsFinite(pathCost)) return false;
 
     const auto toWaypoint = [](TilePoint point, const PartitionCell& cell) {
         return RouteWaypoint{

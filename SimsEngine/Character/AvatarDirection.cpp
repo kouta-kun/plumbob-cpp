@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Character/AvatarDirection.hpp"
 
 #include <algorithm>
@@ -17,8 +18,8 @@ float AvatarDirection::Angle(std::int16_t direction) { return Angle(static_cast<
 
 float AvatarDirection::RootDirection(std::optional<float> animatorDirection, std::int16_t objectDirection,
                                      float displacementDirection, std::optional<float> inheritedRootDirection) {
-    if (inheritedRootDirection && std::isfinite(*inheritedRootDirection)) return *inheritedRootDirection;
-    const float direction = animatorDirection && std::isfinite(*animatorDirection)
+    if (inheritedRootDirection && Base::IsFinite(*inheritedRootDirection)) return *inheritedRootDirection;
+    const float direction = animatorDirection && Base::IsFinite(*animatorDirection)
                                 ? *animatorDirection
                                 : static_cast<float>(objectDirection);
     return direction + displacementDirection;
@@ -51,7 +52,7 @@ float AvatarDirection::Toward(float deltaX, float deltaY) {
 }
 
 std::int16_t AvatarDirection::ToObjectDirection(float direction) {
-    if (!std::isfinite(direction)) return 0;
+    if (!Base::IsFinite(direction)) return 0;
     const int value = World::LotSupport::ToInt32(std::floor(direction + 0.5f));
     return static_cast<std::int16_t>((value % 8 + 8) % 8);
 }

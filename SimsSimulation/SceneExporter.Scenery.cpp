@@ -4,6 +4,7 @@
 #include <mutex>
 #include <unordered_set>
 
+#include "Base/FloatClass.hpp"
 #include "Base/Sort.hpp"
 #include "Base/Text.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
@@ -229,7 +230,7 @@ SceneExporter::SceneryPrototypes SceneExporter::BuildSceneryPrototypes(
         Base::DotNetSort(std::span<SubTile>(subTiles), [&](const SubTile& a, const SubTile& b) {
             const float x = camera.DepthOrder(a.Rx, a.Ry);
             const float y = camera.DepthOrder(b.Rx, b.Ry);
-            return x < y ? -1 : (x > y ? 1 : (x == y ? 0 : (std::isnan(x) ? (std::isnan(y) ? 0 : -1) : 1)));
+            return x < y ? -1 : (x > y ? 1 : (x == y ? 0 : (Base::IsNaN(x) ? (Base::IsNaN(y) ? 0 : -1) : 1)));
         });
 
         const std::int16_t forcedGraphic =

@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/Variables.hpp"
 
 #include <cmath>
@@ -15,7 +16,7 @@ namespace SimsEngine::Simulation {
 XObject* TreeContext::StackObject() const { return World->ObjectByStackObject(Me, Frame->StackObject); }
 
 std::int16_t Variable::Truncate(double value) {
-    if (std::isnan(value) || value >= 2147483648.0 || value < -2147483648.0) return 0;
+    if (Base::IsNaN(value) || value >= 2147483648.0 || value < -2147483648.0) return 0;
     return static_cast<std::int16_t>(static_cast<std::int32_t>(value));
 }
 

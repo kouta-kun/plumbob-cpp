@@ -1,4 +1,5 @@
 // GameplayPanel.cs
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/Core/GameplayPanel.hpp"
 
 #include <algorithm>
@@ -438,7 +439,7 @@ CGRect FamilyFriendsButton(CGRect funds, double fontHeight, double captionWidth)
 }
 
 PanelGrid::PanelGrid(double width) {
-    Width = std::isfinite(width) ? std::max(800.0, std::min(16384.0, std::floor(width))) : 800.0;
+    Width = Base::IsFinite(width) ? std::max(800.0, std::min(16384.0, std::floor(width))) : 800.0;
     RelationshipCapacity = std::max(1, static_cast<int>((Width - 566.0) / 45.0));
     InterestColumns = std::max(1, static_cast<int>((Width - 544.0) / 128.0));
 }

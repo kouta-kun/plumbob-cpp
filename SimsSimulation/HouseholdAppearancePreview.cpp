@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSimulation/HouseholdAppearancePreview.hpp"
 
 #include <algorithm>
@@ -186,10 +187,10 @@ Json HouseholdAppearancePreview::Write(const std::string& session, const std::ve
     float minX = 0, maxX = 0, minY = 0, maxY = 0;
     bool any = false;
     const auto min = [](float& current, float value) {
-        if (value < current || std::isnan(value)) current = value;
+        if (value < current || Base::IsNaN(value)) current = value;
     };
     const auto max = [](float& current, float value) {
-        if (value > current || std::isnan(current)) current = value;
+        if (value > current || Base::IsNaN(current)) current = value;
     };
     for (const auto& part : parts) {
         for (const auto& vertex : *part.Vertices) {
@@ -208,7 +209,7 @@ Json HouseholdAppearancePreview::Write(const std::string& session, const std::ve
     if (!any) throw Base::InvalidOperationException("Sequence contains no elements");
     const float rangeX = maxX - minX;
     const float rangeY = maxY - minY;
-    if (!std::isfinite(rangeX) || !std::isfinite(rangeY) || rangeX <= 0 || rangeY <= 0)
+    if (!Base::IsFinite(rangeX) || !Base::IsFinite(rangeY) || rangeX <= 0 || rangeY <= 0)
         throw Base::InvalidDataException("The selected Sim appearance has invalid preview bounds");
     const float maxHeight = child ? 0.72f : 0.94f;
     const float scale = std::min(0.88f / rangeX, maxHeight / rangeY);
@@ -222,7 +223,7 @@ Json HouseholdAppearancePreview::Write(const std::string& session, const std::ve
             if (vCoord > maxV) maxV = vCoord;
         }
     }
-    const float centerV = std::isfinite(minV) && std::isfinite(maxV) ? 0.5f * (minV + maxV) : 0.f;
+    const float centerV = Base::IsFinite(minV) && Base::IsFinite(maxV) ? 0.5f * (minV + maxV) : 0.f;
 
     Direct preview;
     preview.PreviewScale = scale;

@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
 
 #include <algorithm>
@@ -29,7 +30,7 @@ namespace {
 
 // (int)float on .NET 9: saturates, and NaN becomes 0.
 int ToInt32(float value) {
-    if (std::isnan(value)) return 0;
+    if (Base::IsNaN(value)) return 0;
     if (value >= 2147483648.0f) return std::numeric_limits<int>::max();
     if (value <= -2147483648.0f) return std::numeric_limits<int>::min();
     return static_cast<int>(value);

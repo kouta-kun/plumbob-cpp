@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "Base/GsImage.hpp"
 #include "SimsSimulation/SimPortrait.hpp"
 
@@ -413,7 +414,7 @@ SimsEngine::Formats::IffFile SimPortrait::WithPortraits(SimsEngine::Formats::Iff
 }
 
 Base::Bytes SimPortrait::PieHeadPreview(const Meshes& meshes, float yaw, float pitch, int resolutionScale) {
-    if (!std::isfinite(yaw) || !std::isfinite(pitch) || std::fabs(yaw) > 60 || std::fabs(pitch) > 75)
+    if (!Base::IsFinite(yaw) || !Base::IsFinite(pitch) || std::fabs(yaw) > 60 || std::fabs(pitch) > 75)
         throw Base::ArgumentException("Invalid pie head orientation");
     const int clampedScale = std::clamp(resolutionScale, 1, 2);
     const int outW = PieHeadWidth * clampedScale;

@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/RouteExecutor.hpp"
 
 #include <algorithm>
@@ -37,14 +38,14 @@ std::string CostText(float value) {
 
 bool RouteExecutor::TryBeginRouteTurnRoot(SimulationWorld& world, XPerson* person) {
     if (person->AnimatorControlState != 3 || !person->NativeRoute || person->NativeRoute->MotionTargetX == INT_MIN ||
-        person->NativeRoute->MotionTargetY == INT_MIN || !std::isfinite(person->AnimatorWalkingScale) ||
+        person->NativeRoute->MotionTargetY == INT_MIN || !Base::IsFinite(person->AnimatorWalkingScale) ||
         person->AnimatorWalkingScale <= 0.0f)
         return false;
     RouteState route = *person->NativeRoute;
 
     float rootX = person->AnimatorRootX.value_or(route.MotionX);
     float rootY = person->AnimatorRootY.value_or(route.MotionY);
-    if (!std::isfinite(rootX) || !std::isfinite(rootY)) return false;
+    if (!Base::IsFinite(rootX) || !Base::IsFinite(rootY)) return false;
     if (route.TransitionTargetX && route.TransitionTargetY) {
         const float transitionX = *route.TransitionTargetX;
         const float transitionY = *route.TransitionTargetY;
@@ -395,7 +396,7 @@ void RouteExecutor::TickRouteRootMovement(SimulationWorld& world, XPerson* perso
     if (route.TransitionTargetX || route.AnimatorFollowState == -1 || route.AnimatorFollowState == 2) return;
     const float rootX = person->AnimatorRootX.value_or(route.MotionX);
     const float rootY = person->AnimatorRootY.value_or(route.MotionY);
-    if (!std::isfinite(rootX) || !std::isfinite(rootY)) return;
+    if (!Base::IsFinite(rootX) || !Base::IsFinite(rootY)) return;
     const auto clip = ResolveWalkAnimation(world, person, route.MotionAnimationIndex);
     if (!clip || clip->DurationMilliseconds <= 0.0f || person->AnimatorWalkingScale <= 0.0f) return;
 
@@ -739,8 +740,8 @@ void RouteExecutor::CompleteEndFollow(SimulationWorld& world, XPerson* person, c
     if (!route.LookTowardsFollow && !route.AwaitingBeginFollow && world.PlaySoundEvent)
         world.PlaySoundEvent("end_route", person->Id, false, false);
     person->AnimatorControlState = 3;
-    const float rootX = std::isfinite(route.MotionX) ? route.MotionX : static_cast<float>(person->Position.X);
-    const float rootY = std::isfinite(route.MotionY) ? route.MotionY : static_cast<float>(person->Position.Y);
+    const float rootX = Base::IsFinite(route.MotionX) ? route.MotionX : static_cast<float>(person->Position.X);
+    const float rootY = Base::IsFinite(route.MotionY) ? route.MotionY : static_cast<float>(person->Position.Y);
     const float rootDir =
         person->AnimatorRootDirection.value_or(static_cast<float>((*person)[ObjectData::Direction]));
     const std::int16_t discreteDirection = QuantizeRootDirection(rootDir);
@@ -794,8 +795,8 @@ bool RouteExecutor::StartPortalFunction(SimulationWorld& world, XPerson* person,
         // Halt route locomotion so portal animations do not stall on active gait or turn states.
         if (person->AnimationPlayback && person->AnimationPlayback->RouteDriven) world.StopCurrentAnimation(person);
         person->AnimatorControlState = 3;
-        const float rootX = std::isfinite(route.MotionX) ? route.MotionX : static_cast<float>(person->Position.X);
-        const float rootY = std::isfinite(route.MotionY) ? route.MotionY : static_cast<float>(person->Position.Y);
+        const float rootX = Base::IsFinite(route.MotionX) ? route.MotionX : static_cast<float>(person->Position.X);
+        const float rootY = Base::IsFinite(route.MotionY) ? route.MotionY : static_cast<float>(person->Position.Y);
         const std::int16_t discreteDirection = QuantizeRootDirection(
             person->AnimatorRootDirection.value_or(static_cast<float>((*person)[ObjectData::Direction])));
         (*person)[ObjectData::Direction] = discreteDirection;

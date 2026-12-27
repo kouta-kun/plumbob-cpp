@@ -9,6 +9,7 @@
 #include <map>
 #include <sstream>
 
+#include "Base/FloatClass.hpp"
 #include "Base/GsImage.hpp"
 #include "SimsSimulation/ArtPictures.hpp"
 #include "Base/PaletteImage.hpp"
@@ -2891,9 +2892,9 @@ SceneExporter::BuildResult SceneExporter::Build(
             const float rawSlotX = std::bit_cast<float>(static_cast<std::int32_t>(slot->ReadWord(0x00)));
             const float rawSlotY = std::bit_cast<float>(static_cast<std::int32_t>(slot->ReadWord(0x04)));
             const float rawSlotZ = std::bit_cast<float>(static_cast<std::int32_t>(slot->ReadWord(0x08)));
-            const float slotX = std::isfinite(rawSlotX) ? rawSlotX : 0.f;
-            const float slotY = std::isfinite(rawSlotY) ? rawSlotY : 0.f;
-            const float slotZ = std::isfinite(rawSlotZ) ? rawSlotZ : 0.f;
+            const float slotX = Base::IsFinite(rawSlotX) ? rawSlotX : 0.f;
+            const float slotY = Base::IsFinite(rawSlotY) ? rawSlotY : 0.f;
+            const float slotZ = Base::IsFinite(rawSlotZ) ? rawSlotZ : 0.f;
             const auto [rotSlotX, rotSlotY] =
                 attachmentAnchor ? std::pair<float, float>{slotX, slotY} : RotateCardinalOffset(owner[ObjectData::Direction], slotX, slotY);
             const auto slotPoint = rotSlotX == 0.f && rotSlotY == 0.f ? point : camera.Project(tileX + rotSlotX / 16.f, tileY + rotSlotY / 16.f, altitude * 40.f);
@@ -4255,7 +4256,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             }
             // Array.Sort of (float, int) tuples: float.CompareTo puts NaN first, then the index breaks ties.
             std::sort(order.begin(), order.end(), [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
-                const bool aNaN = std::isnan(a.first), bNaN = std::isnan(b.first);
+                const bool aNaN = Base::IsNaN(a.first), bNaN = Base::IsNaN(b.first);
                 if (aNaN != bNaN) return aNaN;
                 if (!aNaN && a.first != b.first) return a.first < b.first;
                 return a.second < b.second;
@@ -4811,8 +4812,8 @@ SceneExporter::BuildResult SceneExporter::Build(
 
                     const float roofVal = roofTop[gridRow + static_cast<std::size_t>(qx)];
                     const float altitude = (ElevationAt(heights, baseHeight, worldX, worldY) +
-                                            std::max(Lift(worldX, worldY), std::isfinite(roofVal) ? roofLift[gridRow + static_cast<std::size_t>(qx)] : 0.f)) / 40.f;
-                    float topAboveBase = std::isfinite(roofVal) ? roofVal - altitude : -1.f;
+                                            std::max(Lift(worldX, worldY), Base::IsFinite(roofVal) ? roofLift[gridRow + static_cast<std::size_t>(qx)] : 0.f)) / 40.f;
+                    float topAboveBase = Base::IsFinite(roofVal) ? roofVal - altitude : -1.f;
                     std::uint16_t slabMask16 = 0;
                     if (hasCeil1) slabMask16 |= 1;
                     bool hasAnyUpperStory = anyUpperRoof;

@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/Core/ScenePicking.hpp"
 
 #include <algorithm>
@@ -296,7 +297,7 @@ std::optional<GroundTile> PickGroundTile(const LotScene& scene, Base::Vector2 po
         const auto &va = (*vertices)[a], &vb = (*vertices)[b], &vc = (*vertices)[c];
         const float abx = vb.X - va.X, aby = vb.Y - va.Y, acx = vc.X - va.X, acy = vc.Y - va.Y;
         const float determinant = abx * acy - aby * acx;
-        if (!std::isfinite(determinant) || std::abs(determinant) <= 0.000001f) return false;
+        if (!Base::IsFinite(determinant) || std::abs(determinant) <= 0.000001f) return false;
         const float u = ((p.X - va.X) * acy - (p.Y - va.Y) * acx) / determinant;
         const float v = (abx * (p.Y - va.Y) - aby * (p.X - va.X)) / determinant;
         return u >= -0.00001f && v >= -0.00001f && u + v <= 1.00001f;

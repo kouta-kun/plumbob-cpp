@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
 #include "SimsSimulation/SimulationServer.hpp"
@@ -1195,7 +1196,7 @@ std::optional<int> SimulationServer::HouseSquareFeet() {
 }
 
 std::optional<int> SimulationServer::HouseYardScore() {
-    if (world == nullptr || !world->RoomManagerRecordsLoaded || !std::isfinite(world->HouseYardScoreMultiplier) ||
+    if (world == nullptr || !world->RoomManagerRecordsLoaded || !Base::IsFinite(world->HouseYardScoreMultiplier) ||
         world->LotRoomMaps.Count() == 0)
         return std::nullopt;
     for (const auto& [level, map] : world->LotRoomMaps)
@@ -1206,7 +1207,7 @@ std::optional<int> SimulationServer::HouseYardScore() {
     for (const auto& [id, room] : world->PersonRoomMotiveEntries)
         if (room.IsOutside) sum += room.InteriorValue;
     const float score = sum * world->HouseYardScoreMultiplier;
-    if (!std::isfinite(score)) return std::nullopt;
+    if (!Base::IsFinite(score)) return std::nullopt;
     return static_cast<int>(std::nearbyint(std::clamp(score, 0.0f, 100.0f)));
 }
 

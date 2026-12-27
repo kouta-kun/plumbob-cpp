@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSimulation/NeighborhoodExport.hpp"
 
 #include <algorithm>
@@ -204,7 +205,7 @@ HouseRoomStats ReadHouseRoomStats(const IffFile& lot, SimulationWorld& world, Gl
             if (room.IsOutside) total += room.InteriorValue;
         sum = static_cast<float>(total);
         const float rawYard = sum * world.HouseYardScoreMultiplier;
-        if (std::isfinite(rawYard)) stats.YardRating = static_cast<int>(std::clamp(rawYard, 0.0f, 100.0f));
+        if (Base::IsFinite(rawYard)) stats.YardRating = static_cast<int>(std::clamp(rawYard, 0.0f, 100.0f));
     }
 
     int upkeepCount = 0, upkeepPenalty = 0;

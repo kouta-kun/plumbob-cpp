@@ -28,6 +28,8 @@ constexpr int __countl_zero<unsigned __int128>(unsigned __int128 value) noexcept
 #include <system_error>
 #include <unistd.h>
 
+#include "Base/FloatClass.hpp"
+
 namespace std {
 
 namespace ps2compat {
@@ -41,7 +43,7 @@ from_chars_result Parse(const char* first, const char* last, T& value) {
     const double parsed = std::strtod(text.c_str(), &end);
     if (end == text.c_str()) return {first, errc::invalid_argument};
     const char* stop = first + (end - text.c_str());
-    if (errno == ERANGE || (std::isfinite(parsed) && !std::isfinite(static_cast<T>(parsed)))) return {stop, errc::result_out_of_range};
+    if (errno == ERANGE || (Base::IsFinite(parsed) && !Base::IsFinite(static_cast<T>(parsed)))) return {stop, errc::result_out_of_range};
     value = static_cast<T>(parsed);
     return {stop, errc()};
 }

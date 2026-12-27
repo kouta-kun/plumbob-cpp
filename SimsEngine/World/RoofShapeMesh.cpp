@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/World/RoofShapeMesh.hpp"
 
 #include <algorithm>
@@ -68,7 +69,7 @@ RoofShapeGeometry RoofShapeMesh::BuildCore(const DrawnRoof& roof, float pitch, f
         return RoofShapeGeometry{std::move(hipSurface), std::move(hipWalls), std::move(hipTrim)};
     }
     pitch = roof.Pitch.value_or(pitch);
-    if (!std::isfinite(pitch) || pitch < 0 || pitch > LotRoof::MaxPitch)
+    if (!Base::IsFinite(pitch) || pitch < 0 || pitch > LotRoof::MaxPitch)
         throw Base::ArgumentOutOfRangeException("pitch");
     bool swap;
     switch (roof.Shape) {

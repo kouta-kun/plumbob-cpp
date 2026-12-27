@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/Core/BuildBrushes.hpp"
 
 #include <algorithm>
@@ -43,7 +44,7 @@ std::optional<GroundTile> GroundTilePicker::Tile(Vector2 point) const {
 }
 
 std::optional<FloorTileHit> GroundTilePicker::Hit(Vector2 point) const {
-    if (!std::isfinite(point.X) || !std::isfinite(point.Y)) return std::nullopt;
+    if (!Base::IsFinite(point.X) || !Base::IsFinite(point.Y)) return std::nullopt;
 
     const LotCamera camera = scene_->Camera();
     const int tiles = static_cast<int>(vertices_->size()) / 6;
@@ -110,7 +111,7 @@ std::optional<Vector2> GroundTilePicker::Coordinates(const TerrainVertex& a, con
     const Vector2 ac{c.X - a.X, c.Y - a.Y};
     const Vector2 ap = p - Vector2{a.X, a.Y};
     const float determinant = ab.X * ac.Y - ab.Y * ac.X;
-    if (!std::isfinite(determinant) || std::fabs(determinant) <= 0.000001f) return std::nullopt;
+    if (!Base::IsFinite(determinant) || std::fabs(determinant) <= 0.000001f) return std::nullopt;
 
     const float u = (ap.X * ac.Y - ap.Y * ac.X) / determinant;
     const float v = (ab.X * ap.Y - ab.Y * ap.X) / determinant;

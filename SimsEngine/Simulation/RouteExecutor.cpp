@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/RouteExecutor.hpp"
 
 #include <algorithm>
@@ -732,8 +733,8 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
     }
     const int targetX = hasPendingMotionTarget ? route.MotionTargetX : next.X;
     const int targetY = hasPendingMotionTarget ? route.MotionTargetY : next.Y;
-    const float motionX = std::isnan(route.MotionX) ? static_cast<float>(person->Position.X) : route.MotionX;
-    const float motionY = std::isnan(route.MotionY) ? static_cast<float>(person->Position.Y) : route.MotionY;
+    const float motionX = Base::IsNaN(route.MotionX) ? static_cast<float>(person->Position.X) : route.MotionX;
+    const float motionY = Base::IsNaN(route.MotionY) ? static_cast<float>(person->Position.Y) : route.MotionY;
     const std::int16_t desiredDirection =
         DirectionToWaypoint(TilePoint{person->Position.X, person->Position.Y}, TilePoint{targetX, targetY});
     const std::int16_t previousMotionDirection = route.MotionDirection;
@@ -1079,10 +1080,10 @@ void RouteExecutor::ShowWalkSkill(SimulationWorld& world, XPerson* person,
     float scale = 0;
     const bool turning = person->AnimatorControlState == 4 || person->AnimatorControlState == 5;
     if (turning && person->NativeRoute && person->NativeRoute->TurnRootPracticeScale &&
-        std::isfinite(*person->NativeRoute->TurnRootPracticeScale) && *person->NativeRoute->TurnRootPracticeScale > 0.0f)
+        Base::IsFinite(*person->NativeRoute->TurnRootPracticeScale) && *person->NativeRoute->TurnRootPracticeScale > 0.0f)
         scale = *person->NativeRoute->TurnRootPracticeScale;
     else
-        scale = std::isfinite(person->AnimatorWalkingScale) && person->AnimatorWalkingScale > 0.0f
+        scale = Base::IsFinite(person->AnimatorWalkingScale) && person->AnimatorWalkingScale > 0.0f
                     ? person->AnimatorWalkingScale
                     : 1.0f;
     playback->SetPracticeScale(playback->Backwards ? -scale : scale);
@@ -1242,7 +1243,7 @@ void RouteExecutor::TickStandingStartRootInterpolation(SimulationWorld& world, X
 
 RouteExecutor::StepOffset RouteExecutor::StandingAdjustLocalStepFtiles(const AvatarAnimationClip& clip,
                                                                        float bodyScale) {
-    const float scale = std::isfinite(bodyScale) && bodyScale > 0.0f ? bodyScale : 1.0f;
+    const float scale = Base::IsFinite(bodyScale) && bodyScale > 0.0f ? bodyScale : 1.0f;
     if (const auto samples = clip.StandardRootMotionSamples(); samples && samples->size() > 1) {
         const Base::Vector3& last = samples->back();
         const Base::Vector3& first = samples->front();

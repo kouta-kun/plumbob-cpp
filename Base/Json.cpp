@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "Base/Json.hpp"
 
 #include <algorithm>
@@ -16,7 +17,7 @@ constexpr int MaxDepth = 64;
 template <typename T>
 std::string FormatShortest(T value) {
     if (value == 0) return std::signbit(value) ? "-0" : "0";
-    if (!std::isfinite(value)) throw ArgumentException("JSON cannot represent a non-finite number");
+    if (!Base::IsFinite(value)) throw ArgumentException("JSON cannot represent a non-finite number");
     char buffer[64];
     const bool negative = value < 0;
     const auto result = std::to_chars(buffer, buffer + sizeof buffer, negative ? -value : value, std::chars_format::scientific);

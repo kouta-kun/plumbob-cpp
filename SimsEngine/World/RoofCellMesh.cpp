@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/World/RoofCellMesh.hpp"
 
 #include <cmath>
@@ -31,7 +32,7 @@ std::vector<RoofMeshVertex> RoofCellMesh::Build(const RoofGrid& grid, int row, i
 }
 
 std::vector<RoofMeshVertex> RoofCellMesh::Build(int resource, float pitch) {
-    if (!std::isfinite(pitch) || pitch < 0 || pitch > LotRoof::MaxPitch)
+    if (!Base::IsFinite(pitch) || pitch < 0 || pitch > LotRoof::MaxPitch)
         throw Base::ArgumentOutOfRangeException("pitch");
     if (resource == 255) return {};
     std::vector<RoofMeshVertex> vertices;

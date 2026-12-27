@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Formats/UtkAudio.hpp"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ namespace BinaryPrimitives = Base::BinaryPrimitives;
 namespace {
 // (int)double as .NET 9 does it: NaN is 0 and out of range saturates.
 int ToInt32(double value) {
-    if (std::isnan(value)) return 0;
+    if (Base::IsNaN(value)) return 0;
     if (value >= 2147483647.0) return std::numeric_limits<int>::max();
     if (value <= -2147483648.0) return std::numeric_limits<int>::min();
     return static_cast<int>(value);

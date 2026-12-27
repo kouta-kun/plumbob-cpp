@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSimulation/SimulationServer.hpp"
 
 #include <algorithm>
@@ -823,7 +824,7 @@ Json SimulationServer::RoofSettings(const Json& request) {
     }
     const auto finite = [](const Json& value) {
         const auto number = value.IsNumber() ? value.TrySingle() : std::nullopt;
-        if (!number || !std::isfinite(*number)) throw Base::ArgumentException("Roof pitch must be a finite number");
+        if (!number || !Base::IsFinite(*number)) throw Base::ArgumentException("Roof pitch must be a finite number");
         return *number;
     };
     if (const auto* pitchValue = request.Find("pitch")) changed |= roof.SetPitch(finite(*pitchValue));

@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsSDL/UI/OriginalBuildOverlay.hpp"
 
 #include <algorithm>
@@ -172,7 +173,7 @@ UIImage FoundationToolStrip() {
 }  // namespace
 
 int OriginalBuildOverlay::RoofColumns(CGSize canvas) {
-    if (!std::isfinite(canvas.Width)) return 1;
+    if (!Base::IsFinite(canvas.Width)) return 1;
     return std::clamp(static_cast<int>(std::max(0.0, canvas.Width - RoofShapeStartX - RoofShapeBlockWidth -
                                                          RoofPatternGap - 20.0) / 45.0),
                       1, 32);

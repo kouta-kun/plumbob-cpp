@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "Base/FloatClass.hpp"
 #include "Base/Path.hpp"
 #include "SimsEngine/Simulation/LotGeometry.hpp"
 #include "SimsEngine/Simulation/SimulationWorld.hpp"
@@ -47,7 +48,7 @@ Json OptionalInt(const std::optional<int>& value) { return value ? Json(*value) 
 Json OptionalFloat(const std::optional<float>& value) { return value ? Json(*value) : Json(); }
 
 // float.Equals: equal values, or both NaN.
-bool FloatEquals(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
+bool FloatEquals(float a, float b) { return a == b || (Base::IsNaN(a) && Base::IsNaN(b)); }
 
 }  // namespace
 

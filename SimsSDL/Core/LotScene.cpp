@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "Base/GsImage.hpp"
 #include "Base/PaletteImage.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
@@ -445,7 +446,7 @@ std::string ParentDirectory(const std::string& path) {
 
 template <class T>
 bool Finite(T value) {
-    return std::isfinite(value);
+    return Base::IsFinite(value);
 }
 
 // LotScene.FromExported: the exporter's structs straight to the client's, with no JSON between them. The exporter keeps

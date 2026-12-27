@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "Base/FloatClass.hpp"
 #include "Base/Exceptions.hpp"
 
 namespace SimsEngine::World::RoofMath {
@@ -12,7 +13,7 @@ namespace SimsEngine::World::RoofMath {
 // MathF.Min and MathF.Max: NaN wins, and -0 is less than +0.
 inline float Min(float a, float b) {
     if (a != b) {
-        if (!std::isnan(a)) return a < b ? a : b;
+        if (!Base::IsNaN(a)) return a < b ? a : b;
         return a;
     }
     return std::signbit(a) ? a : b;
@@ -20,7 +21,7 @@ inline float Min(float a, float b) {
 
 inline float Max(float a, float b) {
     if (a != b) {
-        if (!std::isnan(a)) return b < a ? a : b;
+        if (!Base::IsNaN(a)) return b < a ? a : b;
         return a;
     }
     return std::signbit(b) ? a : b;
@@ -28,7 +29,7 @@ inline float Max(float a, float b) {
 
 // (int) of a float: .NET 9 saturates, and NaN is 0.
 inline int ToInt32(float value) {
-    if (std::isnan(value)) return 0;
+    if (Base::IsNaN(value)) return 0;
     if (value >= 2147483648.0f) return std::numeric_limits<std::int32_t>::max();
     if (value <= -2147483648.0f) return std::numeric_limits<std::int32_t>::min();
     return static_cast<int>(value);
@@ -54,10 +55,10 @@ float LinqMin(const Source& source, Selector selector) {
             first = false;
         } else if (x < value) {
             value = x;
-        } else if (std::isnan(x)) {
+        } else if (Base::IsNaN(x)) {
             return x;
         }
-        if (std::isnan(value)) return value;
+        if (Base::IsNaN(value)) return value;
     }
     if (first) throw Base::InvalidOperationException("Sequence contains no elements");
     return value;
@@ -69,7 +70,7 @@ float LinqMax(const Source& source, Selector selector) {
     float value = 0;
     for (const auto& item : source) {
         const float x = selector(item);
-        if (first || std::isnan(value)) {
+        if (first || Base::IsNaN(value)) {
             value = x;
             first = false;
         } else if (x > value) {

@@ -1,3 +1,4 @@
+#include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/PersonMotiveDecay.hpp"
 
 #include <algorithm>
@@ -219,7 +220,7 @@ void PersonMotiveDecayTuning::Apply(std::vector<float>& motives, std::vector<flo
 
     const auto clampLen = std::min(motives.size(), savedValues7CC.size());
     for (std::size_t index = 0; index < motives.size(); index++) {
-        const float value = std::isfinite(motives[index]) ? motives[index] : 0.0f;
+        const float value = Base::IsFinite(motives[index]) ? motives[index] : 0.0f;
         motives[index] = std::clamp(value, -100.0f, 100.0f);
         if (index < clampLen) savedValues7CC[index] = motives[index];
     }
@@ -243,7 +244,7 @@ void PersonMotiveDecayTuning::ApplyMood(std::vector<float>& motives, std::vector
         numerator += weight * value;
         denominator += weight;
     }
-    if (denominator > 0.0f && std::isfinite(numerator / denominator))
+    if (denominator > 0.0f && Base::IsFinite(numerator / denominator))
         motives.at(static_cast<std::size_t>(Motive::Mood)) = std::clamp(numerator / denominator, -100.0f, 100.0f);
 }
 
