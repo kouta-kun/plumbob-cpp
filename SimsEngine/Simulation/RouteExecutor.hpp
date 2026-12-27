@@ -2,6 +2,8 @@
 
 #include <climits>
 #include <cmath>
+#include <deque>
+#include <ranges>
 #include <span>
 
 #include "SimsEngine/Simulation/ObjectPosition.hpp"
@@ -317,15 +319,16 @@ private:
         std::uint16_t StartRoom = 0;
         int StartId = 0;
         bool AllowCrossRoom = false;
-        std::vector<PartitionCell> Cells;
+        // Deques: an array of a whole lot's cells is a few hundred KB in one piece, which the PS2's heap may not have.
+        std::deque<PartitionCell> Cells;
         int CellCount = 0;
         std::vector<int> NeighborStart;
-        std::vector<PartitionNeighbor> Neighbors;
+        std::deque<PartitionNeighbor> Neighbors;
         std::optional<Base::HashSet<std::int16_t>> StartOverlappingObjectKeys;
         std::shared_ptr<const std::vector<FootprintBounds>> StartOverlappingBounds;
         std::vector<std::int8_t> PlacementCache;  // set to RentClearedPlacementCache(CellCount) when built
 
-        std::span<const PartitionNeighbor> NeighborsOf(int id) const;
+        std::ranges::subrange<std::deque<PartitionNeighbor>::const_iterator> NeighborsOf(int id) const;
         static std::vector<std::int8_t> RentClearedPlacementCache(int count);
         void Release();
     };
@@ -368,7 +371,7 @@ private:
     static bool TryPathWithPartition(FloorPartition& partition, ObjectPosition destination, Path& path, double& pathCost);
     static bool TryClampFinalCellEntry(const PartitionCell& previousCell, const PartitionCell& endCell,
                                        TilePoint previousPoint, TilePoint destination, TilePoint& entryPoint);
-    static void SmoothPartitionPath(const std::vector<PartitionCell>& cells, const std::vector<int>& nodeIds,
+    static void SmoothPartitionPath(const std::deque<PartitionCell>& cells, const std::vector<int>& nodeIds,
                                     std::vector<TilePoint>& points);
     static TilePoint FindPartitionInterface(const PartitionCell& first, const PartitionCell& second);
     static float DistanceBetweenNodeCenters(const PartitionCell& first, const PartitionCell& second);

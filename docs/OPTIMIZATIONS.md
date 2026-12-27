@@ -117,7 +117,7 @@ after trimming). The heap there is fragmented, so what matters is large contiguo
 | The surroundings' arrays reserved whole instead of doubling | 0.9 MB | yes |
 | The surroundings' ground keeps each point once, triangles by 2-byte index (PS2; LotSurroundings returns points and indices everywhere) | about 1.4 MB, picture unchanged | yes for the point list |
 | Disc cache of 13 blocks, not 24 (PS2): as many as the unloaded overlay's memory holds, so none of the heap while playing | about 0.7 MB while playing; lot load about 2 s longer | no |
-| Route search's cell array sized once, not grown by doubling; a search that runs out of memory gives up the walk | small; not measured by itself | maybe |
+| Route search's cells, links and neighbours in deques (512-byte pieces), not arrays of up to 450 KB; a search that runs out of memory gives up the walk | with a stock 32 MB, no failed searches in a short run, where there were many | no: a PC has the memory |
 
 ## Buy and build mode
 

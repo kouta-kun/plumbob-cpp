@@ -990,11 +990,11 @@ std::int16_t RouteExecutor::SeatExitEntryFlags(SimulationWorld& world, XPerson* 
     return best;
 }
 
-std::span<const RouteExecutor::PartitionNeighbor> RouteExecutor::FloorPartition::NeighborsOf(int id) const {
+std::ranges::subrange<std::deque<RouteExecutor::PartitionNeighbor>::const_iterator>
+RouteExecutor::FloorPartition::NeighborsOf(int id) const {
     const int start = NeighborStart[static_cast<std::size_t>(id)];
     const int end = NeighborStart[static_cast<std::size_t>(id) + 1];
-    return std::span<const PartitionNeighbor>(Neighbors).subspan(static_cast<std::size_t>(start),
-                                                                 static_cast<std::size_t>(end - start));
+    return {Neighbors.begin() + start, Neighbors.begin() + end};
 }
 
 // The C# rents these arrays from ArrayPool; here the partition owns vectors.
@@ -1303,11 +1303,7 @@ std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorParti
         }
     }
 
-    std::vector<PartitionCell> cells;
-    std::size_t total = 0;  // counted first: growing by doubling takes a small heap past its end
-    for (std::size_t tileIdx = 0; tileIdx < static_cast<std::size_t>(tileCount); tileIdx++)
-        if (tilePresent[tileIdx]) total += std::max<std::size_t>(splitTileCells[tileIdx].size(), 1);
-    cells.reserve(total);
+    std::deque<PartitionCell> cells;
     for (std::size_t tileIdx = 0; tileIdx < static_cast<std::size_t>(tileCount); tileIdx++) {
         if (!tilePresent[tileIdx]) continue;
         const std::vector<PartitionCell>& list = splitTileCells[tileIdx];
@@ -1335,8 +1331,7 @@ std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorParti
         int X = 0;
         int Y = 0;
     };
-    std::vector<Link> links;
-    links.reserve(static_cast<std::size_t>(cellCount) * 2);
+    std::deque<Link> links;
     Base::Dictionary<int, std::vector<int>> minXEdges;
     Base::Dictionary<int, std::vector<int>> maxXEdges;
     Base::Dictionary<int, std::vector<int>> minYEdges;
@@ -1403,7 +1398,7 @@ std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorParti
         neighborStart[static_cast<std::size_t>(link.Second) + 1]++;
     }
     for (std::size_t id = 0; id < static_cast<std::size_t>(cellCount); id++) neighborStart[id + 1] += neighborStart[id];
-    std::vector<PartitionNeighbor> neighbors(links.size() * 2);
+    std::deque<PartitionNeighbor> neighbors(links.size() * 2);
     std::vector<int> neighborFill(neighborStart.begin(), neighborStart.begin() + cellCount);
     for (const Link& link : links) {
         neighbors[static_cast<std::size_t>(neighborFill[static_cast<std::size_t>(link.First)]++)] =
@@ -1478,7 +1473,7 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
     if (endRoom == World::RoomMap::NoRoom) return false;
     if (!partition.AllowCrossRoom && partition.StartRoom != endRoom) return false;
 
-    const std::vector<PartitionCell>& cells = partition.Cells;
+    const std::deque<PartitionCell>& cells = partition.Cells;
     const auto at = [&](int id) -> const PartitionCell& { return cells[static_cast<std::size_t>(id)]; };
     const int startId = partition.StartId;
     int endId = -1;
@@ -1747,7 +1742,7 @@ bool RouteExecutor::TryClampFinalCellEntry(const PartitionCell& previousCell, co
     return false;
 }
 
-void RouteExecutor::SmoothPartitionPath(const std::vector<PartitionCell>& cells, const std::vector<int>& nodeIds,
+void RouteExecutor::SmoothPartitionPath(const std::deque<PartitionCell>& cells, const std::vector<int>& nodeIds,
                                         std::vector<TilePoint>& points) {
     const int nodeCount = static_cast<int>(nodeIds.size());
     if (nodeCount < 3) return;
