@@ -387,7 +387,7 @@ AvatarSceneGeometry::TexturePointer AvatarSceneGeometry::ReadTexture(const std::
     static const std::vector<std::string> textureExtensions{".bmp", ".tga"};
     const CharacterFile& resource = Find(*textures_, *name, textureExtensions);
     if (const auto* cached = textureCache_.Find(resource.Source())) return *cached;
-    const Base::Bytes bytes = resource.Read().ToArray();
+    Base::Bytes bytes = resource.Read().ToArray();
     int width, height;
     const std::string extension = resource.Extension();
     if (Base::EqualsOrdinalIgnoreCase(extension, ".bmp") && bytes.size() >= 54 && bytes[0] == 'B' && bytes[1] == 'M') {
@@ -402,8 +402,8 @@ AvatarSceneGeometry::TexturePointer AvatarSceneGeometry::ReadTexture(const std::
     if (width < 1 || width > 4096 || height < 1 || height > 4096)
         throw Base::InvalidDataException("Avatar texture " + *name + " has invalid dimensions");
     auto result = std::make_shared<TextureSource>();
-    result->Bytes = std::make_shared<const Base::Bytes>(bytes);
     result->Sha1Hex = Base::Sha1::ShortHex(bytes);
+    result->Bytes = std::make_shared<const Base::Bytes>(std::move(bytes));
     result->Encoding = SimsEngine::World::MaterialFiles::ToLowerInvariant(extension.substr(1));
     result->Width = width;
     result->Height = height;
