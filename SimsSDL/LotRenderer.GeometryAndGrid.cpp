@@ -289,7 +289,7 @@ GPUBufferPtr LotRenderer::MakeLotTerrain(bool skipOuterSkirtRing, GPUBufferPtr r
 
 GPUBufferPtr LotRenderer::MakeTerrain(std::size_t count, const std::function<LotScene::TerrainVertex(std::size_t)>& vertexAt,
                                       const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing,
-                                      const std::vector<std::uint32_t>* indices) {
+                                      const std::deque<std::uint32_t>* indices, GPUBufferPtr reuse) {
     if (count == 0) return nullptr;
     const int lotW = scene_->LotWidth.value_or(0), lotH = scene_->LotHeight.value_or(0);
     const bool canSkipRing = skipOuterSkirtRing && lotW > 2 && lotH > 2 &&
@@ -297,14 +297,22 @@ GPUBufferPtr LotRenderer::MakeTerrain(std::size_t count, const std::function<Lot
     std::vector<Stored<TerrainVertex>::Type> buffer;
     // The PS2 keeps each point once and draws by index; elsewhere the corners are written out.
 #ifdef _EE
-    const bool byIndex = indices && count <= 0x10000;
-#else
-    const bool byIndex = false;
+    // Written where it is drawn from: a copy made on the way would be as large again. Only the surroundings come here
+    // with indices, and they keep the whole ring.
+    if (indices && count <= 0x10000) {
+        auto kept = GPU.MakeIndexedTerrainInPlace(static_cast<int>(indices->size()), count, std::move(reuse));
+        auto* into = reinterpret_cast<Stored<TerrainVertex>::Type*>(kept->Cpu.data());
+        for (std::size_t i = 0; i < count; i++)
+            into[i] = KeptGround(vertexAt(i), depths && i < depths->size() ? (*depths)[i] : 1.0f);
+        kept->Indices.assign(indices->begin(), indices->end());
+        return kept;
+    }
 #endif
-    const std::size_t corners = indices && !byIndex ? indices->size() : count;
+    static_cast<void>(reuse);
+    const std::size_t corners = indices ? indices->size() : count;
     buffer.reserve(corners);
     for (std::size_t corner = 0; corner < corners; corner++) {
-        const std::size_t index = indices && !byIndex ? (*indices)[corner] : corner;
+        const std::size_t index = indices ? (*indices)[corner] : corner;
         if (canSkipRing) {
             const int tile = static_cast<int>(index / 6);
             const int tx = tile % lotW, ty = tile / lotW;
@@ -313,8 +321,7 @@ GPUBufferPtr LotRenderer::MakeTerrain(std::size_t count, const std::function<Lot
         const float depth = depths && index < depths->size() ? (*depths)[index] : 1.0f;
         buffer.push_back(KeptGround(vertexAt(index), depth));
     }
-    if (!byIndex) return GPU.MakeStorageBuffer(buffer);
-    return GPU.MakeIndexedTerrain(buffer, *indices);
+    return GPU.MakeStorageBuffer(buffer);
 }
 
 void LotRenderer::UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer* command) {
@@ -332,7 +339,7 @@ void LotRenderer::UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer*
                 terrainBuffer_ = MakeLotTerrain(true, std::move(terrainBuffer_));
             surroundingsTerrain_ = MakeTerrain(
                 surroundings.Terrain.size(), [&](std::size_t i) { return surroundings.Terrain[i]; }, surroundings.Depths, false,
-                &surroundings.Indices);
+                &surroundings.Indices, std::move(surroundingsTerrain_));
             const auto slices = MakeCombinedMeshes(surroundings.Roads);
             surroundingsRoads_.clear();
             for (std::size_t i = 0; i < slices.size(); i++)

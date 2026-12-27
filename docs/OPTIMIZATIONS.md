@@ -175,6 +175,7 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | Textures read, converted and uploaded one at a time; premultiplied in the buffer they were decoded to (PS2: one at a time) | a 256x256 texture no longer holds two extra 256 KB copies, nor every missing texture at once | maybe: the premultiply |
 | The PS2 texture converter builds a 32-bit copy of a picture only when it has more than 256 colours | 256 KB less for a 256x256 texture | no |
 | Surroundings: road vertices and ground points collected in deques; road meshes cut into pieces of 2046 vertices (PS2) | no more 190 to 260 KB single blocks there; the surroundings no longer appear in out-of-memory stops | maybe: the deques |
+| Surroundings' ground written straight into its vertex buffer, the old one released first; its index list a deque | 141 KB twice and another 141 KB block less at a rebuild | no |
 
 ## Buy and build mode
 

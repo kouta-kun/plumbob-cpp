@@ -13,7 +13,7 @@ namespace SimsSDL {
 struct LotSurroundings {
     std::deque<LotScene::TerrainVertex> Terrain;  // each point of the ground once; in pieces, for small heaps
     std::vector<float> Depths;                     // one per point
-    std::vector<std::uint32_t> Indices;            // the ground's triangles, three points each
+    std::deque<std::uint32_t> Indices;                // the ground's triangles, three points each
     LotScene::MeshList Roads;
     std::vector<LotScene::Sprite> Decorations;  // sorted by depth
     int SurfaceMaskWidth = 0, SurfaceMaskHeight = 0, SurfaceMaskMargin = 0;

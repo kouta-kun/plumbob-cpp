@@ -1401,18 +1401,11 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
     const int outerHiX = std::max(innerHiX + 2, (width + clampedMargin + 7) & ~1);
     const int outerHiY = std::max(innerHiY + 2, (height + clampedMargin + 7) & ~1);
 
-    // Reserved whole: grown by doubling, these leave holes that a small heap cannot fill.
+    // Room for the depths, one per point, taken at once.
     const auto quads = [](int across, int down) { return static_cast<std::size_t>(across) * static_cast<std::size_t>(down); };
-    const std::size_t triangles =
-        2 * (quads(innerHiX - innerLo - 2, innerHiY - innerLo - 2) - quads(width - 2, height - 2))  // near cells
-        + 6 * static_cast<std::size_t>((innerHiX - innerLo - 4) / 2 + (innerHiY - innerLo - 4) / 2)  // fans
-        + 16                                                                                          // corners
-        + 2 * (quads((outerHiX - outerLo) / 2, (outerHiY - outerLo) / 2) -
-               quads((innerHiX - innerLo) / 2, (innerHiY - innerLo) / 2));  // far cells
     const std::size_t points = quads(innerHiX - innerLo + 1, innerHiY - innerLo + 1) - quads(width - 3, height - 3) +
                                quads((outerHiX - outerLo) / 2 + 1, (outerHiY - outerLo) / 2 + 1);  // at most
     Depths.reserve(points);
-    Indices.reserve(triangles * 3);
 
     for (int y = innerLo + 1; y < innerHiY - 1; y++) {
         for (int x = innerLo + 1; x < innerHiX - 1; x++) {

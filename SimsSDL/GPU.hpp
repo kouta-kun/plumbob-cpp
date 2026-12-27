@@ -2,6 +2,7 @@
 
 // GPU.cs: the SDL_GPU device, textures, buffers, shaders, pipelines and uploads. Not ported: shader hot reload,
 // plugin pipelines, pipeline pre-warming, the Direct3D and Metal paths and the upload transfer buffer pool.
+#include <deque>
 #include <algorithm>
 #include <SDL3/SDL.h>
 
@@ -236,15 +237,6 @@ public:
         last->Indices.resize(static_cast<std::size_t>(corners));
         last->Bounds.clear();
         return last;
-    }
-
-    // Ground that keeps each point once, for the PS2's renderer: Count counts the corners, not the points.
-    GPUBufferPtr MakeIndexedTerrain(const std::vector<typename Stored<TerrainVertex>::Type>& points,
-                                    const std::vector<std::uint32_t>& indices) {
-        auto buffer = MakeBuffer(static_cast<int>(indices.size()), points.size() * sizeof(points[0]));
-        UploadIntoBuffer(*buffer, std::span(points));
-        buffer->Indices.assign(indices.begin(), indices.end());
-        return buffer;
     }
 
     // Null for no elements.
