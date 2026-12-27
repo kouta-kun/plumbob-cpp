@@ -176,6 +176,7 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | The PS2 texture converter builds a 32-bit copy of a picture only when it has more than 256 colours | 256 KB less for a 256x256 texture | no |
 | Surroundings: road vertices and ground points collected in deques; road meshes cut into pieces of 2046 vertices (PS2) | no more 190 to 260 KB single blocks there; the surroundings no longer appear in out-of-memory stops | maybe: the deques |
 | Surroundings' ground written straight into its vertex buffer, the old one released first; its index list a deque | 141 KB twice and another 141 KB block less at a rebuild | no |
+| Uncompressed 8-bit BMP textures go to the GS as their indices and palette, with no 32-bit copy (PS2) | no 256 KB request for a 256x256 one; the picture is unchanged | no |
 
 ## Buy and build mode
 

@@ -185,6 +185,7 @@ public:
         int Width = 0, Height = 0;
         bool Depth8 = false;
         const Base::Bytes* Pixels = nullptr;
+        const Base::Bytes* Palette = nullptr;  // PS2: Pixels are indices into these R, G, B
     };
 
     // gl1: no SDL_GPU device; textures go to OpenGL 1.1 and the vertex buffers stay in memory (GL1.hpp).

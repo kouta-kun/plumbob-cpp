@@ -274,7 +274,8 @@ struct LotScene {
     static std::pair<LotScene, std::vector<Base::Bytes>> Load(const std::string& path);
     static std::vector<Base::Bytes> ReadPixels(const std::vector<Texture>& textures, const std::string& rootDirectory);
     static std::vector<Base::Bytes> ReadPixelsFromResolvedRoot(const std::vector<Texture>& textures,
-                                                               const std::string& resolvedRoot);
+                                                               const std::string& resolvedRoot,
+                                                           std::vector<Base::Bytes>* palettes = nullptr);
     static Base::Bytes DecodeTextureBytes(const Texture& texture, Base::Bytes data);
 
     void Validate() const { Validate(ValidatedState{}); }

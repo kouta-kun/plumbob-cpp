@@ -69,6 +69,32 @@ int BitmapCodec::Check(const Base::Bytes& data, std::size_t fileSize) {
     return width;
 }
 
+std::optional<IndexedBitmap> BitmapCodec::ReadIndexed(const Base::Bytes& data) {
+    const int width = Check(data, data.size());
+    if (GetUInt16(data, 28) != 8 || GetInt32(data, 30) != 0) return std::nullopt;
+    const int pixels = GetInt32(data, 10), header = GetInt32(data, 14), rawHeight = GetInt32(data, 22);
+    const int height = std::abs(rawHeight), size = static_cast<int>(data.size()), used = GetInt32(data, 46);
+    const int colours = used > 0 ? std::min(used, 256) : 256;
+    const int stride = (width + 3) & ~3;
+    if (14 + header + (colours - 1) * 4 + 3 > size) throw Base::InvalidDataException("BMP palette is truncated");
+    if (static_cast<long long>(pixels) + static_cast<long long>(stride) * (height - 1) + width > size)
+        throw Base::InvalidDataException("BMP pixel data is truncated");
+    IndexedBitmap result{width, height, Base::Bytes(static_cast<std::size_t>(width) * height),
+                         Base::Bytes(static_cast<std::size_t>(colours) * 3)};
+    for (int i = 0; i < colours; i++)
+        for (int c = 0; c < 3; c++)
+            result.Palette[static_cast<std::size_t>(i * 3 + c)] = data[static_cast<std::size_t>(14 + header + i * 4 + 2 - c)];
+    for (int y = 0; y < height; y++) {
+        const int row = rawHeight > 0 ? height - 1 - y : y;
+        for (int x = 0; x < width; x++) {
+            const auto value = data[static_cast<std::size_t>(pixels + y * stride + x)];
+            if (value >= colours) throw Base::InvalidDataException("BMP palette index is out of range");
+            result.Indices[static_cast<std::size_t>(row) * width + x] = value;
+        }
+    }
+    return result;
+}
+
 DecodedBitmap BitmapCodec::Read(const Base::Bytes& data) { return ReadColumns(data, 0, INT32_MAX); }
 
 DecodedBitmap BitmapCodec::ReadColumns(const Base::Bytes& data, int left, int columns) {

@@ -807,7 +807,8 @@ std::vector<Base::Bytes> LotScene::ReadPixels(const std::vector<Texture>& textur
 }
 
 std::vector<Base::Bytes> LotScene::ReadPixelsFromResolvedRoot(const std::vector<Texture>& textures,
-                                                              const std::string& resolvedRoot) {
+                                                              const std::string& resolvedRoot,
+                                                              std::vector<Base::Bytes>* palettes) {
     const auto prefix = resolvedRoot.ends_with('/') ? resolvedRoot : resolvedRoot + '/';
     long long budget = TextureMemoryLimit;
     std::vector<Base::Bytes> result;
@@ -825,7 +826,20 @@ std::vector<Base::Bytes> LotScene::ReadPixelsFromResolvedRoot(const std::vector<
         auto stored = Assets::TryReadBytes(combined);
         const auto file = stored ? Assets::Canonicalize(combined) : ResolveRealPath(combined);
         if (!file.starts_with(prefix)) throw ContentError("Lot texture escapes scene directory");
-        result.push_back(DecodeTextureBytes(texture, stored ? std::move(*stored) : Base::ReadAllBytes(file)));
+        auto data = stored ? std::move(*stored) : Base::ReadAllBytes(file);
+        if (palettes) {
+            palettes->emplace_back();
+            if (texture.Encoding == "bmp") {
+                if (auto indexed = SimsSimulation::BitmapCodec::ReadIndexed(data)) {
+                    if (indexed->Width != texture.Width || indexed->Height != texture.Height)
+                        throw ContentError("BMP dimensions differ from scene metadata");
+                    palettes->back() = std::move(indexed->Palette);
+                    result.push_back(std::move(indexed->Indices));
+                    continue;
+                }
+            }
+        }
+        result.push_back(DecodeTextureBytes(texture, std::move(data)));
     }
     return result;
 }

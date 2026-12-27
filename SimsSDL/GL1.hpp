@@ -24,6 +24,8 @@ SDL_GPUSampler* SamplerHandle(bool linear, bool repeat);
 
 // Needs a current GL context. rgba is straight bytes, width * height * 4.
 std::uint32_t CreateTexture(int width, int height, const std::uint8_t* rgba);
+// The PS2's only: an opaque picture given as palette indices, its palette as R, G, B.
+std::uint32_t CreateIndexedTexture(int width, int height, const std::uint8_t* indices, const std::uint8_t* rgb, int colours);
 void DeleteTexture(std::uint32_t name);
 Base::Bytes ReadFramebuffer(int width, int height);
 

@@ -625,6 +625,36 @@ SDL_GPUSampler* SamplerHandle(bool linear, bool repeat) {
     return reinterpret_cast<SDL_GPUSampler*>(&g_samplers[(linear ? 2 : 0) + (repeat ? 1 : 0)]);
 }
 
+// Puts an indexed picture where the GS reads it from, under a new name.
+static std::uint32_t Keep(const std::vector<std::uint8_t>& indices, int w, int h, const std::uint32_t* palette, int colours) {
+    auto texture = std::make_unique<Texture>();
+    Store(*texture, indices, w, h, colours);
+    texture->Clut = static_cast<std::uint32_t*>(memalign(128, texture->Narrow ? 64 : 1024));
+    if (!texture->Clut) throw Base::InvalidOperationException("out of memory for a palette");
+    if (texture->Narrow) {
+        std::memcpy(texture->Clut, palette, 64);
+    } else {
+        for (int i = 0; i < 256; i++) texture->Clut[Swizzled(i)] = palette[i];
+    }
+    SyncDCache(texture->Clut, texture->Clut + (texture->Narrow ? 16 : 256));
+    texture->Gs.Clut = reinterpret_cast<u32*>(texture->Clut);
+    texture->Gs.ClutPSM = GS_PSM_CT32;
+    texture->Gs.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
+
+    g_textureBytes += Bytes(*texture);
+    g_stats.Textures++;
+    g_stats.TextureBytes = g_textureBytes;
+    g_stats.PeakTextureBytes = std::max(g_stats.PeakTextureBytes, g_textureBytes);
+    if (!g_freeNames.empty()) {
+        const auto name = g_freeNames.back();
+        g_freeNames.pop_back();
+        g_textures[name - 1] = std::move(texture);
+        return name;
+    }
+    g_textures.push_back(std::move(texture));
+    return static_cast<std::uint32_t>(g_textures.size());
+}
+
 std::uint32_t CreateTexture(int width, int height, const std::uint8_t* rgba) {
     if (width <= 0 || height <= 0) return 0;
     // The GS takes 1024 a side at most.
@@ -670,32 +700,31 @@ std::uint32_t CreateTexture(int width, int height, const std::uint8_t* rgba) {
         colours = 256;
     }
 
-    auto texture = std::make_unique<Texture>();
-    Store(*texture, indices, w, h, colours);
-    texture->Clut = static_cast<std::uint32_t*>(memalign(128, texture->Narrow ? 64 : 1024));
-    if (!texture->Clut) throw Base::InvalidOperationException("out of memory for a palette");
-    if (texture->Narrow) {
-        std::memcpy(texture->Clut, palette, 64);
-    } else {
-        for (int i = 0; i < 256; i++) texture->Clut[Swizzled(i)] = palette[i];
-    }
-    SyncDCache(texture->Clut, texture->Clut + (texture->Narrow ? 16 : 256));
-    texture->Gs.Clut = reinterpret_cast<u32*>(texture->Clut);
-    texture->Gs.ClutPSM = GS_PSM_CT32;
-    texture->Gs.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
+    return Keep(indices, w, h, palette, colours);
+}
 
-    g_textureBytes += Bytes(*texture);
-    g_stats.Textures++;
-    g_stats.TextureBytes = g_textureBytes;
-    g_stats.PeakTextureBytes = std::max(g_stats.PeakTextureBytes, g_textureBytes);
-    if (!g_freeNames.empty()) {
-        const auto name = g_freeNames.back();
-        g_freeNames.pop_back();
-        g_textures[name - 1] = std::move(texture);
-        return name;
+std::uint32_t CreateIndexedTexture(int width, int height, const std::uint8_t* indices, const std::uint8_t* rgb,
+                                   int colours) {
+    if (width <= 0 || height <= 0 || width > 1024 || height > 1024) return 0;
+    // Renumbered to the colours used, in the order they are first met, as CreateTexture would number them.
+    std::vector<std::uint8_t> mapped(static_cast<std::size_t>(width) * height);
+    std::uint32_t palette[256] = {};
+    std::int16_t number[256];
+    std::fill(std::begin(number), std::end(number), std::int16_t{-1});
+    int used = 0;
+    for (std::size_t i = 0; i < mapped.size(); i++) {
+        const int index = std::min<int>(indices[i], colours - 1);
+        if (number[index] < 0) {
+            const std::uint8_t pixel[4] = {rgb[index * 3], rgb[index * 3 + 1], rgb[index * 3 + 2], 255};
+            const auto value = Entry(pixel);
+            int found = 0;
+            while (found < used && palette[found] != value) found++;
+            if (found == used) palette[used++] = value;
+            number[index] = static_cast<std::int16_t>(found);
+        }
+        mapped[i] = static_cast<std::uint8_t>(number[index]);
     }
-    g_textures.push_back(std::move(texture));
-    return static_cast<std::uint32_t>(g_textures.size());
+    return Keep(mapped, width, height, palette, used);
 }
 
 // Textures go away between frames or before the first draw of one, so no queued packet still points at them.

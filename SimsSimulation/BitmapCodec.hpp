@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "Base/Memory.hpp"
@@ -10,6 +11,12 @@ struct DecodedBitmap {
     int Width = 0;
     int Height = 0;
     Base::Bytes Rgba;
+};
+
+// An uncompressed 8-bit BMP as it is stored: one palette index a pixel, top row first, and the palette as R, G, B.
+struct IndexedBitmap {
+    int Width = 0, Height = 0;
+    Base::Bytes Indices, Palette;
 };
 
 struct BitmapCodec {
@@ -23,6 +30,8 @@ struct BitmapCodec {
     // Read's checks of the header alone: data is the file's first 54 bytes or more, fileSize the whole file's length.
     // Returns the width.
     static int Check(const Base::Bytes& data, std::size_t fileSize);
+    // Nothing for any other kind of BMP (RLE leaves pixels out, which a palette index cannot say).
+    static std::optional<IndexedBitmap> ReadIndexed(const Base::Bytes& data);
 };
 
 }  // namespace SimsSimulation

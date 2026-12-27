@@ -157,17 +157,25 @@ std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene:
         const std::vector<LotScene::Texture> part(
             missing.begin() + static_cast<std::ptrdiff_t>(first),
             missing.begin() + static_cast<std::ptrdiff_t>(std::min(first + Together, missing.size())));
+        std::vector<Base::Bytes> palettes;
+#ifdef _EE
+        // An 8-bit picture is what the GS draws from already: no 32-bit copy of it is made.
+        auto pixels = LotScene::ReadPixelsFromResolvedRoot(part, sceneRoot_, &palettes);
+#else
         auto pixels = LotScene::ReadPixelsFromResolvedRoot(part, sceneRoot_);
+#endif
         std::vector<Base::Bytes> prepared;
         std::vector<GPUContext::Image> images;
         std::vector<bool> mipmapped;
         prepared.reserve(part.size());
         for (std::size_t i = 0; i < part.size(); i++) {
             const auto& texture = part[i];
-            prepared.push_back(texture.IsDepth() ? std::move(pixels[i])
+            const bool indexed = i < palettes.size() && !palettes[i].empty();
+            prepared.push_back(texture.IsDepth() || indexed ? std::move(pixels[i])
                                                  : SpritePixels::PremultipliedSRGB(std::move(pixels[i]), false, false,
                                                                                    true, texture.Width, texture.Height));
-            images.push_back({texture.Width, texture.Height, texture.IsDepth(), &prepared.back()});
+            images.push_back({texture.Width, texture.Height, texture.IsDepth(), &prepared.back(),
+                              indexed ? &palettes[i] : nullptr});
             mipmapped.push_back(!texture.IsDepth() && (texture.Width > 1 || texture.Height > 1));
         }
         GPU.BatchingUploads(
