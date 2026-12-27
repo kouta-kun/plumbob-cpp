@@ -37,9 +37,14 @@ def index_tool():
         return os.environ['SIMS_INDEX']
     source = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     build = os.path.join(source, 'ps2', 'build', 'host')
-    subprocess.run(['cmake', '-S', source, '-B', build, '-DPLUMBOB_WERROR=OFF'], check=True, stdout=subprocess.DEVNULL)
+    configure = ['cmake', '-S', source, '-B', build, '-DPLUMBOB_WERROR=OFF']
+    env = dict(os.environ)
+    if shutil.which('ccache'):  # another worktree's build of the same sources is then reused
+        configure.append('-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+        env.setdefault('CCACHE_BASEDIR', os.path.dirname(source))
+    subprocess.run(configure, check=True, stdout=subprocess.DEVNULL, env=env)
     subprocess.run(['cmake', '--build', build, '--target', 'sims_index', '--parallel', '4'], check=True,
-                   stdout=subprocess.DEVNULL)
+                   stdout=subprocess.DEVNULL, env=env)
     return os.path.join(build, 'sims_index')
 
 
