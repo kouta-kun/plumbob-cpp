@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 
 #include "Base/BinaryPrimitives.hpp"
@@ -15,6 +16,7 @@
 #include "SimsEngine/Formats/ResourceReader.hpp"
 #include "SimsEngine/Formats/StringTable.hpp"
 #include "SimsSimulation/CatalogBitmap.hpp"
+#include "SimsSimulation/CatalogPictures.hpp"
 #include "SimsSimulation/ObjectCatalog.hpp"
 
 namespace SimsSimulation {
@@ -144,8 +146,8 @@ Json PageItems(const ObjectRegistry& registry, const std::vector<ObjectCatalogEn
     Json page = Json::Array();
     for (std::size_t i = static_cast<std::size_t>(offset); i < items.size() && i < static_cast<std::size_t>(offset) + count; i++) {
         const auto& item = items[i];
-        const auto icon = SafeCatalogImage([&] { return ObjectCatalog::CatalogIcon(*item.Source, session); });
-        const auto preview = SafeCatalogImage([&] { return ObjectCatalog::CatalogPreview(*item.Source, session); });
+        const auto icon = SafeCatalogImage([&] { return ObjectCatalog::PagePicture(*item.Source, false, session, game); });
+        const auto preview = SafeCatalogImage([&] { return ObjectCatalog::PagePicture(*item.Source, true, session, game); });
         std::optional<BehaviorScope> scope;
         if (globals) scope = globals->ScopeOf(*item.Source);
         const auto ratings = ObjectCatalog::CatalogRatings(*item.Source, ratingStrings, language, scope ? &*scope : nullptr,
@@ -449,6 +451,13 @@ Json ObjectCatalog::CatalogIcon(const ObjectEntry& item, const std::string& sess
 Json ObjectCatalog::CatalogPreview(const ObjectEntry& item, const std::string& session) {
     const auto rendered = RenderedPreview(item);
     return rendered ? CatalogBitmap::Store(*rendered, 1, session) : CatalogIcon(item, session);
+}
+
+Json ObjectCatalog::PagePicture(const ObjectEntry& item, bool preview, const std::string& session,
+                                const std::optional<std::string>& game) {
+    char key[12];
+    std::snprintf(key, sizeof key, "o%08x%c", static_cast<unsigned>(item.Guid()), preview ? 'p' : 'i');
+    return CatalogPictures::Get(game, key, [&] { return preview ? CatalogPreview(item, session) : CatalogIcon(item, session); });
 }
 
 }  // namespace SimsSimulation

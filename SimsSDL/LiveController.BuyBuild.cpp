@@ -12,6 +12,7 @@
 #include "SimsEngine/World/LotFoundation.hpp"
 #include "SimsSDL/Core/WallpaperBrush.hpp"
 #include "SimsSDL/LiveController.hpp"
+#include "SimsSimulation/CatalogPictures.hpp"
 
 namespace SimsSDL {
 
@@ -38,6 +39,8 @@ UIImage LoadDisposePreview(const Base::Json& reference, const std::string& root)
     const std::filesystem::path file(Text(reference, "file"));
     if (file.empty() || file.filename() != file) return {};
     try {
+        if (const auto made = SimsSimulation::CatalogPictures::Read(file.string()))
+            return CreateImage(made->Width, made->Height, made->Rgba, true);
         const SimsBitmap bitmap(Base::ReadAllBytes((std::filesystem::path(root) / file).string()));
         if (bitmap.Width() > 512 || bitmap.Height() > 512) return {};
         return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
@@ -47,7 +50,8 @@ UIImage LoadDisposePreview(const Base::Json& reference, const std::string& root)
 }
 
 // The PS2's scene directory is memory, and a catalog's pictures are read once, when their page arrives: the files go
-// then (the server writes them again when asked for a page again).
+// then (the server writes them again when asked for a page again). The disc carries the game's own pictures
+// (CatalogPictures), which are no files here; only custom content's are.
 void DiscardPictures([[maybe_unused]] const Base::Json* result, [[maybe_unused]] const std::string& root) {
 #ifdef _EE
     const auto discard = [&](const Base::Json* reference) {

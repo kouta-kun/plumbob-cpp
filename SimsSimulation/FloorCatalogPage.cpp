@@ -16,6 +16,7 @@
 #include "SimsEngine/Formats/StringTable.hpp"
 #include "SimsEngine/World/FloorCatalog.hpp"
 #include "SimsSimulation/CatalogBitmap.hpp"
+#include "SimsSimulation/CatalogPictures.hpp"
 #include "SimsSimulation/ObjectCatalog.hpp"
 
 namespace SimsSimulation {
@@ -218,15 +219,22 @@ Json FloorCatalogPage::Page(const std::string& game, std::uint8_t language, int 
     Json page = Json::Array();
     for (std::size_t i = static_cast<std::size_t>(offset); i < items.size() && i < static_cast<std::size_t>(offset) + count; i++) {
         const auto& item = items[i];
-        Json icon;
-        if (item.Id >= 1 && item.Id <= 29 && globals) {
-            if (const auto* bmp = globals->Find(ResourceType::Parse("BMP_"), static_cast<std::uint16_t>(item.Id)))
-                icon = CatalogBitmap::StoreIfBitmap(bmp->Data().ToArray(), 2, session);
-        }
-        if (icon.IsNull()) icon = FloorThumbnailIcon(*item.Art, item.PreviewSpriteId, session);
-        if (icon.IsNull()) icon = FloorThumbnailIcon(*item.Art, item.SpriteId, session);
-        auto preview = Icon(*item.Art, item.PreviewSpriteId, session);
-        if (preview.IsNull()) preview = Icon(*item.Art, item.SpriteId, session);
+        const auto key = "f/" + item.File + "/" + std::to_string(item.Id);
+        const auto icon = CatalogPictures::Get(game, key + "i", [&] {
+            Json made;
+            if (item.Id >= 1 && item.Id <= 29 && globals) {
+                if (const auto* bmp = globals->Find(ResourceType::Parse("BMP_"), static_cast<std::uint16_t>(item.Id)))
+                    made = CatalogBitmap::StoreIfBitmap(bmp->Data().ToArray(), 2, session);
+            }
+            if (made.IsNull()) made = FloorThumbnailIcon(*item.Art, item.PreviewSpriteId, session);
+            if (made.IsNull()) made = FloorThumbnailIcon(*item.Art, item.SpriteId, session);
+            return made;
+        });
+        const auto preview = CatalogPictures::Get(game, key + "p", [&] {
+            auto made = Icon(*item.Art, item.PreviewSpriteId, session);
+            if (made.IsNull()) made = Icon(*item.Art, item.SpriteId, session);
+            return made;
+        });
         page.Add(Json::Object({{"id", item.Id},
                                {"name", item.Name},
                                {"description", item.Description},
@@ -286,11 +294,11 @@ Json FloorCatalogPage::WaterPage(const std::string& game, const SimsEngine::Cont
     std::vector<Water> items;
     if (strings.size() >= 6) {
         if (const auto poolPrice = Base::TryParseInt32(Base::Trim(strings[0]))) {
-            auto icon = Icon(*globals, 0x420, session);
+            auto icon = CatalogPictures::Get(game, "q/65535", [&] { return Icon(*globals, 0x420, session); });
             items.push_back({65535, std::nullopt, strings[1], strings[2], *poolPrice, "global", icon, icon});
         }
         if (const auto pondPrice = Base::TryParseInt32(Base::Trim(strings[3]))) {
-            auto icon = Icon(*globals, 0x800, session);
+            auto icon = CatalogPictures::Get(game, "q/65534", [&] { return Icon(*globals, 0x800, session); });
             items.push_back({65534, std::nullopt, strings[4], strings[5], *pondPrice, "global", icon, icon});
         }
     }
@@ -307,8 +315,8 @@ Json FloorCatalogPage::WaterPage(const std::string& game, const SimsEngine::Cont
         const auto description = source->CatalogString(1, language);
         char hex[9];
         std::snprintf(hex, sizeof hex, "%08X", source->Guid());
-        auto icon = ObjectCatalog::CatalogIcon(*source, session);
-        auto preview = ObjectCatalog::CatalogPreview(*source, session);
+        auto icon = ObjectCatalog::PagePicture(*source, false, session, game);
+        auto preview = ObjectCatalog::PagePicture(*source, true, session, game);
         items.push_back({0, source->Guid(), name ? *name : source->Chunk->Label.str(), description.value_or(""), definition[ObjdField::Price],
                          std::string("objects/") + hex, std::move(icon), std::move(preview)});
     }

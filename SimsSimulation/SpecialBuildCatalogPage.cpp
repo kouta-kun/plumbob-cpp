@@ -16,6 +16,7 @@
 #include "SimsEngine/World/LotRoof.hpp"
 #include "SimsEngine/World/WallCatalog.hpp"
 #include "SimsSimulation/CatalogBitmap.hpp"
+#include "SimsSimulation/CatalogPictures.hpp"
 #include "SimsSimulation/ObjectCatalog.hpp"
 #include "SimsSimulation/WallCatalogPage.hpp"
 
@@ -147,10 +148,15 @@ Json SpecialBuildCatalogPage::WallStyles(const std::string& game, const SimsEngi
         const auto name = at + 1 < strings.size() ? strings[at + 1] : std::string();
         const auto description = at + 2 < strings.size() ? strings[at + 2] : std::string();
         const int price = wallCatalog.Price(id);
-        const auto* chunk = walls->Find(ResourceType::Parse("BMP_"), static_cast<std::uint16_t>(id));
-        auto icon = chunk != nullptr ? CatalogBitmap::StoreIfBitmap(chunk->Data().ToArray(), 2, session) : Json();
-        auto preview = WallCatalogPage::WallSegmentPreview(*walls, *walls, static_cast<std::uint16_t>(id),
-                                                           static_cast<std::uint16_t>(1792 + pattern), session);
+        const auto key = "s/" + std::to_string(id);
+        auto icon = CatalogPictures::Get(game, key + "i", [&] {
+            const auto* chunk = walls->Find(ResourceType::Parse("BMP_"), static_cast<std::uint16_t>(id));
+            return chunk != nullptr ? CatalogBitmap::StoreIfBitmap(chunk->Data().ToArray(), 2, session) : Json();
+        });
+        auto preview = CatalogPictures::Get(game, key + "p", [&] {
+            return WallCatalogPage::WallSegmentPreview(*walls, *walls, static_cast<std::uint16_t>(id),
+                                                       static_cast<std::uint16_t>(1792 + pattern), session);
+        });
         items.push_back({id == 1 ? 0 : 1, id, pattern, std::nullopt, name, description, price, "wallstyles/" + std::to_string(id),
                          std::move(icon), std::move(preview)});
     }
@@ -167,8 +173,8 @@ Json SpecialBuildCatalogPage::WallStyles(const std::string& game, const SimsEngi
         const auto description = source->CatalogString(1, language);
         char hex[9];
         std::snprintf(hex, sizeof hex, "%08X", source->Guid());
-        auto icon = ObjectCatalog::CatalogIcon(*source, session);
-        auto preview = ObjectCatalog::CatalogPreview(*source, session);
+        auto icon = ObjectCatalog::PagePicture(*source, false, session, game);
+        auto preview = ObjectCatalog::PagePicture(*source, true, session, game);
         items.push_back({2, 0, std::nullopt, source->Guid(), name ? *name : source->Chunk->Label.str(), description.value_or(""),
                          definition[ObjdField::Price], std::string("objects/") + hex, std::move(icon), std::move(preview)});
     }
@@ -207,11 +213,16 @@ Json SpecialBuildCatalogPage::Roofs(const std::string& game, int offset, int cou
     std::vector<Json> items;
     for (std::size_t id = 0; id < styles.size(); id++) {
         const auto& style = styles[id];
-        const auto path = LotRoof::MaterialPath(game, style);
-        std::optional<Base::Bytes> data;
-        if (path && Base::FileExists(*path)) data = Base::ReadAllBytes(*path);
-        auto icon = CatalogBitmap::StoreIfBitmap(data, 1, session);
-        auto preview = RoofPatternPreview(data, session);
+        const auto material = [&] {
+            const auto path = LotRoof::MaterialPath(game, style);
+            std::optional<Base::Bytes> data;
+            if (path && Base::FileExists(*path)) data = Base::ReadAllBytes(*path);
+            return data;
+        };
+        auto icon = CatalogPictures::Get(game, "r/" + style + "i",
+                                         [&] { return CatalogBitmap::StoreIfBitmap(material(), 1, session); });
+        auto preview = CatalogPictures::Get(game, "r/" + style + "p",
+                                            [&] { return RoofPatternPreview(material(), session); });
         items.push_back(Json::Object({{"id", static_cast<int>(id)},
                                       {"name", style},
                                       {"description", ""},

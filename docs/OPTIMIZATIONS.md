@@ -136,6 +136,8 @@ finish opening in four minutes before the last row (one preview alone took 33 MB
 | Interface pictures of more than 256 colours also wait for their upload deflated | not measured separately | maybe |
 | Roof and foundation pictures of the build panel drawn at their size on screen, not four times it (PS2) | 33 MB to 1.5 MB to make one preview; build mode opens (31.7 to 32.1 MB, peak 34.1) | no |
 
+| Catalog pictures made when the disc is built, by the pages' own code (`tools/index`, `CatalogPictures`): 675 pictures, lossless, 3.6 MB. No pictures are rendered or written to RAM in the game | buy page 4.8 to 1.9 s (mean of 7 full pages), entering buy mode 8.2 to 4.7 s; peak while browsing 34.9 to 32.7 MB; disc build +2 s | maybe: any port could ship them made |
+
 Not yet: a tool change that does re-export in build mode (walls, doors and windows) holds two scenes at once and takes
 the peak to 46 MB.
 

@@ -590,13 +590,13 @@ std::string SimulationServer::ObjectCatalogName(World& current, XObject& item) {
 
 Json SimulationServer::ObjectDisposePreview(World& current, XObject& item) {
     if (const auto masterEntry = ResolveCatalogEntry(current, item)) {
-        auto preview = ObjectCatalog::CatalogPreview(*masterEntry, SceneDirectory());
+        auto preview = ObjectCatalog::PagePicture(*masterEntry, true, SceneDirectory(), game);
         if (!preview.IsNull()) return preview;
     }
     const auto guid = static_cast<std::uint32_t>(item.TypeRecord ? item.TypeRecord->Key : 0);
     if (registry) {
         if (const auto entry = registry->Find(guid)) {
-            auto preview = ObjectCatalog::CatalogPreview(*entry, SceneDirectory());
+            auto preview = ObjectCatalog::PagePicture(*entry, true, SceneDirectory(), game);
             if (!preview.IsNull()) return preview;
         }
     }

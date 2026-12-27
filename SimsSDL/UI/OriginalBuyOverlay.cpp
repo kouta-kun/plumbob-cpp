@@ -7,6 +7,7 @@
 #include "Base/File.hpp"
 #include "SimsSDL/Core/OriginalUiLayouts.hpp"
 #include "SimsSDL/Core/PlacementTooltip.hpp"
+#include "SimsSimulation/CatalogPictures.hpp"
 
 namespace SimsSDL {
 
@@ -26,23 +27,27 @@ std::string Grouped(int value) {
     return (value < 0 ? "-" : "") + digits;
 }
 
+UIImage Thumbnail(const GameplayPanelState::Image& image, int width, int height, const Base::Bytes& rgba, bool alpha) {
+    if (width <= 0 || height <= 0 || width > 512 || height > 512 || width % image.Columns != 0 ||
+        height % image.Rows != 0)
+        throw ContentError("Invalid catalog thumbnail dimensions");
+    return CreateImage(width, height, rgba, !alpha, false, alpha);
+}
+
 // An empty image stands for one that is not there.
 UIImage LoadThumbnail(const std::optional<GameplayPanelState::Image>& image, const std::string& root) {
     if (!image) return {};
+    if (image->Columns <= 0 || image->Rows <= 0) throw ContentError("Invalid catalog thumbnail dimensions");
+    if (const auto made = SimsSimulation::CatalogPictures::Read(image->File))
+        return Thumbnail(*image, made->Width, made->Height, made->Rgba, made->Alpha);
     const std::filesystem::path file(image->File);
     if (image->File.empty() || file.filename() != file)
         throw ContentError("Catalog thumbnail escapes scene directory or exceeds size limit");
     const auto path = (std::filesystem::path(root) / file).string();
     if (std::filesystem::file_size(path) > 4u * 1024 * 1024)
         throw ContentError("Catalog thumbnail escapes scene directory or exceeds size limit");
-    if (image->Columns <= 0 || image->Rows <= 0) throw ContentError("Invalid catalog thumbnail dimensions");
     const SimsBitmap bitmap(Base::ReadAllBytes(path));
-    const int width = bitmap.Width(), height = bitmap.Height();
-    if (width <= 0 || height <= 0 || width > 512 || height > 512 || width % image->Columns != 0 ||
-        height % image->Rows != 0)
-        throw ContentError("Invalid catalog thumbnail dimensions");
-    const bool alpha = bitmap.HasAlpha();
-    return CreateImage(width, height, bitmap.Rgba(), !alpha, false, alpha);
+    return Thumbnail(*image, bitmap.Width(), bitmap.Height(), bitmap.Rgba(), bitmap.HasAlpha());
 }
 
 double FrameWidth(const UIImage& image) { return image.Size.Width / 4.0; }

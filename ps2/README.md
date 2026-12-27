@@ -13,6 +13,11 @@ The disc also gets indexes of the game files, so that start-up need not read the
 object archive and `animations.idx`, made by `tools/index` (`make_iso.py` builds it in `ps2/build/host`, or uses
 `SIMS_INDEX`). An index that is missing or does not match its files is ignored and the files are scanned.
 
+The same program puts the buy and build catalog's pictures in `CatalogPictures.bin`, so that the game renders none of
+them (`SimsSimulation/CatalogPictures.hpp`). Pictures the file does not have (custom content) are made as on a PC. It finds
+a picture by object GUID, floor or wall file name or roof name, not by content, so it belongs to the disc it was made
+for.
+
 PCSX2 settings: Emulation: enable 128 MB RAM, and Fast CDVD (much shorter load). Controllers, USB port 1: HID Mouse,
 with the pointer and both buttons bound. A DualShock in port 1 works too (see `client.cpp` for the buttons).
 

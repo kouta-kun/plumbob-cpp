@@ -3,7 +3,8 @@
 
 The files go into a few large archives (P0.PAK, ...) listed in FILES.IDX, which ps2/vfs.cpp serves as "pak:/game"
 and "pak:/work". Only the base game goes on it (see KEEP). Needs xorriso, PS2DEV and PS2SDK.
-The disc also carries indexes of the game's files (tools/index), which spare the console reading them all at start-up.
+The disc also carries indexes of the game's files (tools/index), which spare the console reading them all at start-up,
+and the catalog's pictures, made ahead by the same program.
 The program that makes them is built with CMake into ps2/build/host; SIMS_INDEX names one already built.
 The disc holds the game's own data: it is for its owner only.
 """

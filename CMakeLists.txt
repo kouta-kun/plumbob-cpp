@@ -123,8 +123,8 @@ target_link_libraries(SimsSimulation PRIVATE sims_simulation)
 
 # Loads a lot without a renderer and reports memory; ps2/build.sh builds the same program for the PS2.
 # The indexes ps2/make_iso.py puts on the disc.
-add_executable(sims_index tools/index/index.cpp)
-target_link_libraries(sims_index PRIVATE sims_simulation)
+add_executable(sims_index tools/index/index.cpp tools/index/pictures.cpp)
+target_link_libraries(sims_index PRIVATE sims_sdl_content sims_simulation)
 
 add_executable(sims_bake tools/bake/bake.cpp)
 target_link_libraries(sims_bake PRIVATE sims_simulation)

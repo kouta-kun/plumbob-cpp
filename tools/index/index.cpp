@@ -1,6 +1,6 @@
-// sims_index <game> <out>: the indexes the PS2 disc carries beside the game's files (no C# counterpart):
-// <archive>.idx for every object archive (ObjectRegistry) and animations.idx (AvatarAnimations), written below <out> at
-// the places they take below <game>. <game> must hold exactly the files the disc will: ps2/make_iso.py arranges that.
+// sims_index <game> <out>: what the PS2 disc carries beside the game's files (no C# counterpart):
+// <archive>.idx for every object archive (ObjectRegistry), animations.idx (AvatarAnimations) and CatalogPictures.bin
+// (CatalogPictures), written below <out> at the places they take below <game>. <game> must hold exactly the files the disc will: ps2/make_iso.py arranges that.
 #include <cstdio>
 #include <exception>
 
@@ -8,6 +8,8 @@
 #include "Base/Path.hpp"
 #include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsSimulation/AvatarAnimations.hpp"
+#include "SimsSimulation/CatalogPictures.hpp"
+#include "tools/index/pictures.hpp"
 
 int main(int argc, char** argv) {
     if (argc != 3) {
@@ -28,6 +30,8 @@ int main(int argc, char** argv) {
             write(archive.substr(game.size() + 1) + ".idx", SimsEngine::Content::ObjectRegistry::ArchiveIndex(archive));
         }
         write(SimsSimulation::AvatarAnimations::IndexName, SimsSimulation::AvatarAnimations::Index(game, registry.get()));
+        WriteCatalogPictures(*registry, game, Base::Path::Combine(out, "session"),
+                             Base::Path::Combine(out, std::string(SimsSimulation::CatalogPictures::FileName)));
     } catch (const std::exception& error) {
         std::fprintf(stderr, "sims_index: %s\n", error.what());
         return 1;

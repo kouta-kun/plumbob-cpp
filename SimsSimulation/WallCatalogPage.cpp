@@ -16,6 +16,7 @@
 #include "SimsEngine/World/FoundationTool.hpp"
 #include "SimsEngine/World/WallpaperCatalog.hpp"
 #include "SimsSimulation/CatalogBitmap.hpp"
+#include "SimsSimulation/CatalogPictures.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
 namespace SimsSimulation {
@@ -335,13 +336,19 @@ Json WallCatalogPage::Page(const std::string& game, std::uint8_t language, int o
     Json page = Json::Array();
     for (std::size_t i = static_cast<std::size_t>(offset); i < items.size() && i < static_cast<std::size_t>(offset) + count; i++) {
         const auto& item = items[i];
-        Json icon;
-        if (item.BmpChunkId && walls) {
-            if (const auto* bmp = walls->Find(ResourceType::Parse("BMP_"), *item.BmpChunkId))
-                icon = CatalogBitmap::StoreIfBitmap(bmp->Data().ToArray(), 2, session);
-        }
-        if (icon.IsNull() && walls) icon = WallThumbnailIcon(*walls, *item.ArtFile, item.PatternSpriteId, session);
-        const Json preview = walls ? WallpaperFlatPreview(*walls, *item.ArtFile, item.PatternSpriteId, session) : Json();
+        const auto key = "w/" + item.File + "/" + std::to_string(item.Id);  // foundation sides show the same pictures
+        const auto icon = CatalogPictures::Get(game, key + "i", [&] {
+            Json made;
+            if (item.BmpChunkId && walls) {
+                if (const auto* bmp = walls->Find(ResourceType::Parse("BMP_"), *item.BmpChunkId))
+                    made = CatalogBitmap::StoreIfBitmap(bmp->Data().ToArray(), 2, session);
+            }
+            if (made.IsNull() && walls) made = WallThumbnailIcon(*walls, *item.ArtFile, item.PatternSpriteId, session);
+            return made;
+        });
+        const auto preview = CatalogPictures::Get(game, key + "p", [&] {
+            return walls ? WallpaperFlatPreview(*walls, *item.ArtFile, item.PatternSpriteId, session) : Json();
+        });
         page.Add(Json::Object({{"id", item.Id},
                                {"name", item.Name},
                                {"description", item.Description},

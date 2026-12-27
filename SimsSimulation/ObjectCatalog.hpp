@@ -64,6 +64,11 @@ struct ObjectCatalog {
     static Base::Json CatalogIcon(const SimsEngine::Content::ObjectEntry& item, const std::string& session);
     static Base::Json CatalogPreview(const SimsEngine::Content::ObjectEntry& item, const std::string& session);
 
+    // CatalogIcon or CatalogPreview as the catalog pages want them: the picture made ahead, where the game folder has one
+    // (CatalogPictures).
+    static Base::Json PagePicture(const SimsEngine::Content::ObjectEntry& item, bool preview, const std::string& session,
+                                  const std::optional<std::string>& game);
+
     static std::optional<Image> GenerateProductSpeechIcon(const SimsEngine::Content::ObjectEntry& item, int size = 16);
     static Image FitSpeechImage(int width, int height, const Base::Bytes& rgba, int size);
     static std::optional<Base::Bytes> RenderedIcon(const SimsEngine::Content::ObjectEntry& item);
