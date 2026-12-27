@@ -7,15 +7,15 @@
 namespace Base {
 
 Bytes ZlibCompress(ByteSpan data, int level) {
-    uLongf size = compressBound(static_cast<uLong>(data.size()));
-    Bytes out(size);
 #ifdef _EE
     // A small window and tables, 8 KB at most each: compress2's are 64 KB pieces, which the PS2's heap runs short of.
     z_stream stream{};
     if (deflateInit2(&stream, level, Z_DEFLATED, 12, 5, Z_DEFAULT_STRATEGY) != Z_OK)
         throw InvalidOperationException("zlib could not start");
-    // compressBound is for the default window; a small one can need a little more.
-    out.resize(deflateBound(&stream, static_cast<uLong>(data.size())));
+    // compressBound is for the default window; a small one can need a little more. Allocated once, at this bound:
+    // growing a compressBound buffer by those few bytes doubled it, to 962 KB for a full-screen picture.
+    Bytes out(deflateBound(&stream, static_cast<uLong>(data.size())));
+    uLongf size = 0;
     stream.next_in = const_cast<Bytef*>(data.data());
     stream.avail_in = static_cast<uInt>(data.size());
     stream.next_out = out.data();
@@ -25,6 +25,8 @@ Bytes ZlibCompress(ByteSpan data, int level) {
     deflateEnd(&stream);
     if (result != Z_STREAM_END) throw InvalidOperationException("zlib could not compress the data");
 #else
+    uLongf size = compressBound(static_cast<uLong>(data.size()));
+    Bytes out(size);
     if (compress2(out.data(), &size, data.data(), static_cast<uLong>(data.size()), level) != Z_OK)
         throw InvalidOperationException("zlib could not compress the data");
 #endif
