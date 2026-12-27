@@ -507,7 +507,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     Base::HashSet<int>& nonInteractiveIds = self->nonInteractiveIds;
 
     TerrainList terrain(lotSize);                            // animating: unused (the C# null)
-    std::vector<std::tuple<Vertex, int, int>> meshVertices;   // animating: unused
+    MeshVertexList meshVertices;                             // animating: unused
     if (prevStatic == nullptr && last) {
         terrain = std::move(last->Terrain);  // for its memory
         terrain.clear();
@@ -527,14 +527,11 @@ SceneExporter::BuildResult SceneExporter::Build(
     const int animationStart = animating ? static_cast<int>(textures.size()) : 0;
     FileMap files;
     MeshList meshes;
-    std::vector<SceneSprite> sprites;
+    SpriteList sprites;  // refilled in the blocks of the last scene's list
     if (last) {
         sprites = std::move(last->Sprites);
         sprites.clear();
     }
-    // At once, at the size the last whole scene needed and a little over: doubling asks for much more in one piece.
-    static std::size_t wholeSceneSprites = 0;
-    if (!animating) sprites.reserve(wholeSceneSprites + wholeSceneSprites / 16);
     Base::HashSet<std::string>& missingResources = self->missingResources;
     std::shared_ptr<const IffFile> floorArtwork;
     if (animating && kept.HasFloorArtwork) {
@@ -4234,7 +4231,7 @@ SceneExporter::BuildResult SceneExporter::Build(
 
         // The C# reuses the shifted sprite records of the previous frame when the shift is unchanged; the values are
         // the same either way, so each frame builds them afresh.
-        std::vector<SceneSprite> animatedSprites;
+        SpriteList animatedSprites;
         if (!sprites.empty()) {
             std::vector<std::pair<float, int>> order;
             order.reserve(sprites.size());
@@ -4249,7 +4246,6 @@ SceneExporter::BuildResult SceneExporter::Build(
                 if (!aNaN && a.first != b.first) return a.first < b.first;
                 return a.second < b.second;
             });
-            animatedSprites.reserve(order.size());
             for (const auto& entry : order) {
                 SceneSprite shifted = sprites[static_cast<std::size_t>(entry.second)];
                 shifted.X = shifted.X + dx;
@@ -4904,7 +4900,6 @@ SceneExporter::BuildResult SceneExporter::Build(
                                    LotGeometry::MaxAboveGroundStories);
     exported->Lighting = std::move(lighting);
     exported->Textures = textures;
-    if (!animating) wholeSceneSprites = sprites.size();
     exported->Sprites = std::move(sprites);
     exported->SoundSources = std::move(soundSources);
     exported->Terrain = std::move(terrain);

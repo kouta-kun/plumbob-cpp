@@ -39,6 +39,12 @@ struct SceneDump {
         out << v.size() << ':';
         for (const auto& item : v) Put(item);
     }
+    template <class T>
+    void Put(const Base::ChunkedVector<T>& v) {
+        out << '[' << v.size() << ": ";
+        for (const auto& item : v) Put(static_cast<const T&>(item));
+        out << "] ";
+    }
     void Put(const std::vector<bool>& v) {
         out << '[' << v.size() << ": ";
         for (const bool item : v) Put(item);

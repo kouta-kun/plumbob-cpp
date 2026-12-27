@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "Base/Base64.hpp"
+#include "Base/ChunkedVector.hpp"
 #include "Base/Collections.hpp"
 #include "Base/CornerList.hpp"
 #include "Base/HalfImage.hpp"
@@ -299,7 +300,7 @@ struct SceneExporter {
         float HeightMeters = 0;
     };
     // The vertex of a mesh and the tile it came from: (Vertex, TileX, TileY).
-    using MeshVertexList = std::vector<std::tuple<Vertex, int, int>>;
+    using MeshVertexList = Base::ChunkedVector<std::tuple<Vertex, int, int>>;  // in pieces, as SpriteList
     static float FoundationAreaLift(const SimsEngine::World::LotFoundation* foundation, int left, int top, int right, int bottom);
     static constexpr int StairwellSoilSize = 32;
     static std::vector<std::uint8_t> StairwellSoil(float shade);
@@ -554,6 +555,8 @@ struct SceneExporter {
     using WallTextureKey = std::tuple<std::uint16_t, const SimsEngine::Formats::IffFile*, std::uint16_t, std::uint16_t, int, bool, int, bool>;
     using WallTextures = Base::Dictionary<WallTextureKey, int, TupleHash>;
 
+    // A lot's sprites are too long for one array in the PS2's heap.
+    using SpriteList = Base::ChunkedVector<SceneSprite>;
     // The records Build produces and the animation passes patch. Unlike the sprite records they carry no
     // JsonIgnore attributes: every member is written, nulls as null, in this order.
     struct CutawaySceneDelta {
@@ -562,7 +565,7 @@ struct SceneExporter {
         int StaticStart = 0;
         int RemoveCount = 0;
         std::vector<Texture> Textures;
-        std::vector<SceneSprite> Sprites;
+        SpriteList Sprites;
         Base::Json ToJson() const;
     };
     struct ExportedLotScene {
@@ -579,7 +582,7 @@ struct SceneExporter {
         int Stories = 0;
         std::optional<SceneLighting::State> Lighting;
         std::vector<Texture> Textures;
-        std::vector<SceneSprite> Sprites;
+        SpriteList Sprites;
         std::vector<SoundSourceRecord> SoundSources;
         TerrainList Terrain;
         float PlacementLift = 0;
@@ -610,7 +613,7 @@ struct SceneExporter {
         std::optional<SceneLighting::State> Lighting;
         std::vector<std::string> MissingResources;
         std::vector<Texture> Textures;
-        std::vector<SceneSprite> Sprites;
+        SpriteList Sprites;
         std::vector<Base::Json> Meshes;
         std::vector<CensorRect> CensorRects;
         std::optional<std::vector<OverheadFeedbackRecord>> OverheadFeedback;
@@ -641,7 +644,7 @@ struct SceneExporter {
         int TextureStart = 0;
         std::optional<SceneLighting::State> Lighting;
         std::vector<Texture> Textures;
-        std::vector<SceneSprite> Sprites;
+        SpriteList Sprites;
         std::vector<DirectAnimationMesh> Meshes;
         std::vector<CensorRect> CensorRects;
         std::optional<std::vector<OverheadFeedbackRecord>> OverheadFeedback;
@@ -738,7 +741,7 @@ struct SceneExporter {
         int CachedLightingPhase = -1;
         std::int16_t CachedLightingHouse = -1;
         std::int64_t LastAnimatedUpdates = -1;
-        std::optional<std::vector<SceneSprite>> CachedNonCarriedObjectSprites;
+        std::optional<SpriteList> CachedNonCarriedObjectSprites;
         std::optional<std::vector<SceneLighting::Light>> CachedSubTickLights;
         std::shared_ptr<const SimsEngine::Formats::IffFile> FloorArtwork;
         bool HasFloorArtwork = false;
@@ -774,7 +777,7 @@ struct SceneExporter {
         Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash> WallStripTextures;
         Base::Dictionary<std::tuple<int, int>, int, TupleHash> WallSplitTextureIds;
         std::optional<std::size_t> StaticMeshCount;  // of Exported->Meshes: those of no object, which come first
-        std::optional<std::vector<std::tuple<Vertex, int, int>>> StaticMeshVertices;
+        std::optional<MeshVertexList> StaticMeshVertices;
         float StaticMinX = 0, StaticMaxX = 0, StaticMinY = 0, StaticMaxY = 0;
         bool HasStaticBounds = false;
         bool HasCachedScenery = false;
@@ -801,7 +804,7 @@ struct SceneExporter {
                                                     const Kept& kept);
     // Returns the stored scene path, or nothing when the delta cannot be applied.
     static std::optional<std::string> CommitCutawayDelta(
-        Kept& kept, AnimationState& retain, std::int64_t revision, const std::string& directory, const std::vector<SceneSprite>& sprites,
+        Kept& kept, AnimationState& retain, std::int64_t revision, const std::string& directory, const SpriteList& sprites,
         int wallSpriteStart, int wallSpriteEnd, const std::vector<Texture>& textures, const FileMap& files,
         const std::optional<Mask>& cutawayMask, const std::optional<Mask>& wallAdjacentTiles,
         const std::optional<SimsEngine::Formats::LotArray>& viewLevelWalls,
@@ -886,7 +889,7 @@ struct SceneExporter {
         const SimsEngine::Content::ObjectRegistry& registry, int lotSize, int viewLevel, const LotCamera& camera,
         const std::vector<float>& heights, float baseHeight, const std::function<bool(int, int)>& isInThumbnailLot,
         const RoofCoverageByLevel* roofGrids, const ShadowedObjectTiles& shadowedObjectTiles, std::vector<Texture>& textures,
-        FileMap& files, std::vector<SceneSprite>& sprites, MeshList& meshes, MeshVertexList& meshVertices);
+        FileMap& files, SpriteList& sprites, MeshList& meshes, MeshVertexList& meshVertices);
 
     // ---- SceneExporter.SpriteModifiers.cs ----
     struct CapturedGroupObject {

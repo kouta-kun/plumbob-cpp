@@ -68,6 +68,13 @@ TEST_CASE("BitmapCodec round trips 24-bit bitmaps") {
     CHECK(read.Height == 3);
     CHECK(read.Rgba == rgba);
     CHECK_THROWS_AS(BitmapCodec::Read(Base::Bytes(60, 0)), Base::InvalidDataException);
+    CHECK(BitmapCodec::Check(Base::Bytes(bmp.begin(), bmp.begin() + 54), bmp.size()) == 5);
+    const auto strip = BitmapCodec::ReadColumns(bmp, 3, 4);  // two columns are left
+    CHECK(strip.Width == 2);
+    CHECK(strip.Height == 3);
+    Base::Bytes expected;
+    for (int y = 0; y < 3; y++) expected.insert(expected.end(), rgba.begin() + (y * 5 + 3) * 4, rgba.begin() + (y + 1) * 5 * 4);
+    CHECK(strip.Rgba == expected);
 }
 
 TEST_CASE("Neighborhoods names and slots") {

@@ -83,8 +83,10 @@ bool SceneExporter::HasProductSpeechBuffers(const std::string& gameRoot) {
             const auto* medium = archive->Find("Other/SpeechMedium.bmp");
             const auto* large = archive->Find("Other/SpeechLarge.bmp");
             if (medium != nullptr && large != nullptr) {
-                (void)BitmapCodec::Read(archive->Read(*medium).ToArray());
-                (void)BitmapCodec::Read(archive->Read(*large).ToArray());
+                // Headers only: decoded, the large one is 450 KB, which a running PS2 may not have in one piece.
+                for (const auto* entry : {medium, large})
+                    BitmapCodec::Check(archive->ReadSliceBytes(entry->Offset, std::min(entry->Size, 54)),
+                                       static_cast<std::size_t>(entry->Size));
                 result = true;
             }
         } catch (const Base::IOException&) {

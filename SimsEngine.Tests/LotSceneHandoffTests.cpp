@@ -165,9 +165,12 @@ TEST_SUITE("LotSceneHandoffTests") {
         direct.RestoreTerrain();
         auto parsed = LotScene::FromJson(Exporter::BuildJsonScene(*payload).ToString());
         // The one difference, as in the C#: a sprite of no object has no ID rather than 0.
-        for (auto* sprites : {&parsed.Sprites, &parsed.Scenery->front()})
-            for (auto& sprite : *sprites)
+        const auto drop = [](auto& sprites) {
+            for (auto& sprite : sprites)
                 if (sprite.ObjectID == 0) sprite.ObjectID.reset();
+        };
+        drop(parsed.Sprites);
+        drop(parsed.Scenery->front());
         CHECK(Tests::Dump(direct) == Tests::Dump(parsed));
         CHECK(root == SimsSimulation::InMemorySessionAssets::Canonicalize("/lot-scene-handoff-test"));
         SimsSimulation::InMemorySessionAssets::DeleteFile(path);

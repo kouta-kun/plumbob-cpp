@@ -55,7 +55,7 @@ Base::Bytes BitmapCodec::Write(int width, int height, const Base::Bytes& rgba) {
     return data;
 }
 
-DecodedBitmap BitmapCodec::Read(const Base::Bytes& data) {
+int BitmapCodec::Check(const Base::Bytes& data, std::size_t fileSize) {
     if (data.size() < 54 || data[0] != 'B' || data[1] != 'M') throw Base::InvalidDataException("Not a BMP");
     const int pixels = GetInt32(data, 10);
     const int header = GetInt32(data, 14);
@@ -63,16 +63,32 @@ DecodedBitmap BitmapCodec::Read(const Base::Bytes& data) {
     const int rawHeight = GetInt32(data, 22);
     if (rawHeight == INT32_MIN) throw Base::InvalidDataException("BMP dimensions are invalid");
     const int height = std::abs(rawHeight);
+    const int size = static_cast<int>(fileSize);
+    if (width < 1 || width > 4096 || height < 1 || height > 4096 || pixels < 0 || pixels > size || header < 40 || 14 + header > size)
+        throw Base::InvalidDataException("BMP dimensions are invalid");
+    return width;
+}
+
+DecodedBitmap BitmapCodec::Read(const Base::Bytes& data) { return ReadColumns(data, 0, INT32_MAX); }
+
+DecodedBitmap BitmapCodec::ReadColumns(const Base::Bytes& data, int left, int columns) {
+    Check(data, data.size());
+    const int pixels = GetInt32(data, 10);
+    const int header = GetInt32(data, 14);
+    const int width = GetInt32(data, 18);
+    const int rawHeight = GetInt32(data, 22);
+    const int height = std::abs(rawHeight);
     const int bits = GetUInt16(data, 28);
     const std::uint32_t compression = static_cast<std::uint32_t>(GetInt32(data, 30));
     const int size = static_cast<int>(data.size());
-    if (width < 1 || width > 4096 || height < 1 || height > 4096 || pixels < 0 || pixels > size || header < 40 || 14 + header > size)
-        throw Base::InvalidDataException("BMP dimensions are invalid");
-    Base::Bytes rgba(static_cast<std::size_t>(width * height * 4));
+    left = std::clamp(left, 0, width);
+    const int kept = std::clamp(columns, 0, width - left);
+    Base::Bytes rgba(static_cast<std::size_t>(kept * height * 4));
     const auto row = [&](int y) { return rawHeight > 0 ? height - 1 - y : y; };
     const auto put = [&](int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a = 255) {
         if (static_cast<unsigned>(x) >= static_cast<unsigned>(width) || static_cast<unsigned>(y) >= static_cast<unsigned>(height)) return;
-        const std::size_t offset = static_cast<std::size_t>((row(y) * width + x) * 4);
+        if (x < left || x >= left + kept) return;
+        const std::size_t offset = static_cast<std::size_t>((row(y) * kept + x - left) * 4);
         rgba[offset] = r;
         rgba[offset + 1] = g;
         rgba[offset + 2] = b;
@@ -157,7 +173,7 @@ DecodedBitmap BitmapCodec::Read(const Base::Bytes& data) {
     } else {
         throw Base::InvalidDataException("Unsupported " + std::to_string(bits) + "-bit BMP");
     }
-    return {width, height, std::move(rgba)};
+    return {kept, height, std::move(rgba)};
 }
 
 }  // namespace SimsSimulation

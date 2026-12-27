@@ -13,7 +13,7 @@ struct SceneAnimation {
     long long BaseRevision = 0, Sequence = 0;
     int TextureStart = 0;  // Textures replaces everything from here on
     std::vector<LotScene::Texture> Textures;
-    std::vector<LotScene::Sprite> Sprites;
+    LotScene::SpriteList Sprites;
     LotScene::MeshList Meshes;
     std::vector<LotScene::CensorRect> CensorRects;
     std::optional<SceneLighting> Lighting;

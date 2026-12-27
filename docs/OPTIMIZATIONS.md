@@ -144,7 +144,11 @@ after trimming). The heap there is fragmented, so what matters is large contiguo
 | The renderer's mesh lists are deques, with the lot's ground written into the buffer of the last one, its outer ring kept as empty triangles | see above | the deques no; the buffer maybe |
 | The lot's ground keeps each grid point once, with 2-byte indices, not six corners a tile: exporter, renderer scene and (PS2) vertex buffer, which is still written over the last one (`Base::CornerList`) | data in use paused 16.5 to 16.1 MB (house 5), heap high-water mark 0.3 MB lower, picture unchanged; the PS2 ground rebuild takes 53-60 ms | yes for the lists (they read as before); the indexed vertex buffer needs an indexed draw in the PC shaders |
 | The renderer's sprite and texture lists have spare room for animation frames | see above | maybe |
-| The exporter's sprite list is reserved at the last whole scene's size | see above | yes |
+| The long sprite lists (exporter, animation frames, renderer) are kept in blocks of 8 KB (`Base/ChunkedVector.hpp`) that stay with the list when it is emptied and moved on; the renderer puts the unmoving items first without `std::stable_partition`'s buffer | no request for them as large as the list (over 200 KB was seen) | maybe: a PC has the memory |
+| Route search's one-cell-per-tile table in the same blocks, not one array of 128 KB | that request no longer makes a walk be given up | no |
+| The exporter's list of the static mesh corners in the same blocks | no request of 160 KB when a scene is built | maybe |
+| The check that the speech balloon pictures exist reads their 54-byte headers, not both whole and decoded (450 KB for one, to be thrown away) | not measured (made while looking for the next row's cause) | yes, if the C# decodes them only to check |
+| A dialog's job icon is cut from its sheet by decoding only that frame's columns, not the whole sheet (450 KB) | the same: the request that ended long runs at game 15:04 | yes |
 | zlib compresses with a 4 KB window and small tables on the PS2: its default state is 64 KB pieces | removes one of the requests that failed | no |
 
 Small blocks (PS2 only, `ps2/pool.hpp`): requests of up to 128 bytes come from a static 2.5 MB pool of 2 KB pages, one

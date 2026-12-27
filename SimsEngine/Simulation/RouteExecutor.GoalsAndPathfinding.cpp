@@ -13,6 +13,7 @@
 #include <set>
 #include <tuple>
 
+#include "Base/ChunkedVector.hpp"
 #include "Base/Exceptions.hpp"
 #include "SimsEngine/Formats/InteractionTable.hpp"
 #include "SimsEngine/Formats/ObjectDefinition.hpp"
@@ -1200,7 +1201,8 @@ std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorParti
     const int mapWidth = map.Width;
     const int mapHeight = map.Height;
     const int tileCount = mapWidth * mapHeight;
-    std::vector<PartitionCell> singleTileCells(static_cast<std::size_t>(tileCount));
+    Base::ChunkedVector<PartitionCell> singleTileCells;  // 128 KB as one array, which the PS2's heap may not have
+    singleTileCells.resize(static_cast<std::size_t>(tileCount));
     std::vector<std::uint8_t> tilePresent(static_cast<std::size_t>(tileCount));
     // An empty list is the C#'s null; a split tile always has cells.
     std::vector<std::vector<PartitionCell>> splitTileCells(static_cast<std::size_t>(tileCount));

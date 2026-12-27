@@ -96,7 +96,6 @@ SceneAnimation ToAnimation(const Exported::DirectAnimationFrame& frame) {
         if (!t.Encoding.empty()) texture.Encoding = t.Encoding;
         animation.Textures.push_back(std::move(texture));
     }
-    animation.Sprites.reserve(frame.Sprites.size());
     for (const auto& sprite : frame.Sprites) animation.Sprites.push_back(ToSprite(sprite));
     for (const auto& m : frame.Meshes) {
         LotScene::Mesh mesh;

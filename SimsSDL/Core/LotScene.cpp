@@ -105,6 +105,8 @@ template <class T>
 void Get(const Json& json, std::deque<T>& out);
 template <class T>
 void Get(const Json& json, ::Base::CornerList<T>& out);
+template <class T>
+void Get(const Json& json, Base::ChunkedVector<T>& out);
 
 template <class T>
 void Get(const Json& json, std::vector<T>& out) {
@@ -137,6 +139,17 @@ void Get(const Json& json, ::Base::CornerList<T>& out) {
         T value{};
         Get(item, value);
         out.push_back(value);
+    }
+}
+
+template <class T>
+void Get(const Json& json, Base::ChunkedVector<T>& out) {
+    if (!json.IsArray()) Bad("expected an array");
+    out.clear();
+    for (const auto& item : json.Items()) {
+        T value{};
+        Get(item, value);
+        out.push_back(std::move(value));
     }
 }
 
@@ -587,7 +600,7 @@ LotScene FromExported(const Exporter::ExportedLotScene& payload) {
     s.Textures = Each<LotScene::Texture>(payload.Textures, [](const Exporter::Texture& t) {
         return LotScene::Texture{t.File, t.StoredWidth(), t.StoredHeight(), t.Encoding};
     }, 128);
-    s.Sprites = Each<LotScene::Sprite>(payload.Sprites, ToSprite, 256);  // room for animation frames
+    for (const auto& sprite : payload.Sprites) s.Sprites.push_back(ToSprite(sprite));
     s.SoundSources = Each<LotScene::SoundSource>(payload.SoundSources, [](const Exporter::SoundSourceRecord& r) {
         return LotScene::SoundSource{r.ObjectID, r.Level, r.X, r.Y, r.Z};
     });

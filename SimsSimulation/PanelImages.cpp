@@ -519,17 +519,16 @@ Json PanelImages::StoreObjectDialogBox(const Base::Bytes& bmpData, int frameInde
 
 Json PanelImages::StoreCroppedHorizontalFrame(const Base::Bytes& bmpData, int frameIndex, int frameCount, bool compositeOnThumbTemplate) {
     try {
-        const auto decoded = BitmapCodec::Read(bmpData);
-        const int width = decoded.Width, height = decoded.Height;
+        const int width = BitmapCodec::Check(bmpData, bmpData.size());
         const int safeCount = std::max(1, frameCount);
         int frameWidth = std::max(1, width / safeCount);
         const int startX = std::clamp(frameIndex, 0, safeCount - 1) * frameWidth;
         if (startX + frameWidth > width) frameWidth = width - startX;
 
-        Base::Bytes cropped(static_cast<std::size_t>(frameWidth) * height * 4);
-        for (int y = 0; y < height; y++)
-            std::copy_n(decoded.Rgba.begin() + static_cast<std::ptrdiff_t>(y * width + startX) * 4, frameWidth * 4,
-                        cropped.begin() + static_cast<std::ptrdiff_t>(y) * frameWidth * 4);
+        // Only the frame's columns are decoded: the job icon sheet is 450 KB as a whole.
+        auto frame = BitmapCodec::ReadColumns(bmpData, startX, frameWidth);
+        const int height = frame.Height;
+        Base::Bytes cropped = std::move(frame.Rgba);
 
         if (compositeOnThumbTemplate) {
             if (const auto templateBytes = ReadUiGraphicsBitmapById(4301)) {

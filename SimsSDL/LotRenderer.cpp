@@ -228,10 +228,10 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
         buildGridDirty_ = true;
         // What does not move comes first, so that an animation frame only replaces the tail: no second copy of it.
         const auto unmoving = [](const auto& item) { return item.ObjectID.value_or(0) == 0; };
-        std::stable_partition(scene_->Sprites.begin(), scene_->Sprites.end(), unmoving);
+        Base::StablePartitionInPlace(scene_->Sprites.begin(), scene_->Sprites.end(), unmoving);
         if (scene_->Meshes)
-            std::stable_partition(scene_->Meshes->begin(), scene_->Meshes->end(),
-                                  [](const LotScene::Mesh& mesh) { return mesh.ObjectID == 0; });
+            Base::StablePartitionInPlace(scene_->Meshes->begin(), scene_->Meshes->end(),
+                                         [](const LotScene::Mesh& mesh) { return mesh.ObjectID == 0; });
 
         // The last scene's buffers go first, so that the new ones can take their places in the heap.
         meshSlices_.clear();

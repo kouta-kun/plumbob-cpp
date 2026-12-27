@@ -389,7 +389,7 @@ bool SceneExporter::CutawayChangesIgnoreWallsAndPortals(Simulation::SimulationWo
 }
 
 std::optional<std::string> SceneExporter::CommitCutawayDelta(
-    Kept& kept, AnimationState& retain, std::int64_t revision, const std::string& directory, const std::vector<SceneSprite>& sprites,
+    Kept& kept, AnimationState& retain, std::int64_t revision, const std::string& directory, const SpriteList& sprites,
     int wallSpriteStart, int wallSpriteEnd, const std::vector<Texture>& textures, const FileMap& files,
     const std::optional<SceneExporter::Mask>& cutawayMask, const std::optional<SceneExporter::Mask>& wallAdjacentTiles,
     const std::optional<Formats::LotArray>& viewLevelWalls, const std::optional<std::vector<std::tuple<int, int, int, int>>>& cutawayWallPairs,
@@ -422,7 +422,8 @@ std::optional<std::string> SceneExporter::CommitCutawayDelta(
     if (2 - minX != kept.ShiftX || 2 - minY != kept.ShiftY || maxX - minX + 4 != previous->Width || maxY - minY + 4 != previous->Height)
         return std::nullopt;
 
-    std::vector<SceneSprite> wallSprites(static_cast<std::size_t>(wallSpriteEnd - wallSpriteStart));
+    SpriteList wallSprites;
+    wallSprites.resize(static_cast<std::size_t>(wallSpriteEnd - wallSpriteStart));
     for (std::size_t i = 0; i < wallSprites.size(); i++) {
         wallSprites[i] = sprites[static_cast<std::size_t>(wallSpriteStart) + i];
         wallSprites[i].X = wallSprites[i].X + kept.ShiftX;

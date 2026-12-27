@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "Base/ChunkedVector.hpp"
 #include "Base/CornerList.hpp"
 #include "Base/Memory.hpp"
 #include "SimsSDL/Core/LotZoom.hpp"
@@ -217,7 +218,9 @@ struct LotScene {
     std::optional<TerrainList> PlacementVertices;
     std::optional<std::vector<float>> OverhangLift;
     std::vector<Texture> Textures;
-    std::vector<Sprite> Sprites;
+    // In pieces: see Base/ChunkedVector.hpp.
+    using SpriteList = Base::ChunkedVector<Sprite>;
+    SpriteList Sprites;
     // The ground as drawn. FromExported leaves it out and it is worked out from PlacementVertices a vertex at a time
     // (HasTerrain, TerrainCount, TerrainAt): a second array of them was large and made again with every scene.
     std::optional<TerrainList> TerrainVertices;
