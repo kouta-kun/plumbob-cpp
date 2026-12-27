@@ -167,6 +167,9 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | What | Effect (PCSX2) | Upstream? |
 |---|---|---|
 | Blocks of up to 128 bytes from the pool | heap blocks while playing about 91,000 to 18,000; stock runs longer than without in 6 of 7 timings; free in pieces when it stops much the same (2.2 to 5.2 MB, largest 100 to 390 KB; without, 3.9 to 5.5 MB, 94 to 170 KB) | no |
+| Textures read, converted and uploaded one at a time; premultiplied in the buffer they were decoded to (PS2: one at a time) | a 256x256 texture no longer holds two extra 256 KB copies, nor every missing texture at once | maybe: the premultiply |
+| The PS2 texture converter builds a 32-bit copy of a picture only when it has more than 256 colours | 256 KB less for a 256x256 texture | no |
+| Surroundings: road vertices and ground points collected in deques; road meshes cut into pieces of 2046 vertices (PS2) | no more 190 to 260 KB single blocks there; the surroundings no longer appear in out-of-memory stops | maybe: the deques |
 
 ## Buy and build mode
 

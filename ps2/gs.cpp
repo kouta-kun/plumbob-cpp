@@ -631,21 +631,20 @@ std::uint32_t CreateTexture(int width, int height, const std::uint8_t* rgba) {
     int stride = 1;
     while (width / stride > 1024 || height / stride > 1024) stride *= 2;
     const int w = std::max(1, width / stride), h = std::max(1, height / stride);
-    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(w) * h);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            pixels[static_cast<std::size_t>(y) * w + x] =
-                Entry(rgba + (static_cast<std::size_t>(y) * stride * width + static_cast<std::size_t>(x) * stride) * 4);
+    const std::size_t count = static_cast<std::size_t>(w) * h;
+    const auto entry = [&](std::size_t i) {
+        return Entry(rgba + (i / w * stride * width + i % w * stride) * 4);
+    };
 
-    std::vector<std::uint8_t> indices(pixels.size());
+    std::vector<std::uint8_t> indices(count);
     std::uint32_t palette[256] = {};
     int colours = 0;
     {
         std::uint16_t table[1024] = {};  // index + 1
-        std::uint32_t last = ~pixels[0];
+        std::uint32_t last = ~entry(0);
         std::uint8_t lastIndex = 0;
-        for (std::size_t i = 0; i < pixels.size(); i++) {
-            const auto value = pixels[i];
+        for (std::size_t i = 0; i < count; i++) {
+            const auto value = entry(i);
             if (value != last) {
                 std::uint32_t slot = (value * 2654435761u) >> 22;
                 while (table[slot] && palette[table[slot] - 1] != value) slot = (slot + 1) & 1023;
@@ -664,6 +663,9 @@ std::uint32_t CreateTexture(int width, int height, const std::uint8_t* rgba) {
         }
     }
     if (colours > 256) {
+        // Only now is the whole picture wanted as palette entries.
+        std::vector<std::uint32_t> pixels(count);
+        for (std::size_t i = 0; i < count; i++) pixels[i] = entry(i);
         Quantize(pixels, indices, palette);
         colours = 256;
     }

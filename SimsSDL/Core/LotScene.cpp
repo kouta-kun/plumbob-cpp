@@ -796,10 +796,10 @@ std::vector<Base::Bytes> LotScene::ReadPixelsFromResolvedRoot(const std::vector<
         auto relative = texture.File;
         std::replace(relative.begin(), relative.end(), '\\', '/');
         const auto combined = Base::Path::Combine(resolvedRoot, relative);
-        const auto stored = Assets::TryReadBytes(combined);
+        auto stored = Assets::TryReadBytes(combined);
         const auto file = stored ? Assets::Canonicalize(combined) : ResolveRealPath(combined);
         if (!file.starts_with(prefix)) throw ContentError("Lot texture escapes scene directory");
-        result.push_back(DecodeTextureBytes(texture, stored ? *stored : Base::ReadAllBytes(file)));
+        result.push_back(DecodeTextureBytes(texture, stored ? std::move(*stored) : Base::ReadAllBytes(file)));
     }
     return result;
 }

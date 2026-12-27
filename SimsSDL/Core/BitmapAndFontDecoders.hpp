@@ -44,9 +44,9 @@ private:
 };
 
 struct SpritePixels {
-    // Premultiplies in linear light. `removeMagenta` and `removeBlue` clear the key colour first. With
+    // Premultiplies in linear light, in the buffer given: move it in to save a copy. `removeMagenta` and `removeBlue` clear the key colour first. With
     // `decontaminateEdges`, edge pixels first take their colour from the opaque pixels beside them.
-    static Base::Bytes PremultipliedSRGB(const Base::Bytes& pixels, bool removeMagenta = false, bool removeBlue = false,
+    static Base::Bytes PremultipliedSRGB(Base::Bytes pixels, bool removeMagenta = false, bool removeBlue = false,
                                          bool decontaminateEdges = false, int width = 0, int height = 0);
     static Base::Bytes DownsamplePremultipliedSrgbBox(const Base::Bytes& src, int srcWidth, int srcHeight);
 };

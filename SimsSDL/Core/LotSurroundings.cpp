@@ -359,7 +359,7 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
         int Edge, Low, High;
         float Elev;
     };
-    Ordered<std::tuple<int, std::optional<int>, std::optional<int>>, std::vector<LotScene::MeshVertex>> batches;
+    Ordered<std::tuple<int, std::optional<int>, std::optional<int>>, std::deque<LotScene::MeshVertex>> batches;
     std::vector<Street> streets;
     std::vector<OceanEdge> oceanEdges;
     const auto projOrigin = projected(0, 0);
@@ -434,7 +434,7 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
         return nullptr;
     };
 
-    const auto batchFor = [&](const Mesh& source) -> std::vector<LotScene::MeshVertex>& {
+    const auto batchFor = [&](const Mesh& source) -> std::deque<LotScene::MeshVertex>& {
         return batches[{source.Texture, source.NearTexture, source.FarTexture}];
     };
 
@@ -1136,9 +1136,21 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
         mesh.Texture = std::get<0>(key);
         mesh.NearTexture = std::get<1>(key);
         mesh.FarTexture = std::get<2>(key);
-        mesh.Vertices = std::move(list);
         mesh.Unlit = true;
-        Roads.push_back(std::move(mesh));
+#ifdef _EE
+        // Pieces that fit the renderer's shared vertex buffers (whole triangles): a longer run would need one buffer
+        // larger than a fragmented heap can give.
+        constexpr std::size_t Piece = 2046;
+#else
+        const std::size_t Piece = std::max<std::size_t>(list.size(), 1);
+#endif
+        for (std::size_t first = 0; first == 0 || first < list.size(); first += Piece) {
+            Mesh piece = mesh;
+            const auto begin = list.begin() + static_cast<std::ptrdiff_t>(first);
+            piece.Vertices.assign(begin, begin + static_cast<std::ptrdiff_t>(std::min(Piece, list.size() - first)));
+            Roads.push_back(std::move(piece));
+        }
+        list = {};
     }
 
     // ---- terrain heights and colours beyond the edge
@@ -1399,7 +1411,6 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
                quads((innerHiX - innerLo) / 2, (innerHiY - innerLo) / 2));  // far cells
     const std::size_t points = quads(innerHiX - innerLo + 1, innerHiY - innerLo + 1) - quads(width - 3, height - 3) +
                                quads((outerHiX - outerLo) / 2 + 1, (outerHiY - outerLo) / 2 + 1);  // at most
-    Terrain.reserve(points);
     Depths.reserve(points);
     Indices.reserve(triangles * 3);
 

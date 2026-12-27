@@ -146,24 +146,34 @@ std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene:
     for (const auto& texture : textures)
         if (!textureCache_.count(texture.File) && seen.insert(texture.File).second) missing.push_back(texture);
 
-    if (!missing.empty()) {
-        auto pixels = LotScene::ReadPixelsFromResolvedRoot(missing, sceneRoot_);
+    // The PS2 reads, converts and uploads one texture at a time: all of them decoded at once, twice over, is memory it
+    // does not have.
+#ifdef _EE
+    constexpr std::size_t Together = 1;
+#else
+    const std::size_t Together = std::max<std::size_t>(missing.size(), 1);
+#endif
+    for (std::size_t first = 0; first < missing.size(); first += Together) {
+        const std::vector<LotScene::Texture> part(
+            missing.begin() + static_cast<std::ptrdiff_t>(first),
+            missing.begin() + static_cast<std::ptrdiff_t>(std::min(first + Together, missing.size())));
+        auto pixels = LotScene::ReadPixelsFromResolvedRoot(part, sceneRoot_);
         std::vector<Base::Bytes> prepared;
         std::vector<GPUContext::Image> images;
         std::vector<bool> mipmapped;
-        prepared.reserve(missing.size());
-        for (std::size_t i = 0; i < missing.size(); i++) {
-            const auto& texture = missing[i];
+        prepared.reserve(part.size());
+        for (std::size_t i = 0; i < part.size(); i++) {
+            const auto& texture = part[i];
             prepared.push_back(texture.IsDepth() ? std::move(pixels[i])
-                                                 : SpritePixels::PremultipliedSRGB(pixels[i], false, false, true,
-                                                                                   texture.Width, texture.Height));
+                                                 : SpritePixels::PremultipliedSRGB(std::move(pixels[i]), false, false,
+                                                                                   true, texture.Width, texture.Height));
             images.push_back({texture.Width, texture.Height, texture.IsDepth(), &prepared.back()});
             mipmapped.push_back(!texture.IsDepth() && (texture.Width > 1 || texture.Height > 1));
         }
         GPU.BatchingUploads(
             [&] {
                 const auto uploaded = GPU.UploadTextures(images, mipmapped);
-                for (std::size_t i = 0; i < missing.size(); i++) textureCache_[missing[i].File] = uploaded[i];
+                for (std::size_t i = 0; i < part.size(); i++) textureCache_[part[i].File] = uploaded[i];
             },
             command);
     }

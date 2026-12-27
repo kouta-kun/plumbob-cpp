@@ -50,11 +50,12 @@ std::uint8_t EncodeSrgb(float linearValue) {
 
 }  // namespace
 
-Base::Bytes SpritePixels::PremultipliedSRGB(const Base::Bytes& pixels, bool removeMagenta, bool removeBlue,
+Base::Bytes SpritePixels::PremultipliedSRGB(Base::Bytes pixels, bool removeMagenta, bool removeBlue,
                                             bool decontaminateEdges, int width, int height) {
     if (pixels.size() % 4 != 0) throw ContentError("RGBA pixel data is not aligned");
     const auto& linear = SrgbToLinear();
-    Base::Bytes output = pixels;
+    const auto pixelCount = pixels.size() / 4;
+    Base::Bytes output = std::move(pixels);
     bool hasSemiTransparent = false, hasOpaque = false;
     for (std::size_t offset = 0; offset < output.size(); offset += 4) {
         if (removeMagenta && output[offset] >= 180 && output[offset + 1] <= 70 && output[offset + 2] >= 180)
@@ -70,7 +71,6 @@ Base::Bytes SpritePixels::PremultipliedSRGB(const Base::Bytes& pixels, bool remo
             hasSemiTransparent = true;
     }
 
-    const auto pixelCount = pixels.size() / 4;
     const bool canDecontaminate = decontaminateEdges && hasSemiTransparent && hasOpaque && width > 1 && height > 1 &&
                                   static_cast<long long>(width) * height == static_cast<long long>(pixelCount);
     if (!canDecontaminate) {
