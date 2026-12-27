@@ -1,6 +1,8 @@
 #include "SimsSDL/Core/LotScene.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
 
+#include "SimsSimulation/BitmapCodec.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -481,10 +483,16 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     const auto backgroundData = String(manifest, "backgroundImagePath")
                                     ? Base::ReadAllBytes(ResolveSessionFile(root, *String(manifest, "backgroundImagePath")))
                                     : content.Read(String(manifest, "backgroundResource").value_or(""));
-    const SimsBitmap backgroundBitmap(backgroundData);
+    const SimsBitmap backgroundBitmap(backgroundData, std::pair{0, 0});  // checked; its pixels are read below
     if (backgroundBitmap.Width() != canvasWidth_ || backgroundBitmap.Height() != canvasHeight_)
         throw ContentError("Neighborhood background dimensions differ from its manifest");
-    auto backgroundPixels = backgroundBitmap.Rgba();
+    // What each layer's first frame adds to the background: only the box around what is not the key colour is kept.
+    struct Patch {
+        int X = 0, Y = 0, Width = 0, Height = 0;
+        Base::Bytes Rgba;
+    };
+    std::vector<Patch> patches;
+    const auto keyed = [](const std::uint8_t* p) { return p[0] >= 180 && p[1] <= 70 && p[2] >= 180; };
 
     for (const auto& layer : layers) {
         const float positionX = Real(layer, "positionX"), positionY = Real(layer, "positionY");
@@ -499,23 +507,21 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
                 throw ContentError("Neighborhood animation frame exceeds 4096 pixels");
             animation.Frames.push_back(CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true));
             if (frame != 0) continue;
-            // The first frame is also drawn into the background.
-            for (int y = 0; y < bitmap.Height(); y++) {
-                const int dy = oy + y;
-                if (dy < 0 || dy >= backgroundBitmap.Height()) continue;
+            int left = bitmap.Width(), top = bitmap.Height(), right = 0, bottom = 0;
+            for (int y = 0; y < bitmap.Height(); y++)
                 for (int x = 0; x < bitmap.Width(); x++) {
-                    const int dx = ox + x;
-                    if (dx < 0 || dx >= backgroundBitmap.Width()) continue;
-                    const auto src = static_cast<std::size_t>(y * bitmap.Width() + x) * 4;
-                    const auto r = bitmap.Rgba()[src], g = bitmap.Rgba()[src + 1], b = bitmap.Rgba()[src + 2];
-                    if (r >= 180 && g <= 70 && b >= 180) continue;
-                    const auto dst = static_cast<std::size_t>(dy * backgroundBitmap.Width() + dx) * 4;
-                    backgroundPixels[dst] = r;
-                    backgroundPixels[dst + 1] = g;
-                    backgroundPixels[dst + 2] = b;
-                    backgroundPixels[dst + 3] = 255;
+                    if (keyed(&bitmap.Rgba()[static_cast<std::size_t>(y * bitmap.Width() + x) * 4])) continue;
+                    left = std::min(left, x), top = std::min(top, y);
+                    right = std::max(right, x + 1), bottom = std::max(bottom, y + 1);
                 }
+            if (left >= right) continue;
+            Patch patch{ox + left, oy + top, right - left, bottom - top, {}};
+            patch.Rgba.reserve(static_cast<std::size_t>(patch.Width) * patch.Height * 4);
+            for (int y = top; y < bottom; y++) {
+                const auto from = bitmap.Rgba().begin() + static_cast<std::ptrdiff_t>(y * bitmap.Width() + left) * 4;
+                patch.Rgba.insert(patch.Rgba.end(), from, from + static_cast<std::ptrdiff_t>(patch.Width) * 4);
             }
+            patches.push_back(std::move(patch));
         }
         animations_.push_back(std::move(animation));
     }
@@ -527,25 +533,55 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     if (mode_ == 7) largeBack = {largeBack[2], largeBack[0], largeBack[1]};
     for (const char* path : largeBack) {
         try {
-            const SimsBitmap bmp(content.Read(path));
-            if (bmp.Width() >= 64 && bmp.Height() >= 64) {
-                const int fh = bmp.Height(), sx = std::min(32, bmp.Width() - 1);
+            const auto data = content.Read(path);
+            const SimsBitmap header(data, std::pair{0, 0});
+            if (header.Width() >= 64 && header.Height() >= 64) {
+                // Only one column of it is used.
+                const auto column = SimsSimulation::BitmapCodec::ReadColumns(data, std::min(32, header.Width() - 1), 1);
+                const int fh = column.Height;
                 Base::Bytes frame(static_cast<std::size_t>(64 * fh * 4), 255);
                 for (int y = 0; y < fh; y++) {
                     const int sy = std::clamp(y, 16, std::max(16, fh - 17));
-                    const auto src = static_cast<std::size_t>(sy * bmp.Width() + sx) * 4;
+                    const auto src = static_cast<std::size_t>(sy) * 4;
                     for (int x = 0; x < 64; x++)
-                        std::copy_n(bmp.Rgba().data() + src, 3, frame.data() + static_cast<std::size_t>(y * 64 + x) * 4);
+                        std::copy_n(column.Rgba.data() + src, 3, frame.data() + static_cast<std::size_t>(y * 64 + x) * 4);
                 }
                 largeBackground_ = CreateImage(64, fh, frame);
             } else {
+                const SimsBitmap bmp(data);
                 largeBackground_ = CreateImage(bmp.Width(), bmp.Height(), bmp.Rgba());
             }
             break;
         } catch (const std::exception&) {
         }
     }
-    background_ = CreateImage(backgroundBitmap.Width(), backgroundBitmap.Height(), backgroundPixels);
+    // The background with the layers' first frames drawn in. The PS2 builds it in strips: the whole picture decoded is
+    // a larger block than its heap has.
+#ifdef _EE
+    constexpr int StripRows = 75;
+#else
+    const int StripRows = backgroundBitmap.Height();
+#endif
+    background_.clear();
+    const int width = backgroundBitmap.Width();
+    for (int first = 0; first < backgroundBitmap.Height(); first += StripRows) {
+        const int rows = std::min(StripRows, backgroundBitmap.Height() - first);
+        auto pixels = SimsBitmap(backgroundData, std::pair{first, rows}).TakeRgba();
+        for (const auto& patch : patches) {
+            for (int y = std::max(0, first - patch.Y); y < patch.Height && patch.Y + y < first + rows; y++) {
+                for (int x = std::max(0, -patch.X); x < patch.Width && patch.X + x < width; x++) {
+                    const auto* from = &patch.Rgba[static_cast<std::size_t>(y * patch.Width + x) * 4];
+                    if (keyed(from)) continue;
+                    auto* to = &pixels[static_cast<std::size_t>((patch.Y + y - first) * width + patch.X + x) * 4];
+                    to[0] = from[0];
+                    to[1] = from[1];
+                    to[2] = from[2];
+                    to[3] = 255;
+                }
+            }
+        }
+        background_.push_back(CreateImage(width, rows, std::move(pixels)));
+    }
 
     std::vector<int> seen;
     for (const auto& json : entries) {
@@ -1075,7 +1111,12 @@ std::vector<UIPart> OriginalNeighborhoodOverlay::DrawItems(CGSize canvas, float 
                              mapRect.MaxY() < canvas.Height - 0.5;
     const auto& fill = largeBackground_.Texture ? largeBackground_ : outerFill_;
     if (hasSurround) items.push_back({fill, {0, 0, canvas.Width, canvas.Height}});
-    items.push_back({background_, mapRect});
+    double stripTop = mapRect.MinY();
+    for (const auto& strip : background_) {
+        const double height = strip.Size.Height * factor;
+        items.push_back({strip, {mapRect.MinX(), stripTop, mapRect.Width, height}});
+        stripTop += height;
+    }
 
     const auto appendAnimations = [&](bool multiFrame) {
         for (const auto& animation : animations_) {

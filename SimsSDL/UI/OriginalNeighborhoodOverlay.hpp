@@ -186,7 +186,8 @@ private:
     bool pulsate_ = false;
     double frameDuration_ = 1;
     std::string music_;
-    UIImage background_, outerFill_, largeBackground_, rolloverBackground_, banner_, vacationMark_;
+    std::vector<UIImage> background_;  // top to bottom
+    UIImage outerFill_, largeBackground_, rolloverBackground_, banner_, vacationMark_;
     float rolloverBackgroundOpacity_ = 0;
     std::vector<House> houses_;  // back to front for drawing
     std::vector<int> manifestOrder_;  // indices into houses_

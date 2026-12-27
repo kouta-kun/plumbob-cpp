@@ -2,11 +2,11 @@
 
 namespace SimsSDL {
 
-UIImage CreateImage(int width, int height, const Base::Bytes& pixels, bool magenta, bool blue,
+UIImage CreateImage(int width, int height, Base::Bytes pixels, bool magenta, bool blue,
                     bool decontaminateEdges) {
     if (width <= 0 || height <= 0) throw ContentError("Cannot allocate gameplay panel texture");
     auto texture = std::make_shared<UITexture>(
-        width, height, SpritePixels::PremultipliedSRGB(pixels, magenta, blue, decontaminateEdges, width, height));
+        width, height, SpritePixels::PremultipliedSRGB(std::move(pixels), magenta, blue, decontaminateEdges, width, height));
     return {std::move(texture), {static_cast<double>(width), static_cast<double>(height)}};
 }
 

@@ -1,6 +1,8 @@
 #pragma once
 
 // BitmapAndFontDecoders.cs. SimsBitmapFont has only the bitmap path: sharp (TrueType) text is not ported.
+#include <optional>
+#include <utility>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -15,11 +17,14 @@ namespace SimsSDL {
 // An 8-bit (plain or RLE), 24-bit or 32-bit BMP. Rgba is top-down, straight alpha.
 class SimsBitmap {
 public:
-    explicit SimsBitmap(Base::ByteSpan data);
+    // `rows` {first, count}, counted from the top, keeps only those rows' pixels; the width and height stay the
+    // picture's. The whole file is checked either way.
+    explicit SimsBitmap(Base::ByteSpan data, std::optional<std::pair<int, int>> rows = std::nullopt);
 
     int Width() const { return width_; }
     int Height() const { return height_; }
     const Base::Bytes& Rgba() const { return rgba_; }
+    Base::Bytes TakeRgba() { return std::move(rgba_); }
     bool HasAlpha() const { return hasAlpha_; }
 
 private:

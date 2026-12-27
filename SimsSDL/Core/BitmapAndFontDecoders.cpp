@@ -182,7 +182,7 @@ Base::Bytes SpritePixels::DownsamplePremultipliedSrgbBox(const Base::Bytes& src,
     return dst;
 }
 
-SimsBitmap::SimsBitmap(Base::ByteSpan data) {
+SimsBitmap::SimsBitmap(Base::ByteSpan data, std::optional<std::pair<int, int>> rows) {
     const int size = static_cast<int>(data.size());
     const auto at = [&](int offset) { return data[static_cast<std::size_t>(offset)]; };
     const auto Unsigned = [&](int offset, int count = 4) {
@@ -210,7 +210,9 @@ SimsBitmap::SimsBitmap(Base::ByteSpan data) {
         throw ContentError("Unsupported BMP dimensions or encoding");
 
     const int pixelOffset = static_cast<int>(pixelOffsetU32);
-    Base::Bytes rgba(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+    const int firstRow = rows ? std::clamp(rows->first, 0, height) : 0;
+    const int rowCount = rows ? std::clamp(rows->second, 0, height - firstRow) : height;
+    Base::Bytes rgba(static_cast<std::size_t>(width) * static_cast<std::size_t>(rowCount) * 4);
     std::array<std::array<std::uint8_t, 3>, 256> palette{};
     int paletteCount = 0;
 
@@ -231,7 +233,8 @@ SimsBitmap::SimsBitmap(Base::ByteSpan data) {
 
     const auto SetPixel = [&](int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
         if (x < 0 || x >= width || y < 0 || y >= height) throw ContentError("BMP run exceeds image bounds");
-        const int row = signedHeight > 0 ? height - 1 - y : y;
+        const int row = (signedHeight > 0 ? height - 1 - y : y) - firstRow;
+        if (row < 0 || row >= rowCount) return;
         const auto off = static_cast<std::size_t>(row * width + x) * 4;
         rgba[off] = r;
         rgba[off + 1] = g;

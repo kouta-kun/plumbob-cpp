@@ -37,7 +37,7 @@ struct UIPart {
 };
 
 // OriginalGameplayOverlay.CreateImage: from straight-alpha pixels. Throws ContentError for an empty size.
-UIImage CreateImage(int width, int height, const Base::Bytes& pixels, bool magenta = false, bool blue = false,
+UIImage CreateImage(int width, int height, Base::Bytes pixels, bool magenta = false, bool blue = false,
                     bool decontaminateEdges = false);
 UIImage CreateImage(const SimsBitmapFont::HiDpiRaster& raster);
 
