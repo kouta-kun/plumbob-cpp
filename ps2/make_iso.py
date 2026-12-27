@@ -273,7 +273,7 @@ def for_disc(name, source, scratch, pictures):
 
 # The archives keep the files in this order, what a lot's load reads first and together: the drive seeks less.
 DISC_ORDER = ('.idx', 'gamedata/uitext.iff', 'uigraphics/', 'gamedata/global/', 'gamedata/objects/', 'gamedata/animation/',
-              'gamedata/', 'work/', 'userdata/')
+              'artpictures.bin', 'gamedata/', 'work/', 'userdata/')
 
 
 def disc_rank(where):

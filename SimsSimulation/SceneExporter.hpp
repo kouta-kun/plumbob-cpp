@@ -712,6 +712,10 @@ struct SceneExporter {
         Base::Dictionary<SpriteKey, int, TupleHash> SpriteTextures;
         Base::Dictionary<std::tuple<std::uint32_t, int>, std::tuple<int, int, int>, TupleHash> SpeechImageTextures;
         Base::Dictionary<SpriteKey, int, TupleHash> SpriteDepthTextures;
+        // Sprite textures earlier scenes of the lot listed and this one does not (another turn of the camera): their
+        // files are still there.
+        Base::Dictionary<SpriteKey, Texture, TupleHash> RetiredTextures;
+        Base::Dictionary<SpriteKey, Texture, TupleHash> RetiredDepthTextures;
         Base::Dictionary<std::tuple<int, int, int>, std::optional<int>, TupleHash> FloorShadowTextures;
         Base::Dictionary<std::string, int> AvatarTextures;
         Base::Dictionary<std::tuple<std::int16_t, int>, std::tuple<std::string, std::string, std::string>, TupleHash> AvatarTextureNames;
