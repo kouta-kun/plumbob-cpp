@@ -7,6 +7,11 @@
 // alpha with straight colour and alpha up to 0x80, the 256 in the order the GS reads them; then the indices, rows
 // padded to 32 (4 bit, the left pixel in the low half) or 16 pixels, the whole a multiple of 16 bytes. Every part
 // starts on a multiple of 16, as DMA needs of a buffer that does.
+//
+// The byte at 11 says what has been done to the picture. Keyed: its key colours are already clear, so it is drawn as it
+// is; what reads it back as pixels gets magenta where it is clear, as the file it was made from had. Cropped: it is a
+// box cut from a larger picture, and after the indices are 4 times 2 bytes, the box's left and top and the picture's
+// width and height.
 #pragma once
 
 #include <algorithm>
@@ -22,6 +27,7 @@ namespace Base::GsImage {
 
 constexpr std::size_t HeaderSize = 16;
 constexpr int MaxSide = 1024;  // the GS takes no larger
+constexpr std::uint8_t Keyed = 1, Cropped = 2;
 
 // The order a 256 entry palette is read in.
 constexpr int Swizzled(int i) { return (i & 0xE7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1); }
@@ -31,6 +37,8 @@ struct View {
     int Stored = 0;             // the padded width
     int Colours = 0;
     bool Narrow = false;  // 4 bit
+    std::uint8_t Flags = 0;
+    int Left = 0, Top = 0, FullWidth = 0, FullHeight = 0;  // of a cropped picture; else the picture itself
     const std::uint8_t* Palette = nullptr;
     const std::uint8_t* Indices = nullptr;
 
@@ -72,7 +80,19 @@ inline std::optional<View> Read(const std::uint8_t* data, std::size_t size) {
     const std::size_t palette = view.Narrow ? 64 : 1024;
     view.Palette = data + HeaderSize;
     view.Indices = view.Palette + palette;
-    if (size < HeaderSize + palette + ((view.IndexBytes() + 15) & ~std::size_t{15})) return std::nullopt;
+    view.Flags = data[11];
+    view.FullWidth = view.Width;
+    view.FullHeight = view.Height;
+    std::size_t end = HeaderSize + palette + ((view.IndexBytes() + 15) & ~std::size_t{15});
+    if (view.Flags & Cropped) {
+        if (size < end + 16) return std::nullopt;
+        view.Left = word(static_cast<int>(end));
+        view.Top = word(static_cast<int>(end) + 2);
+        view.FullWidth = word(static_cast<int>(end) + 4);
+        view.FullHeight = word(static_cast<int>(end) + 6);
+        end += 16;
+    }
+    if (size < end) return std::nullopt;
     return view;
 }
 inline std::optional<View> Read(const Bytes& data) { return Read(data.data(), data.size()); }
@@ -207,6 +227,16 @@ inline void Quantize(const std::vector<std::uint32_t>& pixels, std::vector<std::
     }
 }
 
+// Records that `picture` is the box of `fullWidth` by `fullHeight` pixels at `left`, `top`.
+inline void SetBox(Bytes& picture, int left, int top, int fullWidth, int fullHeight) {
+    picture[11] |= Cropped;
+    for (const int value : {left, top, fullWidth, fullHeight}) {
+        picture.push_back(static_cast<std::uint8_t>(value));
+        picture.push_back(static_cast<std::uint8_t>(value >> 8));
+    }
+    picture.resize(picture.size() + 8);
+}
+
 // From premultiplied RGBA of any size: one past the GS's largest is sampled down.
 inline Bytes FromPremultiplied(const std::uint8_t* rgba, int width, int height) {
     int stride = 1;
@@ -283,6 +313,7 @@ inline Bytes ToRgba(const View& view, int left, int columns) {
             const std::uint32_t colour = view.Colour(view.IndexAt(x, y));
             for (int c = 0; c < 3; c++) to[c] = static_cast<std::uint8_t>(Channel(colour, c));
             to[3] = static_cast<std::uint8_t>(std::min(255, (Channel(colour, 3) * 255 + 64) / 128));
+            if (!to[3] && (view.Flags & Keyed)) to[0] = to[2] = to[3] = 255;
         }
     return out;
 }

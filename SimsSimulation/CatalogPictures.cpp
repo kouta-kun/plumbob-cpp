@@ -8,9 +8,8 @@
 #include "Base/BinaryPrimitives.hpp"
 #include "Base/Exceptions.hpp"
 #include "Base/File.hpp"
-#include "Base/PaletteImage.hpp"
+#include "Base/GsImage.hpp"
 #include "Base/Path.hpp"
-#include "Base/Zlib.hpp"
 
 namespace SimsSimulation::CatalogPictures {
 
@@ -83,7 +82,7 @@ std::optional<Base::Json> Find(const std::string& game, const std::string& key) 
             char digits[17];
             std::snprintf(digits, sizeof digits, "%08x%08x", 0u, static_cast<unsigned>(offset));
             return Base::Json::Object({{"file", std::string(Prefix) + digits + ".bmp"},
-                                       {"columns", static_cast<int>(picture[4])},
+                                       {"columns", static_cast<int>(picture[0])},
                                        {"rows", 1}});
         }
     } catch (const Base::IOException&) {
@@ -102,27 +101,12 @@ std::optional<Picture> Read(const std::string& file) {
     }
     std::array<std::uint8_t, PictureHeaderSize> header;
     pack.File->ReadExact(offset, header, "Truncated catalog pictures");
-    const std::span<const std::uint8_t> data(header);
+    const auto size = Binary::ReadUInt32LittleEndian(std::span<const std::uint8_t>(header).subspan(4));
+    if (size > 2u * 1024 * 1024) throw Base::InvalidDataException("Invalid catalog picture");
     Picture picture;
-    picture.Width = Binary::ReadUInt16LittleEndian(data);
-    picture.Height = Binary::ReadUInt16LittleEndian(data.subspan(2));
-    const std::uint8_t flags = header[5];
-    picture.Alpha = flags & HasAlpha;
-    const auto size = Binary::ReadUInt32LittleEndian(data.subspan(8));
-    if (picture.Width < 1 || picture.Width > 512 || picture.Height < 1 || picture.Height > 512 || size > 2u * 1024 * 1024)
-        throw Base::InvalidDataException("Invalid catalog picture");
-    const auto pixels = static_cast<std::size_t>(picture.Width) * picture.Height;
-    Base::Bytes deflated(size);
-    pack.File->ReadExact(offset + PictureHeaderSize, deflated, "Truncated catalog pictures");
-    if (flags & Palettized) {
-        const auto indexed = Base::ZlibDecompress(deflated, 2 + 256 * 4 + pixels);
-        auto rgba = Base::PaletteImage::Unpack(indexed.data(), indexed.size(), pixels);
-        if (!rgba) throw Base::InvalidDataException("Invalid catalog picture");
-        picture.Rgba = std::move(*rgba);
-    } else {
-        picture.Rgba = Base::ZlibDecompress(deflated, pixels * 4);
-        if (picture.Rgba.size() != pixels * 4) throw Base::InvalidDataException("Invalid catalog picture");
-    }
+    picture.Gs.resize(size);
+    pack.File->ReadExact(offset + PictureHeaderSize, picture.Gs, "Truncated catalog pictures");
+    if (!Base::GsImage::Read(picture.Gs)) throw Base::InvalidDataException("Invalid catalog picture");
     return picture;
 }
 

@@ -53,6 +53,8 @@ struct SpritePixels {
     // `decontaminateEdges`, edge pixels first take their colour from the opaque pixels beside them.
     static Base::Bytes PremultipliedSRGB(Base::Bytes pixels, bool removeMagenta = false, bool removeBlue = false,
                                          bool decontaminateEdges = false, int width = 0, int height = 0);
+    // The corners of a sheet of catalog frames are not part of the picture: clears them.
+    static Base::Bytes MaskIconFrameCorners(Base::Bytes pixels, int width, int height, int columns, int rows);
     static Base::Bytes DownsamplePremultipliedSrgbBox(const Base::Bytes& src, int srcWidth, int srcHeight);
 };
 
@@ -78,6 +80,7 @@ public:
     struct HiDpiRaster {
         int LogicalWidth = 0, LogicalHeight = 0, PixelWidth = 0, PixelHeight = 0;
         Base::Bytes Rgba;
+        Base::Bytes Gs;  // the PS2's, in place of Rgba: the line as the GS draws it (Base/GsImage.hpp)
     };
 
     struct Color {
@@ -103,6 +106,12 @@ public:
     int TextWidth(std::string_view text) const;
     std::vector<std::string> WrappedLines(std::string_view text, int width) const;
 
+    // The same line as the GS draws it: 4 bits of coverage a pixel, the font's own, and a palette of the colour.
+    Base::Bytes RasterizeGs(std::string_view text, Color color, int margin = 3) const;
+    // One line as pixels, for what puts it into a larger picture.
+    Raster RasterizeRgba(std::string_view text, Color color, int margin) const {
+        return RasterizeBitmap1x(text, color, margin);
+    }
     // One line, with a margin of 3 pixels on every side.
     Raster Rasterize(std::string_view text, Color color) const;
     Raster Rasterize(std::string_view text, std::uint8_t r, std::uint8_t g, std::uint8_t b) const {

@@ -17,8 +17,7 @@ constexpr std::uint8_t PressedText[] = {0, 255, 255};
 constexpr std::uint8_t HoverText[] = {255, 255, 255};
 
 UIImage Upload(const GameContent& content, const char* path) {
-    const SimsBitmap bitmap(content.Read(path));
-    return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+    return DecodeImage(content.Read(path));
 }
 
 UIImage Text(const std::string& value, const SimsBitmapFont& font, const std::uint8_t (&color)[3]) {

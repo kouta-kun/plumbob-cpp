@@ -30,8 +30,7 @@ OriginalCatalogPopup::OriginalCatalogPopup(const GameContent& content)
     : placementFont_(content.Read("UIGraphics/Fonts/variablesans_07.ffn")),
       titleFont_(content.Read("UIGraphics/Fonts/variablesans_10.ffn")),
       bodyFont_(content.Read("UIGraphics/Fonts/variablesans_08.ffn")) {
-    const SimsBitmap bitmap(content.Read("UIGraphics/CPanel/Backgrounds/PopupInfoTiles.bmp"));
-    popupTiles_ = CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+    popupTiles_ = DecodeImage(content.Read("UIGraphics/CPanel/Backgrounds/PopupInfoTiles.bmp"));
     redPixel_ = CreateImage(1, 1, Base::Bytes{255, 0, 0, 255});
 }
 

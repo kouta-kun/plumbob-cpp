@@ -57,6 +57,7 @@ Base::Bytes BitmapCodec::Write(int width, int height, const Base::Bytes& rgba) {
 }
 
 int BitmapCodec::Check(const Base::Bytes& data, std::size_t fileSize) {
+    if (Base::GsImage::Is(data)) return data[4] | data[5] << 8;  // the header alone is given here
     if (data.size() < 54 || data[0] != 'B' || data[1] != 'M') throw Base::InvalidDataException("Not a BMP");
     const int pixels = GetInt32(data, 10);
     const int header = GetInt32(data, 14);

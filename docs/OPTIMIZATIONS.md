@@ -194,7 +194,7 @@ laid out for DMA) with `sims_index --gsi`, under the game's own names; the PC bu
 | What | Effect (PCSX2) | Upstream? |
 |---|---|---|
 | Sim textures (895) converted when the disc is built: no BMP decode, renumbering or padding at run time, and the GS reads the same buffer the simulation's cache holds | house 5 (3 Sims): in use at scene ready 15.31 to 15.25 MB, highest address 28.15 to 27.93 MB; load 47.2 to 47.3 s (no change); picture unchanged | no: a PC uploads RGBA |
-
+| Interface and neighbourhood pictures (UIGraphics.far), catalog pictures and text converted: overlays upload the disc's bytes; the neighbourhood background comes in 75 row strips and the animation frames cut to their boxes, so nothing is composed or cropped at run time; text is rasterized straight to 4 bit coverage. Larger pictures wait deflated, as pixels did | neighbourhood shown about 1.6 s after the button, from 4.5 s; in use there 8.86 to 8.84 MB, highest address 28.25 to 28.02 MB over two rounds of live, buy, build, map and house; pictures unchanged but for the running water's phase | no: a PC uploads RGBA |
 
 ## Buy and build mode
 

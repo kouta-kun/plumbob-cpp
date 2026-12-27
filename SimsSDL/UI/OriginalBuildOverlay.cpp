@@ -213,8 +213,7 @@ void OriginalBuildOverlay::LoadArt() {
     artLoaded_ = true;
     const GameContent& content = *content_;
     const auto load = [&](const std::string& path) {
-        const SimsBitmap bitmap(content.Read("UIGraphics/cpanel/" + path));
-        return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+        return DecodeImage(content.Read("UIGraphics/cpanel/" + path));
     };
     // The HD folder may be missing from the installed game; its pictures then come from the plain ones.
     const auto loadOr = [&](const std::string& path, const std::string& other) {
@@ -224,8 +223,7 @@ void OriginalBuildOverlay::LoadArt() {
             return load(other);
         }
     };
-    const SimsTarga targa(content.Read("UIGraphics/cpanel/Backgrounds/UniversalBack.tga"));
-    universal_ = CreateImage(targa.Width(), targa.Height(), targa.Rgba());
+    universal_ = DecodeTarga(content.Read("UIGraphics/cpanel/Backgrounds/UniversalBack.tga"));
     patch_ = load("Backgrounds/BuildPatch.bmp");
     for (const auto asset : Layout::Assets) buttons_.push_back(load("Buttons/ToolBtn" + std::string(asset) + ".bmp"));
     frame_ = load("Catalog/ThumbTemplate.bmp");

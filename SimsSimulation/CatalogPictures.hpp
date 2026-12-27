@@ -4,7 +4,7 @@
 // disc with the pictures the catalog pages would make. A game folder without the file has every picture made as it is
 // asked for, and so does a picture the file does not have (custom content).
 //
-// The file: "SCP1", a count, that many records (key hash, offset) sorted by hash, then the pictures. An offset of 0 is
+// The file: "SCP2", a count, that many records (key hash, offset) sorted by hash, then the pictures. An offset of 0 is
 // an item that has no picture.
 #include <cstdint>
 #include <functional>
@@ -18,12 +18,10 @@
 namespace SimsSimulation::CatalogPictures {
 
 inline constexpr std::string_view FileName = "CatalogPictures.bin";
-inline constexpr std::string_view Magic = "SCP1";
+inline constexpr std::string_view Magic = "SCP2";
 inline constexpr std::size_t HeaderSize = 8, RecordSize = 12;
-// A picture: width and height (16 bits each), columns, flags, two zero bytes, the data's size (32 bits), then the data,
-// deflated: RGBA, or what Base::PaletteImage::Pack makes of it.
-inline constexpr std::size_t PictureHeaderSize = 12;
-inline constexpr std::uint8_t HasAlpha = 1, Palettized = 2;
+// A picture: columns (1 byte), three zero bytes, the data's size (32 bits), then the data, a Base/GsImage.hpp picture.
+inline constexpr std::size_t PictureHeaderSize = 8;
 
 inline std::uint64_t Hash(std::string_view key) {  // FNV-1a
     std::uint64_t hash = 0xcbf29ce484222325u;
@@ -32,9 +30,7 @@ inline std::uint64_t Hash(std::string_view key) {  // FNV-1a
 }
 
 struct Picture {
-    int Width = 0, Height = 0;
-    bool Alpha = false;
-    Base::Bytes Rgba;  // as SimsBitmap decodes the bitmap the picture was made from
+    Base::Bytes Gs;  // ready to upload: key colours clear, edges taken care of
 };
 
 // The reference ({ file, columns, rows }, or null for no picture) stored for `key`; nothing when the game folder has none.

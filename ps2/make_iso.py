@@ -11,6 +11,7 @@ The disc holds the game's own data: it is for its owner only.
 """
 import io
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -25,7 +26,7 @@ PAK_LIMIT = 1 << 30  # offsets are 32-bit and signed on the IOP
 # are left out.
 KEEP = {'gamedata', 'uigraphics', 'userdata', 'templateuserdata', 'expansionshared'}
 # ExpansionShared.far holds the careers (see trim_shared). Its folder's sound bank is large, and SkinsBuy is clothes the expansions sell.
-SKIP = {'sound', 'skinsbuy'}
+SKIP = {'sound', 'skinsbuy', 'logos'}  # UIGraphics/Logos: the installer's pictures
 # The game counts an expansion as installed if its GameData/Ranger*.iff is there, as it is in a collection's install.
 SKIP_PREFIX = 'ranger'
 SKIP_SUFFIX = ('.exe', '.dll')
@@ -130,13 +131,14 @@ class Pictures:
         self.process = subprocess.Popen([tool, '--gsi'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.made = 0
 
-    def convert(self, data, use):
-        """The picture for data, a game's BMP or TGA used as `use` says (tools/index/gsi.hpp), or data itself."""
+    def convert(self, data, use, otherwise=None):
+        """The picture for data, a game's BMP or TGA used as `use` says (tools/index/gsi.hpp), or else `otherwise`, by
+        default data itself."""
         self.process.stdin.write(struct.pack('<Ic', len(data), use.encode()) + data)
         self.process.stdin.flush()
         size = struct.unpack('<I', self.process.stdout.read(4))[0]
         if not size:
-            return data
+            return data if otherwise is None else otherwise
         self.made += 1
         return self.process.stdout.read(size)
 
@@ -151,26 +153,75 @@ def sim_texture(data, pictures):
     return pictures.convert(half_bmp(data), 't')
 
 
-def rewrite_far(data, keep, textures=None):
-    """A FAR archive of the entries keep() names, their IFF files English only and, with textures (Pictures), its BMPs
-    halved and converted. The entries keep the game's names."""
+# The interface's pictures that a screen reads through loaders of their own (SimsSDL/UI) and so are converted their own
+# way or, under the name with a suffix, converted a second time. tools/index/gsi.cpp says what each use makes.
+NEIGHBORHOOD_FRAMES = re.compile(rb'(nbhd/diffn1-n\d_8|downtown/dscreen0\d|visland/visland_(waves00\d|port|trees)|'
+                                 rb'community/nscreen_unleashed_waves00\d|studiotown/dscreen_top_layer|'
+                                 rb'magicland/dscreen_waves\d)\.bmp$')
+BACKGROUNDS = re.compile(rb'(nbhd/nscreen|downtown/dscreen|visland/visland|community/nscreen_unleashed|'
+                         rb'studiotown/dscreen|magicland/dscreen)\.bmp$')
+EXTRA_USES = ((re.compile(rb'/largeback\.bmp$'), b'~l', 'l'),
+              (re.compile(rb'^cpanel/catalog/thumbtemplate\.bmp$'), b'~f', 'f'),
+              (re.compile(rb'^cpanel/catalogunknown\.bmp$'), b'~g', 'g'),
+              (re.compile(rb'^cpanel/people/peopletemplate\.bmp$'), b'~o', 'o'))
+TILER, TILER_ALPHA = b'nbhd/hotspotpopuptiler.tga', b'nbhd/hotspotpopupbkgalpha.bmp'
+
+
+def interface_pictures(name, entry, others, pictures):
+    """The (name, data) entries that take a UIGraphics picture's place."""
+    key = name.lower().replace(b'\\', b'/')
+    if key.endswith(b'.tga'):
+        if key == TILER and TILER_ALPHA in others:
+            alpha = others[TILER_ALPHA]
+            return [(name, pictures.convert(struct.pack('<I', len(alpha)) + alpha + entry, 'r', entry))]
+        return [(name, pictures.convert(entry, 'a'))]
+    if not key.endswith(b'.bmp'):
+        return [(name, entry)]
+    if NEIGHBORHOOD_FRAMES.search(key):
+        use = 'n'
+    elif key.startswith(b'magicland/nhood_balloon'):
+        use = 'p'
+    elif key == b'cpanel/buttons/iconframe.bmp':
+        use = 'i'
+    else:
+        use = 'u'
+    made = [(name, pictures.convert(entry, use))]
+    if BACKGROUNDS.search(key):
+        for strip in range(8):
+            made.append((name + b'~%d' % strip, pictures.convert(entry, str(strip))))
+    for pattern, suffix, extra in EXTRA_USES:
+        if pattern.search(key):
+            made.append((name + suffix, pictures.convert(entry, extra)))
+    return made
+
+
+def far_entries(data):
     at = struct.unpack_from('<I', data, 12)[0]
     count, at = struct.unpack_from('<I', data, at)[0], at + 4
-    body, manifest, kept = bytearray(data[:16]), bytearray(), 0
     for _ in range(count):
         size, _, offset, length = struct.unpack_from('<IIII', data, at)
-        name = data[at + 16:at + 16 + length]
+        yield data[at + 16:at + 16 + length], data[offset:offset + size]
         at += 16 + length
+
+
+def rewrite_far(data, keep, textures=None, interface=None):
+    """A FAR archive of the entries keep() names, their IFF files English only; with textures (Pictures), its BMPs halved
+    and converted, and with interface (Pictures), every picture converted. The entries keep the game's names."""
+    body, manifest, kept = bytearray(data[:16]), bytearray(), 0
+    others = {n.lower().replace(b'\\', b'/'): e for n, e in far_entries(data)} if interface else {}
+    for name, entry in far_entries(data):
         if not keep(name.lower()):
             continue
-        entry = data[offset:offset + size]
         if name.lower().endswith(b'.iff'):
             entry = english_iff(entry)
         elif textures and name.lower().endswith(b'.bmp'):
             entry = sim_texture(entry, textures)
-        manifest += struct.pack('<IIII', len(entry), len(entry), len(body), length) + name
-        body += entry
-        kept += 1
+        for made_name, made in interface_pictures(name, entry, others, interface) if interface else [(name, entry)]:
+            # DMA reads whole quadwords, so each entry starts on one.
+            body += bytes(-len(body) % 16)
+            manifest += struct.pack('<IIII', len(made), len(made), len(body), len(made_name)) + made_name
+            body += made
+            kept += 1
     struct.pack_into('<I', body, 12, len(body))
     return bytes(body) + struct.pack('<I', kept) + bytes(manifest)
 
@@ -187,7 +238,8 @@ def for_disc(name, source, scratch, pictures):
     lower = name.lower()
     textures = lower.startswith(SIM_TEXTURES)
     if not (textures and lower.endswith('.bmp') or
-            lower.startswith(('gamedata/', 'expansionshared/')) and lower.endswith(('.iff', '.far'))):
+            lower.startswith(('gamedata/', 'expansionshared/')) and lower.endswith(('.iff', '.far')) or
+            lower == 'uigraphics/uigraphics.far'):
         return source
     with open(source, 'rb') as original:
         data = original.read()
@@ -197,7 +249,7 @@ def for_disc(name, source, scratch, pictures):
         made = sim_texture(data, pictures)
     elif data.startswith(b'FAR!byAZ'):
         made = rewrite_far(data, shared_keeps if lower.endswith('expansionshared.far') else lambda _: True,
-                           pictures if textures else None)
+                           pictures if textures else None, pictures if lower.startswith('uigraphics/') else None)
     else:
         return source
     if made == data:

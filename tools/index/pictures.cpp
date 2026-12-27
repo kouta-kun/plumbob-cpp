@@ -12,9 +12,8 @@
 #include "Base/BinaryPrimitives.hpp"
 #include "Base/Exceptions.hpp"
 #include "Base/File.hpp"
-#include "Base/PaletteImage.hpp"
+#include "Base/GsImage.hpp"
 #include "Base/Path.hpp"
-#include "Base/Zlib.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSimulation/CatalogPictures.hpp"
 #include "SimsSimulation/FloorCatalogPage.hpp"
@@ -29,20 +28,19 @@ using SimsSimulation::ObjectCatalog;
 
 namespace {
 
-// The picture as the file holds it: decoded as the client decodes the bitmap, then deflated.
+// The picture as the file holds it: what the client would make a texture of, as the GS draws it
+// (OriginalBuyOverlay's Thumbnail).
 Base::Bytes Encode(const Base::Bytes& bitmap, int columns) {
     const SimsSDL::SimsBitmap decoded(bitmap);
-    const auto& rgba = decoded.Rgba();
-    auto indexed = Base::PaletteImage::Pack(rgba.data(), rgba.size() / 4);
-    const auto deflated = Base::ZlibCompress(indexed ? *indexed : rgba, 9);
+    const bool alpha = decoded.HasAlpha();
+    const auto pixels = SimsSDL::SpritePixels::PremultipliedSRGB(decoded.Rgba(), !alpha, false, alpha, decoded.Width(),
+                                                                 decoded.Height());
+    auto picture = Base::GsImage::FromPremultiplied(pixels.data(), decoded.Width(), decoded.Height());
+    if (!alpha) picture[11] |= Base::GsImage::Keyed;
     Base::Bytes out(Pictures::PictureHeaderSize);
-    const std::span<std::uint8_t> header(out);
-    Binary::WriteInt16LittleEndian(header, static_cast<std::int16_t>(decoded.Width()));
-    Binary::WriteInt16LittleEndian(header.subspan(2), static_cast<std::int16_t>(decoded.Height()));
-    out[4] = static_cast<std::uint8_t>(columns);
-    out[5] = (decoded.HasAlpha() ? Pictures::HasAlpha : 0) | (indexed ? Pictures::Palettized : 0);
-    Binary::WriteInt32LittleEndian(header.subspan(8), static_cast<std::int32_t>(deflated.size()));
-    out.insert(out.end(), deflated.begin(), deflated.end());
+    out[0] = static_cast<std::uint8_t>(columns);
+    Binary::WriteInt32LittleEndian(std::span<std::uint8_t>(out).subspan(4), static_cast<std::int32_t>(picture.size()));
+    out.insert(out.end(), picture.begin(), picture.end());
     return out;
 }
 
@@ -65,7 +63,6 @@ void WriteCatalogPictures(const SimsEngine::Content::ObjectRegistry& registry, c
     Base::Bytes pictures;
     std::map<std::string, std::uint32_t> made;  // the session's file name to the picture's place
     std::map<std::uint64_t, std::pair<std::string, std::uint32_t>> records;
-    int palettized = 0;
     Pictures::Record([&](const std::string& key, const Json& reference) {
         std::uint32_t place = 0;  // one past its offset in `pictures`; 0 for no picture
         if (!reference.IsNull()) {
@@ -74,7 +71,6 @@ void WriteCatalogPictures(const SimsEngine::Content::ObjectRegistry& registry, c
             if (added) {
                 const auto bytes = Base::ReadAllBytes(Base::Path::Combine(session, file));
                 const auto encoded = Encode(bytes, *reference["columns"].TryInt32());
-                palettized += (encoded[5] & Pictures::Palettized) != 0;
                 pictures.insert(pictures.end(), encoded.begin(), encoded.end());
             }
             place = found->second;
@@ -140,7 +136,6 @@ void WriteCatalogPictures(const SimsEngine::Content::ObjectRegistry& registry, c
     }
     out.insert(out.end(), pictures.begin(), pictures.end());
     Base::WriteAllBytes(path, out);
-    std::printf("%s: %zu KB (%zu keys, %zu pictures, %d of them of 256 colours or fewer; %d not made)\n",
-                std::string(Pictures::FileName).c_str(), out.size() / 1024, records.size(), made.size(), palettized,
-                failed);
+    std::printf("%s: %zu KB (%zu keys, %zu pictures; %d not made)\n", std::string(Pictures::FileName).c_str(),
+                out.size() / 1024, records.size(), made.size(), failed);
 }

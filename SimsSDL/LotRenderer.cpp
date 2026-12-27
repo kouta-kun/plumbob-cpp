@@ -50,7 +50,12 @@ void LotRenderer::UploadOverlay() {
         std::vector<GPUContext::Image> images;
         std::vector<bool> mipmapped;
         for (const auto& texture : uploads) {
-            images.push_back({texture->Width(), texture->Height(), false, &texture->Pixels()});
+            GPUContext::Image image{texture->Width(), texture->Height()};
+            if (auto native = texture->Native())
+                image.Native = std::move(native);
+            else
+                image.Pixels = &texture->Pixels();
+            images.push_back(std::move(image));
             mipmapped.push_back(texture->Width() > 1 && texture->Height() > 1);
         }
         const auto uploaded = GPU.UploadTextures(images, mipmapped);

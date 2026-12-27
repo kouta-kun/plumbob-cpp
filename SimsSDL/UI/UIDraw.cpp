@@ -1,5 +1,7 @@
 #include "SimsSDL/UI/UIDraw.hpp"
 
+#include "Base/GsImage.hpp"
+
 namespace SimsSDL {
 
 UIImage CreateImage(int width, int height, Base::Bytes pixels, bool magenta, bool blue,
@@ -11,9 +13,35 @@ UIImage CreateImage(int width, int height, Base::Bytes pixels, bool magenta, boo
 }
 
 UIImage CreateImage(const SimsBitmapFont::HiDpiRaster& raster) {
-    auto image = CreateImage(raster.PixelWidth, raster.PixelHeight, raster.Rgba);
+    auto image = raster.Gs.empty()
+                     ? CreateImage(raster.PixelWidth, raster.PixelHeight, raster.Rgba)
+                     : UIImage{std::make_shared<UITexture>(std::make_shared<const Base::Bytes>(raster.Gs)), {}};
     image.Size = {static_cast<double>(raster.LogicalWidth), static_cast<double>(raster.LogicalHeight)};
     return image;
+}
+
+namespace {
+
+// The picture as it is, when it is one the GS draws.
+UIImage Native(Base::Bytes& file) {
+    const auto view = Base::GsImage::Read(file);
+    if (!view) return {};
+    const CGSize size{static_cast<double>(view->Width), static_cast<double>(view->Height)};
+    return {std::make_shared<UITexture>(std::make_shared<const Base::Bytes>(std::move(file))), size};
+}
+
+}  // namespace
+
+UIImage DecodeImage(Base::Bytes file, bool magenta, bool blue) {
+    if (auto image = Native(file); image.Texture) return image;
+    const SimsBitmap bitmap(file);
+    return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), magenta, blue);
+}
+
+UIImage DecodeTarga(Base::Bytes file) {
+    if (auto image = Native(file); image.Texture) return image;
+    const SimsTarga targa(file);
+    return CreateImage(targa.Width(), targa.Height(), targa.Rgba());
 }
 
 Base::Vector4 ScaledRect(const CGRect& rect, float scale) {

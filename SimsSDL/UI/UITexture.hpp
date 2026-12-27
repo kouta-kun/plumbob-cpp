@@ -20,6 +20,11 @@ class UITexture {
 public:
     UITexture(int width, int height);
     UITexture(int width, int height, Base::Bytes pixels);
+    // A picture as the GS draws it (Base/GsImage.hpp), uploaded as it is. Pixels() decodes it, which nothing on the PS2
+    // needs. Throws ContentError when the bytes are not one.
+    explicit UITexture(std::shared_ptr<const Base::Bytes> picture);
+    // The picture to upload; null for one made of pixels. It waits deflated, as pixels do (see Pack), and is inflated here.
+    std::shared_ptr<const Base::Bytes> Native() const;
 
     int Width() const { return width_; }
     int Height() const { return height_; }
@@ -31,6 +36,8 @@ public:
     void ReleasePixels() {
         Base::Bytes().swap(pixels_);
         Base::Bytes().swap(packed_);
+        native_.reset();
+        nativeSize_ = 0;
         released_ = true;
     }
     bool PixelsReleased() const { return released_; }
@@ -49,6 +56,8 @@ private:
     int height_;
     mutable Base::Bytes pixels_;
     mutable Base::Bytes packed_;
+    mutable std::shared_ptr<const Base::Bytes> native_;
+    mutable std::size_t nativeSize_ = 0;  // of the picture that packed_ holds deflated; 0 when it holds pixels
     int version_ = 0;
     bool released_ = false;
     mutable bool packedRgba_ = false;  // packed_ is the pixels themselves, deflated
