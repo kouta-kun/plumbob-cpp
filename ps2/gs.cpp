@@ -821,7 +821,9 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             if (!g_pass.Storage) return;
             using Terrain = SimsSDL::PackedTerrainVertex;
             const auto* vertices = reinterpret_cast<const Terrain*>(g_pass.Storage->Cpu.data());
-            const auto available = g_pass.Storage->Cpu.size() / sizeof(Terrain);
+            const auto& indices = g_pass.Storage->Indices;
+            const auto available = indices.empty() ? g_pass.Storage->Cpu.size() / sizeof(Terrain) : indices.size();
+            const auto vertex = [&](std::size_t i) -> const Terrain& { return vertices[indices.empty() ? i : indices[i]]; };
             const bool terrain = program == Program::Terrain;
             const float tint[3] = {Gamma(q.Tint.X), Gamma(q.Tint.Y), Gamma(q.Tint.Z)};
             Apply({ZTest::Off, blended, false, false});
@@ -833,11 +835,11 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
             if (bounds.empty()) {
                 bounds.reserve((available + Block - 1) / Block * 4);
                 for (std::size_t at = 0; at < available; at += Block) {
-                    float low[2] = {vertices[at].Position[0], vertices[at].Position[1]}, high[2] = {low[0], low[1]};
+                    float low[2] = {vertex(at).Position[0], vertex(at).Position[1]}, high[2] = {low[0], low[1]};
                     for (std::size_t i = at + 1; i < std::min(at + Block, available); i++)
                         for (int axis = 0; axis < 2; axis++) {
-                            low[axis] = std::min(low[axis], vertices[i].Position[axis]);
-                            high[axis] = std::max(high[axis], vertices[i].Position[axis]);
+                            low[axis] = std::min(low[axis], vertex(i).Position[axis]);
+                            high[axis] = std::max(high[axis], vertex(i).Position[axis]);
                         }
                     bounds.insert(bounds.end(), {low[0], low[1], high[0], high[1]});
                 }
@@ -855,13 +857,13 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
                 // Most of the lot is off the screen: position the corners before converting any colour.
                 float x[3], y[3];
                 for (int k = 0; k < 3; k++) {
-                    x[k] = q.Rect.X + vertices[i + k].Position[0] * q.Rect.Z;
-                    y[k] = q.Rect.Y + vertices[i + k].Position[1] * q.Rect.W;
+                    x[k] = q.Rect.X + vertex(i + k).Position[0] * q.Rect.Z;
+                    y[k] = q.Rect.Y + vertex(i + k).Position[1] * q.Rect.W;
                 }
                 if (OffScreen(x, y)) continue;
                 Vertex corners[3];
                 for (int k = 0; k < 3; k++) {
-                    const Terrain& v = vertices[i + k];
+                    const Terrain& v = vertex(i + k);
                     constexpr float Unit = 1.0f / 255.0f;
                     const Rgba c = terrain ? Rgba{Byte(v.Color[0] * Unit * tint[0]), Byte(v.Color[1] * Unit * tint[1]),
                                                   Byte(v.Color[2] * Unit * tint[2]), Byte(v.Color[3] * Unit * q.Tint.W)}

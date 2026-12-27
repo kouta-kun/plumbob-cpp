@@ -146,6 +146,7 @@ public:
     const std::size_t ByteSize;
     std::vector<std::byte> Cpu;  // GL1 only
     mutable std::vector<float> Bounds;  // PS2 only: a box for each block of terrain vertices, made at the first draw
+    std::vector<std::uint16_t> Indices;  // PS2 only: terrain whose corners name points of Cpu; Count counts these
 
 private:
     std::shared_ptr<GPUDevice> device_;
@@ -213,6 +214,24 @@ public:
                               std::uint32_t numLevels = 1, SDL_GPUSampleCount sampleCount = SDL_GPU_SAMPLECOUNT_1);
     GPUTexturePtr UploadDataTexture(int width, int height, std::span<const std::uint8_t> pixels);
     std::vector<GPUTexturePtr> UploadTextures(const std::vector<Image>& images, const std::vector<bool>& mipmapped = {});
+
+    // An element as a buffer keeps it. A caller that converts as it goes holds no second, larger array of them.
+    template <class T>
+    static typename Stored<T>::Type Kept(const T& element) {
+        if constexpr (std::is_same_v<typename Stored<T>::Type, T>)
+            return element;
+        else
+            return Stored<T>::Type::From(element);
+    }
+
+    // Ground that keeps each point once, for the PS2's renderer: Count counts the corners, not the points.
+    GPUBufferPtr MakeIndexedTerrain(const std::vector<typename Stored<TerrainVertex>::Type>& points,
+                                    const std::vector<std::uint32_t>& indices) {
+        auto buffer = MakeBuffer(static_cast<int>(indices.size()), points.size() * sizeof(points[0]));
+        UploadIntoBuffer(*buffer, std::span(points));
+        buffer->Indices.assign(indices.begin(), indices.end());
+        return buffer;
+    }
 
     // Null for no elements.
     template <class T>

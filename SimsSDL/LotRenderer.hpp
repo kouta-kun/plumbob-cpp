@@ -214,7 +214,8 @@ private:
                                                              std::optional<FloorDepthSlice>* floorDepth = nullptr);
     // Depths come with the vertices of the surroundings; without them they follow from the lot's tiles.
     GPUBufferPtr MakeTerrain(const std::vector<LotScene::TerrainVertex>& vertices,
-                             const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing = false);
+                             const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing = false,
+                             const std::vector<std::uint32_t>* indices = nullptr);
     // Grows the ground, roads and trees around the lot to cover the canvas.
     void UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer* command);
     std::pair<GPUBufferPtr, GPUTexturePtr> DepthResetQuad();

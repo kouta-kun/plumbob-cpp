@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <limits>
 #include <map>
+#include <new>
 #include <queue>
 #include <set>
 #include <tuple>
@@ -1074,7 +1076,7 @@ std::vector<RouteExecutor::RouteCostRect> RouteExecutor::StaticRouteCostRects(
 
 std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorPartition(
     SimulationWorld& world, XPerson* person, XObject* anchor, bool allowCrossRoom, TreeStack* stack,
-    std::optional<TilePoint> startTileOverride, std::optional<TilePoint> startCellCenterOverride) {
+    std::optional<TilePoint> startTileOverride, std::optional<TilePoint> startCellCenterOverride) try {
     const auto* found = world.LotRoomMaps.Find(person->Position.Height);
     if (found == nullptr) return nullptr;
     const std::shared_ptr<const World::RoomMap> mapReference = *found;
@@ -1301,6 +1303,10 @@ std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorParti
     }
 
     std::vector<PartitionCell> cells;
+    std::size_t total = 0;  // counted first: growing by doubling takes a small heap past its end
+    for (std::size_t tileIdx = 0; tileIdx < static_cast<std::size_t>(tileCount); tileIdx++)
+        if (tilePresent[tileIdx]) total += std::max<std::size_t>(splitTileCells[tileIdx].size(), 1);
+    cells.reserve(total);
     for (std::size_t tileIdx = 0; tileIdx < static_cast<std::size_t>(tileCount); tileIdx++) {
         if (!tilePresent[tileIdx]) continue;
         const std::vector<PartitionCell>& list = splitTileCells[tileIdx];
@@ -1425,6 +1431,10 @@ std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorParti
     partition->StartOverlappingBounds = std::move(startOverlappingBounds);
     partition->PlacementCache = FloorPartition::RentClearedPlacementCache(cellCount);
     return partition;
+} catch (const std::bad_alloc&) {
+    // Short of memory (the PS2): the walk is given up, as when there is no way, and tried again later.
+    std::fputs("route: out of memory, no path this time\n", stderr);
+    return nullptr;
 }
 
 bool RouteExecutor::TryPath(SimulationWorld& world, XPerson* person, ObjectPosition destination, XObject* anchor,
@@ -1453,7 +1463,7 @@ bool RouteExecutor::TryPath(SimulationWorld& world, XPerson* person, ObjectPosit
 }
 
 bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPosition destination, Path& path,
-                                         double& pathCost) {
+                                         double& pathCost) try {
     path.clear();
     pathCost = std::numeric_limits<double>::infinity();
     SimulationWorld& world = *partition.World;
@@ -1694,6 +1704,10 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
             SimulationNativeRouteTrace{person->Id, anchor->Id, destination, "path-rooms", crossings});
     }
     return true;
+} catch (const std::bad_alloc&) {
+    // Short of memory (the PS2): the walk is given up, as when there is no way, and tried again later.
+    std::fputs("route: out of memory, no path this time\n", stderr);
+    return false;
 }
 
 bool RouteExecutor::TryClampFinalCellEntry(const PartitionCell& previousCell, const PartitionCell& endCell,

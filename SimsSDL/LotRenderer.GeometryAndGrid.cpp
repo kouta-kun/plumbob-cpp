@@ -162,7 +162,7 @@ std::vector<std::optional<LotRenderer::MeshSlice>> LotRenderer::MakeCombinedMesh
     const std::vector<LotScene::Mesh>& meshes, std::optional<FloorDepthSlice>* floorDepth) {
     if (floorDepth) floorDepth->reset();
     std::vector<std::optional<MeshSlice>> slices(meshes.size());
-    std::vector<AvatarVertex> combined, floors;
+    std::vector<Stored<AvatarVertex>::Type> combined, floors;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges(meshes.size());
     int floorTexture = 0;
     for (std::size_t i = 0; i < meshes.size(); i++) {
@@ -170,12 +170,12 @@ std::vector<std::optional<LotRenderer::MeshSlice>> LotRenderer::MakeCombinedMesh
         ranges[i] = {static_cast<std::uint32_t>(combined.size()), static_cast<std::uint32_t>(vertices.size())};
         const bool biased = IsBiasedFloor(meshes[i]);
         for (const auto& v : vertices) {
-            combined.push_back(ToAvatarVertex(v));
+            auto vertex = ToAvatarVertex(v);
+            combined.push_back(GPUContext::Kept(vertex));
             if (!biased) continue;
-            auto lowered = combined.back();
-            lowered.Position.Z -= FloorBias;
-            lowered.Uv = {0.5f, 0.5f};
-            floors.push_back(lowered);
+            vertex.Position.Z -= FloorBias;
+            vertex.Uv = {0.5f, 0.5f};
+            floors.push_back(GPUContext::Kept(vertex));
         }
         if (biased && !vertices.empty()) floorTexture = meshes[i].Texture;
     }
@@ -191,15 +191,24 @@ std::vector<std::optional<LotRenderer::MeshSlice>> LotRenderer::MakeCombinedMesh
 }
 
 GPUBufferPtr LotRenderer::MakeTerrain(const std::vector<LotScene::TerrainVertex>& vertices,
-                                      const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing) {
+                                      const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing,
+                                      const std::vector<std::uint32_t>* indices) {
     if (vertices.empty()) return nullptr;
     const auto unit = [](std::uint8_t component) { return component / 255.0f; };
     const int lotW = scene_->LotWidth.value_or(0), lotH = scene_->LotHeight.value_or(0);
     const bool canSkipRing = skipOuterSkirtRing && lotW > 2 && lotH > 2 &&
                              vertices.size() == static_cast<std::size_t>(lotW) * static_cast<std::size_t>(lotH) * 6;
-    std::vector<TerrainVertex> buffer;
-    buffer.reserve(vertices.size());
-    for (std::size_t index = 0; index < vertices.size(); index++) {
+    std::vector<Stored<TerrainVertex>::Type> buffer;
+    // The PS2 keeps each point once and draws by index; elsewhere the corners are written out.
+#ifdef _EE
+    const bool byIndex = indices && vertices.size() <= 0x10000;
+#else
+    const bool byIndex = false;
+#endif
+    const std::size_t corners = indices && !byIndex ? indices->size() : vertices.size();
+    buffer.reserve(corners);
+    for (std::size_t corner = 0; corner < corners; corner++) {
+        const std::size_t index = indices && !byIndex ? (*indices)[corner] : corner;
         if (canSkipRing) {
             const int tile = static_cast<int>(index / 6);
             const int tx = tile % lotW, ty = tile / lotW;
@@ -211,9 +220,10 @@ GPUBufferPtr LotRenderer::MakeTerrain(const std::vector<LotScene::TerrainVertex>
             vertex.DR ? Base::Vector4{unit(*vertex.DR), unit(vertex.DG.value_or(0)), unit(vertex.DB.value_or(0)), 1.0f}
                       : Base::Vector4{light.X * 0.2f, light.Y * 0.45f, light.Z * 0.15f, 1.0f};
         const float depth = depths && index < depths->size() ? (*depths)[index] : 1.0f;
-        buffer.push_back({{vertex.X, vertex.Y}, {unit(vertex.Grass.value_or(0)), depth}, light, dark});
+        buffer.push_back(GPUContext::Kept(TerrainVertex{{vertex.X, vertex.Y}, {unit(vertex.Grass.value_or(0)), depth}, light, dark}));
     }
-    return GPU.MakeStorageBuffer(buffer);
+    if (!byIndex) return GPU.MakeStorageBuffer(buffer);
+    return GPU.MakeIndexedTerrain(buffer, *indices);
 }
 
 void LotRenderer::UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer* command) {
@@ -229,7 +239,7 @@ void LotRenderer::UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer*
             // The surroundings draw the lot's outermost ring themselves.
             if (first && !surroundings.Terrain.empty())
                 terrainBuffer_ = MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_), true);
-            surroundingsTerrain_ = MakeTerrain(surroundings.Terrain, surroundings.Depths);
+            surroundingsTerrain_ = MakeTerrain(surroundings.Terrain, surroundings.Depths, false, &surroundings.Indices);
             const auto slices = MakeCombinedMeshes(surroundings.Roads);
             surroundingsRoads_.clear();
             for (std::size_t i = 0; i < slices.size(); i++)

@@ -92,7 +92,8 @@ int NextHandle = FirstHandle;
 std::vector<int> Paks;
 
 // The engine reads many small pieces, and every seek of a disc is slow: whole blocks are kept.
-constexpr unsigned BlockSize = 64 * 1024, BlockCount = 24;
+// As many as the overlay's memory holds: while a house is played the cache then takes none of the heap.
+constexpr unsigned BlockSize = 64 * 1024, BlockCount = 13;
 struct Block {
     int Pak = -1;
     unsigned Start = 0, Length = 0, Used = 0;

@@ -107,6 +107,17 @@ The last four: data in use 31.4 to 28.3 MB, at scene ready 29.1 to 26.2 MB, RAM 
 | Cache of decoded object art 1 MB, not 4 (PS2): it is only read to make a texture that does not exist yet | data after loading about 2.7 MB less; no clear change in pauses over a 10-minute session | no |
 | Code of the neighbourhood screens and buy and build mode (1.6 MB) unloaded while a house is played; its memory holds disc cache blocks, and it is read back from `OVL.BIN` when something calls into it (`ps2/overlay_gen.py` makes the stubs) | data while playing about 1.5 MB less; a disc read on entering those screens | no: a PC has the memory |
 
+At the lot load's peak (RAM used at the true high-water mark 35.3 to 31.1 MB; "RAM used up to" reads lower, being sampled
+after trimming). The heap there is fragmented, so what matters is large contiguous blocks:
+
+| What | Effect (PCSX2) | Upstream? |
+|---|---|---|
+| Vertex arrays converted to the PS2's smaller form as they are built, not after | 1.9 MB | maybe |
+| The surroundings' arrays reserved whole instead of doubling | 0.9 MB | yes |
+| The surroundings' ground keeps each point once, triangles by 2-byte index (PS2; LotSurroundings returns points and indices everywhere) | about 1.4 MB, picture unchanged | yes for the point list |
+| Disc cache of 13 blocks, not 24 (PS2): as many as the unloaded overlay's memory holds, so none of the heap while playing | about 0.7 MB while playing; lot load about 2 s longer | no |
+| Route search's cell array sized once, not grown by doubling; a search that runs out of memory gives up the walk | small; not measured by itself | maybe |
+
 ## Simulation
 
 | What | Effect (PCSX2) | Upstream? |

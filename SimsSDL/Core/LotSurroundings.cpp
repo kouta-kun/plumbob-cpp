@@ -1303,6 +1303,7 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
     struct GroundPoint {
         LotScene::TerrainVertex Vertex;
         float Depth;
+        int Index = -1;  // in Terrain, once a triangle uses it
     };
     std::map<Coord, GroundPoint> pointCache;
     const auto point = [&](int x, int y) -> GroundPoint {
@@ -1366,9 +1367,14 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
 
     const auto emitTri = [&](int x0, int y0, int x1, int y1, int x2, int y2) {
         for (const auto& [px, py] : {Coord{x0, y0}, Coord{x1, y1}, Coord{x2, y2}}) {
-            const auto p = point(px, py);
-            Terrain.push_back(p.Vertex);
-            Depths.push_back(p.Depth);
+            point(px, py);
+            auto& cached = pointCache.find({px, py})->second;
+            if (cached.Index < 0) {
+                cached.Index = static_cast<int>(Terrain.size());
+                Terrain.push_back(cached.Vertex);
+                Depths.push_back(cached.Depth);
+            }
+            Indices.push_back(static_cast<std::uint32_t>(cached.Index));
         }
     };
     const auto emitCellQuad = [&](int x0, int y0, int x1, int y1) {
@@ -1383,6 +1389,20 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
     const int outerLo = std::min(innerLo - 2, -((clampedMargin + 7) & ~1));
     const int outerHiX = std::max(innerHiX + 2, (width + clampedMargin + 7) & ~1);
     const int outerHiY = std::max(innerHiY + 2, (height + clampedMargin + 7) & ~1);
+
+    // Reserved whole: grown by doubling, these leave holes that a small heap cannot fill.
+    const auto quads = [](int across, int down) { return static_cast<std::size_t>(across) * static_cast<std::size_t>(down); };
+    const std::size_t triangles =
+        2 * (quads(innerHiX - innerLo - 2, innerHiY - innerLo - 2) - quads(width - 2, height - 2))  // near cells
+        + 6 * static_cast<std::size_t>((innerHiX - innerLo - 4) / 2 + (innerHiY - innerLo - 4) / 2)  // fans
+        + 16                                                                                          // corners
+        + 2 * (quads((outerHiX - outerLo) / 2, (outerHiY - outerLo) / 2) -
+               quads((innerHiX - innerLo) / 2, (innerHiY - innerLo) / 2));  // far cells
+    const std::size_t points = quads(innerHiX - innerLo + 1, innerHiY - innerLo + 1) - quads(width - 3, height - 3) +
+                               quads((outerHiX - outerLo) / 2 + 1, (outerHiY - outerLo) / 2 + 1);  // at most
+    Terrain.reserve(points);
+    Depths.reserve(points);
+    Indices.reserve(triangles * 3);
 
     for (int y = innerLo + 1; y < innerHiY - 1; y++) {
         for (int x = innerLo + 1; x < innerHiX - 1; x++) {
