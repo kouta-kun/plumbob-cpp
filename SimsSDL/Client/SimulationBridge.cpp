@@ -251,6 +251,10 @@ void SimulationBridge::Step(double budget) {
 std::vector<Base::Json> SimulationBridge::Poll() {
     Flush();
     if (budget_ > 0) Step(budget_);
+    return Received();
+}
+
+std::vector<Base::Json> SimulationBridge::Received() {
     std::vector<Base::Json> messages;
     if (sink_)
         for (const auto& line : sink_->Take()) messages.push_back(Base::Json::Parse(line));

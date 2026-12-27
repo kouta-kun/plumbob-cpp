@@ -70,6 +70,10 @@ public:
     // world has been read at most, and the clock. Empty when the server runs on its own thread.
     std::string TakeStepReport();
     bool SceneReady() const { return sceneRevision_ > 0 && pendingViewId_.empty(); }
+    // Experimental (ps2/client.cpp): drops the drawn scene and what it was made from, leaving the simulation as it is,
+    // and makes them again. Only with an inline server, between frames, and RebuildDropped before the next Tick.
+    bool DropRebuildable();
+    void RebuildDropped();
     // Set when the simulation cannot go on.
     const std::optional<std::string>& Failed() const { return failed_; }
 

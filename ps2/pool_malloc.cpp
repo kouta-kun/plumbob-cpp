@@ -59,6 +59,11 @@ void* Overflow(struct _reent* reent, std::size_t size) {
 
 void Playing() { g_playing = true; }
 
+std::size_t RegionRoom(struct _reent* reent) {
+    const Lock lock(reent);
+    return g_big.Largest();
+}
+
 std::size_t Used() { return g_pool.Used() + g_big.Used(); }
 std::size_t Opened() { return g_pool.Opened(); }
 

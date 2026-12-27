@@ -197,6 +197,36 @@ void LotRenderer::ReleaseUnusedTextures() {
     maskCache_.clear();
 }
 
+void LotRenderer::DropRebuildable() {
+    const auto drop = [](auto& container) { std::remove_reference_t<decltype(container)>().swap(container); };
+    pendingAnimation_.reset();
+    drop(drawItems_);
+    drop(buriedItems_);
+    drop(activeShadowSpriteIndices_);
+    drop(meshSlices_);
+    drop(meshBounds_);
+    floorDepth_.reset();
+    terrainBuffer_ = nullptr;
+    surroundingsTerrain_ = nullptr;
+    drop(surroundingsRoads_);
+    drop(surroundingsDecorations_);
+    surroundingsMargin_ = 0;
+    drop(sceneTextures_);
+    drop(textureCache_);
+    drop(maskCache_);
+    buildGridLevel1_ = buildGridLevel2_ = buildGridFoundation_ = nullptr;
+    buildGridDirty_ = true;
+    censorColor_ = censorSource_ = censorDepth_ = nullptr;
+    depthResetBuffer_ = nullptr;
+    depthResetTexture_ = nullptr;
+    overlayBatchRing_ = {};
+    drop(overlayBatchScratch_);
+    drop(overlayRuns_);
+    // Interface pictures that still have their pixels are uploaded again when drawn; the others exist only here.
+    std::erase_if(uiTextures_, [](const auto& entry) { return !entry.second.Source->PixelsReleased(); });
+    scene_.reset();
+}
+
 void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
     Base::MemMark("LoadScene begin");
     auto [scene, pixelRoot] = LotScene::LoadMetadataWithRoot(path);

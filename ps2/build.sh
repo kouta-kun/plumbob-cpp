@@ -12,7 +12,7 @@ mkdir -p "$OUT/obj"
 export CXXFLAGS="-std=gnu++20 -Os -G0 -ffunction-sections -fdata-sections -fwrapv -ffp-contract=off -D_EE -DSIMS_ENGLISH_ONLY \
  -Wno-builtin-macro-redefined -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ -D__UINT32_TYPE__=unsigned \
  -I. -Ips2/shim -I$PS2SDK/ee/include -I$PS2SDK/common/include -I$PS2SDK/ports/include -I$PS2DEV/gsKit/include \
- -include ps2/compat.hpp"
+ -include ps2/compat.hpp $EXTRA_CXXFLAGS"
 # Built for size but for these, where the time goes (drawing, posing, picking, route search; in loading, sprite
 # decoding, the archive and character indexes and UI pictures): docs/OPTIMIZATIONS.md has the measurements.
 export FAST=" ps2/gs.cpp

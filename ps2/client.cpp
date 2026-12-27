@@ -24,6 +24,7 @@
 #include <memory>
 #include <string>
 
+#include "Base/Shortage.hpp"
 #include "SimsEngine/Formats/AnimationCurves.hpp"
 #include "SimsSDL/Core/Packs.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
@@ -94,12 +95,48 @@ namespace {
 
 constexpr int ScreenWidth = 640, ScreenHeight = 448;
 
+// The sweep (docs/OPTIMIZATIONS.md): everything that can be made again is dropped at once and made again, between
+// frames. It runs when no block of this size is to be had any more, and after a refusal the game can recover from.
+#ifndef SIMS_SWEEP_BELOW_KB
+#define SIMS_SWEEP_BELOW_KB 0  // 0: only after a refusal; 256 swept in long sessions where nothing was refused
+#endif
+constexpr unsigned SweepBelow = SIMS_SWEEP_BELOW_KB * 1024;
+// A sweep freezes the game for seconds: not again soon, and less so if the last one did not help. A refusal this soon
+// after one swept for ends the game.
+constexpr Uint64 SweepRest = 120'000, VainSweepRest = 600'000, RefusalRest = 10'000;
+
 void Report(const char* what) {
     const auto m = mallinfo();
     std::printf("MEM %-24s in use %6.2f MB, RAM used up to %6.2f MB (image ends at %.2f MB)\n", what,
                 (m.uordblks + m.hblkhd + ps2::pool::Used()) / 1048576.0, reinterpret_cast<std::uintptr_t>(sbrk(0)) / 1048576.0,
                 reinterpret_cast<std::uintptr_t>(_end) / 1048576.0);
     std::fflush(stdout);
+}
+
+void ReportRoom(const char* when) {
+    const auto room = ps2::oom::Measure();
+    std::printf("sweep: %-8s t %llu s, largest block %u KB in the heap and %u KB in the region, %u KB free in holes, "
+                "%u KB unclaimed, %u KB in use\n",
+                when, static_cast<unsigned long long>(SDL_GetTicks() / 1000), room.Heap / 1024, room.Region / 1024,
+                room.Holes / 1024, room.Unclaimed / 1024, room.InUse / 1024);
+}
+
+// Drops it all and makes it again; false if there is no house to do it to. The picture shown stays.
+bool Sweep(SimsSDL::LiveController& live) {
+    ReportRoom("before");
+    const Uint64 began = SDL_GetTicks();
+    ps2::DropDrawBuffers();
+    if (!live.DropRebuildable()) return false;
+    ps2::DropCacheBlocks();
+    SimsEngine::Formats::PackedCurves::ReleaseDecoded();
+    ReportRoom("dropped");
+    ps2::oom::ReleaseReserve();  // it may move as well
+    ps2::oom::Recovered();       // from here on a refusal is the rebuild's
+    live.RebuildDropped();
+    if (ps2::oom::Rearm()) ps2::RestoreCache();
+    ReportRoom("rebuilt");
+    std::printf("sweep: took %llu ms\n", static_cast<unsigned long long>(SDL_GetTicks() - began));
+    return true;
 }
 
 struct Pad {
@@ -303,14 +340,42 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
     Uint64 tickTime = 0, drawTime = 0, longestFrame = 0;
     bool ready = false;
     int calm = 0;  // frames of nothing but the house
+    // When the next sweep for want of room may come, when to look again, and until when a refusal is final.
+    Uint64 nextSweep = 0, nextLook = 0, refusalFinal = 0;
     while (!live->QuitRequested()) {
-        // Here the last frame's work is over, whether or not something in it swallowed a std::bad_alloc.
-        if (ps2::oom::Failed()) ps2::oom::Stop();
+        // Here the last frame's work is over, whether or not something in it swallowed a std::bad_alloc. One refused
+        // where only the picture was being made is made good by a sweep; any other ends the game.
+        const bool refused = ps2::oom::Failed();
+        if (refused) {
+            const char* final = !ps2::oom::Recoverable()         ? "not made only in drawing"
+                                : !ready || !live->OnlyPlaying() ? "not while playing a house"
+                                : SDL_GetTicks() < refusalFinal  ? "again, just after a sweep"
+                                                                 : nullptr;
+            if (final) {
+                std::printf("sweep: none for a refusal %s\n", final);
+                ps2::oom::Stop();
+            }
+        }
         // Whatever takes long is in what comes before the drawing: loading a lot, opening the catalog.
         ps2::BusyBegin();
         // Here none of the overlay's code is running, and a house being played needs none of it.
         calm = ready && live->OnlyPlaying() ? calm + 1 : 0;  // not while the loader thread runs
         if (calm > 30) ps2::overlay::Release();
+        bool sweep = refused;
+        if (!sweep && SweepBelow != 0 && calm > 30 && SDL_GetTicks() >= std::max(nextLook, nextSweep)) {
+            nextLook = SDL_GetTicks() + 2000;
+            sweep = ps2::oom::Largest(SweepBelow) < SweepBelow;
+        }
+        if (sweep) {
+            if (refused) std::printf("sweep: after a refusal\n");
+            if (!Sweep(*live)) {
+                if (refused) ps2::oom::Stop();
+            } else {
+                const bool helped = ps2::oom::Largest(SweepBelow) >= SweepBelow;
+                nextSweep = SDL_GetTicks() + (helped ? SweepRest : VainSweepRest);
+                if (refused) refusalFinal = SDL_GetTicks() + RefusalRest;
+            }
+        }
         if (live->Next()) {
             const auto next = *live->Next();
             start(next, lot->Zoom());
@@ -381,13 +446,29 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
             continue;
         }
 
+        // Refused something in the tick: no picture, but straight back to the top.
+        if (ps2::oom::Failed()) {
+            ps2::BusyEnd();
+            continue;
+        }
+
         const Uint64 beforeDraw = SDL_GetTicks();
         lot->Overlay = live->Ui().Draws(canvas, uiScale, live->Speed());
-        if (!lot->Overlay.empty()) lot->UploadOverlay();
-        ps2::BusyEnd();
-        GL1::BeginFrame();
-        lot->Encode(nullptr, *color, *depth);
-        GL1::EndFrame();
+        bool frameBegun = false;
+        const bool drawn = Base::Redo([&] {
+            if (!lot->Overlay.empty()) lot->UploadOverlay();
+            ps2::BusyEnd();
+            GL1::BeginFrame();
+            frameBegun = true;
+            lot->Encode(nullptr, *color, *depth);
+        });
+        if (frameBegun) GL1::EndFrame();
+        if (!drawn) {
+            ps2::BusyEnd();
+            ps2::DropDrawBuffers();
+            lot->DropRebuildable();  // half made
+            continue;
+        }
         ps2::DrawCursor(pointer.X, pointer.Y);
         drawTime += SDL_GetTicks() - beforeDraw;
         ps2::Present();

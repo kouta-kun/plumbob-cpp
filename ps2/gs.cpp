@@ -1053,6 +1053,17 @@ GSGLOBAL* InitScreen() {
     return g_gs;
 }
 
+void DropDrawBuffers() {
+    using namespace SimsSDL::GL1;
+    // Nothing queued may still name a texture about to go.
+    Send();
+    gsKit_queue_exec(g_gs);
+    dmaKit_wait_fast();
+    std::vector<Deferred>().swap(g_deferred);
+    std::vector<DepthSprite>().swap(g_depthSprites);
+    std::vector<Vertex>().swap(g_vertices);
+}
+
 void DrawCursor(float x, float y) {
     using namespace SimsSDL::GL1;
     SetScissorRegister(0, 0, g_gs->Width, g_gs->Height);

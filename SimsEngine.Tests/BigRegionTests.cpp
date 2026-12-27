@@ -20,11 +20,13 @@ TEST_CASE("BigRegion takes the smallest gap that fits and reuses what is given b
     CHECK(region->Used() == 64 * 151);
     CHECK(region->Owns(c));
     CHECK(region->Take(1024 * 64) == nullptr);
+    CHECK(region->Largest() == 1024 * 64 - 64 * 151);
 
     region->Give(a);
     CHECK(region->Take(64 * 10) == a);  // the 100 units at the start, not the larger rest
     CHECK(region->Take(64 * 90) == a + 64 * 10);
     CHECK(region->Take(64) == nullptr);  // four blocks are out
+    CHECK(region->Largest() == 0);  // no block to spare
     region->Give(b);
     CHECK(region->Take(64) == b);
 }

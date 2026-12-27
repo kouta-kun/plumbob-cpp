@@ -98,7 +98,17 @@ House 5 played for a few minutes (PCSX2). Reload times are CPU time in the emula
 |---|---|---|
 | Lot meshes share vertex buffers of 2048 vertices (64 KB) instead of one for all of them; the last scene's buffers are freed before the new ones are made | the re-export asked for 512 KB in one piece | no |
 
-## Under consideration
+## Recovery when memory runs out
+
+**A sweep of everything that can be made again** (`ps2/client.cpp`). Between frames the drawn scene, its textures and
+buffers, the exported files and every cache are dropped and made again; the world is not touched. It runs after an
+allocation refused in work that only draws (`Base::Redo`); a refusal anywhere else, or within 10 s of a sweep made for
+one, ends the game as before. It can also run when no block of a given size is to be had
+(`EXTRA_CXXFLAGS=-DSIMS_SWEEP_BELOW_KB=256`), which is off: at 256 KB it swept in runs where nothing was refused.
+The price is a freeze of 11 to 16 s. PCSX2, house 5, with the region cut to 1 MB and 2 MB of ballast to provoke
+failures, six input timings, runs that stopped: 6 of 6 without it, 3 of 6 sweeping only after a refusal, 2 of 6 with
+both triggers. It frees about 6 MB, but the largest free block afterwards is often only 170 to 260 KB. Sweeping only
+after a refusal, 3 of the 7 refusals seen were outside drawing, and each of those ended the run.
 
 ## Memory
 
