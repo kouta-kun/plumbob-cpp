@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "Base/GsImage.hpp"
 #include "Base/Text.hpp"
 #include "SimsSDL/Core/GeometryAndJsonPrimitives.hpp"
 
@@ -153,6 +154,23 @@ Base::Bytes SpritePixels::PremultipliedSRGB(Base::Bytes pixels, bool removeMagen
     return output;
 }
 
+Base::Bytes SpritePixels::MaskIconFrameCorners(Base::Bytes pixels, int width, int height, int columns, int rows) {
+    const int cellWidth = width / std::max(1, columns), cellHeight = height / std::max(1, rows);
+    const bool people = cellWidth == 35 && cellHeight == 41;
+    if (!people && (cellWidth != 45 || cellHeight != 45)) return pixels;
+    for (int y = 0; y < height; y++) {
+        const int cy = y % cellHeight, dy = std::min(cy, cellHeight - 1 - cy);
+        for (int x = 0; x < width; x++) {
+            const int cx = x % cellWidth, dx = std::min(cx, cellWidth - 1 - cx);
+            if (people ? dx == 0 && dy == 0 : dy < 3 && dy + dx < 3) {
+                const auto offset = static_cast<std::size_t>(y * width + x) * 4;
+                std::fill_n(pixels.begin() + static_cast<std::ptrdiff_t>(offset), 4, 0);
+            }
+        }
+    }
+    return pixels;
+}
+
 // The odd last column is clamped like the odd last row, which covers both of the C# loops.
 Base::Bytes SpritePixels::DownsamplePremultipliedSrgbBox(const Base::Bytes& src, int srcWidth, int srcHeight) {
     const int dstWidth = std::max(1, srcWidth >> 1);
@@ -183,6 +201,20 @@ Base::Bytes SpritePixels::DownsamplePremultipliedSrgbBox(const Base::Bytes& src,
 }
 
 SimsBitmap::SimsBitmap(Base::ByteSpan data, std::optional<std::pair<int, int>> rows) {
+    // What the PS2's disc holds in a BMP's place.
+    if (Base::GsImage::Is(data.data(), data.size())) {
+        const auto view = Base::GsImage::Read(data.data(), data.size());
+        if (!view) throw ContentError("Truncated picture");
+        width_ = view->Width;
+        height_ = view->Height;
+        const int first = rows ? std::clamp(rows->first, 0, height_) : 0;
+        const int count = rows ? std::clamp(rows->second, 0, height_ - first) : height_;
+        auto part = *view;  // of the rows asked for
+        part.Indices += static_cast<std::size_t>(first) * part.Stored / (part.Narrow ? 2 : 1);
+        part.Height = count;
+        rgba_ = Base::GsImage::ToRgba(part, 0, width_);
+        return;
+    }
     const int size = static_cast<int>(data.size());
     const auto at = [&](int offset) { return data[static_cast<std::size_t>(offset)]; };
     const auto Unsigned = [&](int offset, int count = 4) {
@@ -320,6 +352,14 @@ SimsBitmap::SimsBitmap(Base::ByteSpan data, std::optional<std::pair<int, int>> r
 }
 
 SimsTarga::SimsTarga(Base::ByteSpan data) {
+    if (Base::GsImage::Is(data.data(), data.size())) {
+        const auto view = Base::GsImage::Read(data.data(), data.size());
+        if (!view) throw ContentError("Truncated picture");
+        width_ = view->Width;
+        height_ = view->Height;
+        rgba_ = Base::GsImage::ToRgba(*view, 0, width_);
+        return;
+    }
     if (data.size() < 18) throw ContentError("Truncated TGA header");
 
     const auto Word = [&](std::size_t off) { return data[off] | (data[off + 1] << 8); };
@@ -756,10 +796,57 @@ SimsBitmapFont::Raster SimsBitmapFont::RasterizeBitmap1x(std::string_view text, 
     return {width, height, std::move(output)};
 }
 
+Base::Bytes SimsBitmapFont::RasterizeGs(std::string_view text, Color color, int margin) const {
+    const std::u16string units = Units(text);
+    if (units.size() > 512 || text.find_first_of("\r\n") != std::string_view::npos)
+        throw ContentError("Invalid bitmap font label");
+    if (margin < 0) throw Base::ArgumentOutOfRangeException("margin");
+
+    const int width = std::max(1, TextWidth(text) + 2 * margin);
+    const int height = lineHeight_ + 2 * margin;
+    if (width > Base::GsImage::MaxSide || height <= 0 || height > Base::GsImage::MaxSide)
+        throw ContentError("Bitmap font label exceeds size limits");
+
+    Base::Bytes indices(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    int cursor = margin;
+    for (const char16_t ch : units) {
+        std::uint16_t resolvedCode = 0;
+        if (const Glyph* glyph = ch != 32 ? TryResolveGlyph(ch, resolvedCode) : nullptr) {
+            for (int y = 0; y < glyph->Height; y++) {
+                for (int x = 0; x < glyph->Width; x++) {
+                    const int targetX = cursor + glyph->OffsetX + x;
+                    const int targetY = margin + glyph->OffsetY + y;
+                    if (targetX < 0 || targetY < 0 || targetX >= width || targetY >= height) continue;
+                    indices[static_cast<std::size_t>(targetY * width + targetX)] = static_cast<std::uint8_t>(
+                        atlas_->Coverage[static_cast<std::size_t>((glyph->Y + y) * width_ + glyph->X + x)] / 17);
+                }
+            }
+        }
+        cursor += Advance(ch);
+    }
+    // The palette entries are what CreateImage makes of the colour at each coverage.
+    Base::Bytes ramp(16 * 4);
+    for (int level = 0; level < 16; level++) {
+        auto* pixel = &ramp[static_cast<std::size_t>(level) * 4];
+        pixel[0] = color.R, pixel[1] = color.G, pixel[2] = color.B, pixel[3] = static_cast<std::uint8_t>(level * 17);
+    }
+    ramp = SpritePixels::PremultipliedSRGB(std::move(ramp));
+    std::uint32_t palette[16];
+    for (int level = 0; level < 16; level++)
+        palette[level] = Base::GsImage::Entry(&ramp[static_cast<std::size_t>(level) * 4]);
+    return Base::GsImage::Make(indices.data(), width, height, palette, 16);
+}
+
 SimsBitmapFont::HiDpiRaster SimsBitmapFont::RasterizeHiDpi(std::string_view text, Color color,
                                                            int logicalMargin) const {
+#ifdef _EE
+    auto made = RasterizeGs(text, color, logicalMargin);
+    const auto view = Base::GsImage::Read(made);
+    return {view->Width, view->Height, view->Width, view->Height, {}, std::move(made)};
+#else
     Raster classic = RasterizeBitmap1x(text, color, logicalMargin);
-    return {classic.Width, classic.Height, classic.Width, classic.Height, std::move(classic.Rgba)};
+    return {classic.Width, classic.Height, classic.Width, classic.Height, std::move(classic.Rgba), {}};
+#endif
 }
 
 }  // namespace SimsSDL

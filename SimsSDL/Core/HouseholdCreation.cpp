@@ -308,7 +308,7 @@ bool HouseholdAppearancePreview::IsValidTexture(const LotScene::Texture& texture
         start = slash + 1;
     }
     return texture.Width > 0 && texture.Height > 0 && texture.Width <= 4096 && texture.Height <= 4096 &&
-           (texture.Encoding == "bmp" || texture.Encoding == "tga");
+           (texture.Encoding == "bmp" || texture.Encoding == "tga" || texture.Encoding == "gsi");
 }
 
 }  // namespace SimsSDL

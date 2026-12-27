@@ -191,8 +191,7 @@ double OriginalOptionsPanelOverlay::NowSeconds() const {
 }
 
 UIImage OriginalOptionsPanelOverlay::Bitmap(const std::string& path) const {
-    const SimsBitmap image(content_.Read(path));
-    return CreateImage(image.Width(), image.Height(), image.Rgba(), true);
+    return DecodeImage(content_.Read(path));
 }
 
 UIImage OriginalOptionsPanelOverlay::MakeText(const std::string& text, const SimsBitmapFont& font, Rgb color) const {

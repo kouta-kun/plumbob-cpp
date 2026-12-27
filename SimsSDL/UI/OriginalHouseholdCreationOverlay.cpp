@@ -49,10 +49,6 @@ std::optional<SimsBitmapFont> TryLoadFont(const GameContent& content, const char
     }
 }
 
-UIImage Upload(const SimsBitmap& bitmap, bool magenta = false) {
-    return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), magenta);
-}
-
 bool IsWhiteSpace(char32_t c) {
     return (c >= 9 && c <= 13) || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
            c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
@@ -152,14 +148,12 @@ OriginalHouseholdCreationOverlay::OriginalHouseholdCreationOverlay(const GameCon
     traitSlot_ = (content.Language().Code == 3 || content.Language().Code == 4) ? FontSlot::F12 : FontSlot::F14;
     outerFill_ = CreateImage(1, 1, Base::Bytes{0, 50, 0, 255});
 
-    const SimsBitmap family(content.Read("UIGraphics/Nbhd/DsgnFamBkg.bmp"));
-    const SimsBitmap sim(content.Read("UIGraphics/Nbhd/CreateACharBack.bmp"));
-    if (family.Width() != 800 || family.Height() != 600 || sim.Width() != 800 || sim.Height() != 600)
-        throw ContentError("Original family creation backgrounds are not 800\xC3\x97" "600");
-
-    familyBackground_ = Upload(family);
-    simBackground_ = Upload(sim);
-    tileButton_ = Upload(SimsBitmap(content.Read("UIGraphics/Nbhd/NbhdTileBtn.bmp")), true);
+    familyBackground_ = DecodeImage(content.Read("UIGraphics/Nbhd/DsgnFamBkg.bmp"), false);
+    simBackground_ = DecodeImage(content.Read("UIGraphics/Nbhd/CreateACharBack.bmp"), false);
+    for (const auto& image : {familyBackground_, simBackground_})
+        if (image.Size.Width != 800 || image.Size.Height != 600)
+            throw ContentError("Original family creation backgrounds are not 800\xC3\x97" "600");
+    tileButton_ = DecodeImage(content.Read("UIGraphics/Nbhd/NbhdTileBtn.bmp"));
 
     struct Asset {
         const char* Name;
@@ -182,13 +176,20 @@ OriginalHouseholdCreationOverlay::OriginalHouseholdCreationOverlay(const GameCon
         {"led", "DesignCharPersLED.bmp", 1},
     };
     for (const auto& asset : assets) {
-        const SimsBitmap bitmap(content.Read(std::string("UIGraphics/Nbhd/") + asset.File));
-        if (bitmap.Width() % asset.Columns != 0)
+        const UIImage image = DecodeImage(content.Read(std::string("UIGraphics/Nbhd/") + asset.File));
+        if (static_cast<int>(image.Size.Width) % asset.Columns != 0)
             throw ContentError(std::string("Original household button sheet has invalid frame dimensions: ") +
                                asset.File);
-        buttonSheets_[asset.Name] = ButtonSheet{Upload(bitmap, true), asset.Columns};
+        buttonSheets_[asset.Name] = ButtonSheet{image, asset.Columns};
     }
 
+    // The PS2's disc has the template with the faces cut out already (ps2/make_iso.py).
+    try {
+        buttonSheets_["memberFrame"] =
+            ButtonSheet{DecodeImage(content.Read("UIGraphics/cpanel/People/PeopleTemplate.bmp~o")), 4};
+        return;
+    } catch (const ContentError&) {
+    }
     // Punch out the 35x41 inner face area (keeping the 4 rounded corners) so 3D previews show through
     // PeopleTemplate.bmp.
     const SimsBitmap peopleBitmap(content.Read("UIGraphics/cpanel/People/PeopleTemplate.bmp"));

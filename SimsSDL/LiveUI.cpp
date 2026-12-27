@@ -189,9 +189,7 @@ void LiveUI::ShowScreen(UIOverlay* screen) {
 }
 
 std::shared_ptr<UITexture> LiveUI::LoadTexture(const std::string& path, bool transparent) const {
-    const SimsBitmap bitmap(Content.Read(path));
-    return std::make_shared<UITexture>(bitmap.Width(), bitmap.Height(),
-                                       SpritePixels::PremultipliedSRGB(bitmap.Rgba(), transparent));
+    return DecodeImage(Content.Read(path), transparent).Texture;
 }
 
 std::shared_ptr<UITexture> LiveUI::TryLoadTexture(const std::string& path, bool transparent) const {

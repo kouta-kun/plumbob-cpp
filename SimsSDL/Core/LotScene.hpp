@@ -277,6 +277,8 @@ struct LotScene {
                                                                const std::string& resolvedRoot,
                                                            std::vector<Base::Bytes>* palettes = nullptr);
     static Base::Bytes DecodeTextureBytes(const Texture& texture, Base::Bytes data);
+    // A "gsi" texture's bytes, shared with the session that holds them; null for any other kind.
+    static std::shared_ptr<const Base::Bytes> NativeTexture(const Texture& texture, const std::string& resolvedRoot);
 
     void Validate() const { Validate(ValidatedState{}); }
     void ValidateWallSurface() const;

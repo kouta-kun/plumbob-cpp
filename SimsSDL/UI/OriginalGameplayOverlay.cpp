@@ -16,24 +16,6 @@ namespace {
 
 namespace Layout = OriginalGameplayLayout;
 
-// The corners of catalog frames are not part of the picture.
-Base::Bytes MaskIconFrameCorners(Base::Bytes pixels, int width, int height, int columns, int rows) {
-    const int cellWidth = width / std::max(1, columns), cellHeight = height / std::max(1, rows);
-    const bool people = cellWidth == 35 && cellHeight == 41;
-    if (!people && (cellWidth != 45 || cellHeight != 45)) return pixels;
-    for (int y = 0; y < height; y++) {
-        const int cy = y % cellHeight, dy = std::min(cy, cellHeight - 1 - cy);
-        for (int x = 0; x < width; x++) {
-            const int cx = x % cellWidth, dx = std::min(cx, cellWidth - 1 - cx);
-            if (people ? dx == 0 && dy == 0 : dy < 3 && dy + dx < 3) {
-                const auto offset = static_cast<std::size_t>(y * width + x) * 4;
-                std::fill_n(pixels.begin() + static_cast<std::ptrdiff_t>(offset), 4, 0);
-            }
-        }
-    }
-    return pixels;
-}
-
 std::string Grouped(int value) {
     std::string digits = std::to_string(std::llabs(static_cast<long long>(value)));
     for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3)
@@ -109,8 +91,7 @@ const char* OriginalGameplayOverlay::Label(Subpanel subpanel) {
 }
 
 UIImage OriginalGameplayOverlay::Bitmap(const std::string& asset, bool blue) const {
-    const SimsBitmap bitmap(ui_.Content.Read("UIGraphics/" + asset));
-    return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true, blue);
+    return DecodeImage(ui_.Content.Read("UIGraphics/" + asset), true, blue);
 }
 
 UIImage OriginalGameplayOverlay::Text(const std::string& value, const SimsBitmapFont& font, std::uint8_t r,
@@ -128,17 +109,21 @@ OriginalGameplayOverlay::OriginalGameplayOverlay(LiveUI& ui)
       clockFont_(ui.Content.Read("UIGraphics/Fonts/variablesans_08.ffn")),
       zodiacFont_(ui.Content.Read("UIGraphics/Fonts/variablesans_12.ffn")),
       asianInventoryLayout_(Layout::UsesAsianInventoryLayout(ui.Content.Language().Code)) {
-    const SimsTarga base(ui.Content.Read("UIGraphics/cpanel/Backgrounds/UniversalBack.tga"));
-    universal_ = CreateImage(base.Width(), base.Height(), base.Rgba());
+    universal_ = DecodeTarga(ui.Content.Read("UIGraphics/cpanel/Backgrounds/UniversalBack.tga"));
     patch_ = Bitmap("cpanel/Backgrounds/LivePatch.bmp");
     gadget_ = Bitmap("cpanel/Backgrounds/LiveGadget.bmp");
     people_ = Bitmap("cpanel/People/PeopleTemplate.bmp");
     unknown_ = Bitmap("cpanel/Buttons/UnknownFace.bmp");
     iconFrame_ = Bitmap("cpanel/Buttons/IconFrame.bmp", true);
     const auto masked = [this](const std::string& asset, int columns) {
+        // The PS2's disc has these made already, under the name with a suffix (ps2/make_iso.py).
+        try {
+            return DecodeImage(ui_.Content.Read("UIGraphics/cpanel/" + asset + (columns == 4 ? "~f" : "~g")));
+        } catch (const ContentError&) {
+        }
         const SimsBitmap bitmap(ui_.Content.Read("UIGraphics/cpanel/" + asset));
         return CreateImage(bitmap.Width(), bitmap.Height(),
-                           MaskIconFrameCorners(bitmap.Rgba(), bitmap.Width(), bitmap.Height(), columns, 1), true);
+                           SpritePixels::MaskIconFrameCorners(bitmap.Rgba(), bitmap.Width(), bitmap.Height(), columns, 1), true);
     };
     thumbTemplate_ = masked("Catalog/ThumbTemplate.bmp", 4);
     catalogUnknown_ = masked("CatalogUnknown.bmp", 2);
@@ -237,7 +222,7 @@ UIImage OriginalGameplayOverlay::Resource(const GameplayPanelState::Image& refer
         const auto image = CreateImage(
             width, height,
             alpha ? bitmap.Rgba()
-                  : MaskIconFrameCorners(bitmap.Rgba(), width, height, reference.Columns, reference.Rows),
+                  : SpritePixels::MaskIconFrameCorners(bitmap.Rgba(), width, height, reference.Columns, reference.Rows),
             !alpha, false, alpha);
         return used.emplace(reference.File, image).first->second;
     } catch (const std::exception& error) {

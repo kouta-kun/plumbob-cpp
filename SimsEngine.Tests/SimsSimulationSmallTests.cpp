@@ -3,7 +3,9 @@
 #include <filesystem>
 
 #include "Base/File.hpp"
+#include "Base/GsImage.hpp"
 #include "Base/Path.hpp"
+#include "SimsSimulation/ArtPictures.hpp"
 #include "SimsSimulation/AtomicSaveCommitter.hpp"
 #include "SimsSimulation/BitmapCodec.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
@@ -146,4 +148,81 @@ TEST_CASE("InMemorySessionAssets keeps files and scenes under enabled roots") {
     InMemorySessionAssets::DisableAndClearRoot(root);
     CHECK_FALSE(InMemorySessionAssets::IsInMemoryPath(root));
     CHECK_FALSE(InMemorySessionAssets::ContainsFile(five));
+}
+
+TEST_CASE("Art pictures are found by their sprite and variant") {
+    namespace Art = SimsSimulation::ArtPictures;
+    const Base::Bytes indices(64, 1), rgb{1, 2, 3, 4, 5, 6};
+    const auto picture = Base::GsImage::FromIndexed(indices.data(), 8, 8, rgb.data(), 2);
+    const auto name = Art::Name('w', "/a/b/WallThing.wll", 1793);
+    CHECK(name == "w/wallthing.wll/1793");
+    Art::Writer writer;
+    writer.Add(name, Art::WallVariant(515, 1, false), 15, 16, picture);
+    writer.Add(name, Art::WallVariant(515, 2, true), 15, 16, picture);
+    writer.Add(Art::Name('f', "floors.iff", 513), 0, 16, 16, picture);
+    CHECK(writer.Pictures() == 1);
+    const auto dir = std::filesystem::temp_directory_path() / ("sims-art-test-" + Base::NewGuidN());
+    std::filesystem::create_directories(dir);
+    Base::WriteAllBytes((dir / std::string(Art::FileName)).string(), writer.Finish());
+    const auto found = Art::Find(dir.string(), name, Art::WallVariant(515, 2, true));
+    REQUIRE(found);
+    CHECK(found->Width == 15);
+    CHECK(found->Height == 16);
+    CHECK(*found->Gs == picture);
+    CHECK_FALSE(Art::Find(dir.string(), name, Art::WallVariant(515, 3, true)));
+    CHECK_FALSE(Art::Find(dir.string(), Art::Name('f', "other.flr", 513), 0));
+    Art::Release();
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("A wall drawn from its art and mask shows the art where the mask does") {
+    namespace Image = Base::GsImage;
+    // 2x3 art of one colour under a mask that leaves out its top left pixel and its whole bottom row.
+    const Base::Bytes art(6, 0), mask{0, 1, 1, 1, 0, 0};
+    constexpr std::uint32_t ArtColours[1] = {0x80302010}, MaskColours[2] = {0, 0xFFFFFFFF};
+    const auto wall = Image::MakeComposite(Image::Make(art.data(), 2, 3, ArtColours, 1),
+                                           Image::Make(mask.data(), 2, 3, MaskColours, 2), 1, true);
+    const auto read = Image::ReadComposite(wall);
+    REQUIRE(read);
+    CHECK(read->Height == 4);
+    // A row down for the seal, and drawn again a row higher.
+    const auto rgba = Image::CompositeToRgba(*read);
+    const std::vector<int> expected{0, 1, 1, 1, 1, 1, 0, 0};
+    for (int i = 0; i < 8; i++) {
+        CHECK((rgba[static_cast<std::size_t>(i) * 4 + 3] != 0) == (expected[static_cast<std::size_t>(i)] != 0));
+        CHECK(read->OpaqueAt(i % 2, i / 2) == (expected[static_cast<std::size_t>(i)] != 0));
+    }
+    CHECK(rgba[4] == 0x10);
+    CHECK(rgba[7] == 255);
+    CHECK_FALSE(Image::ReadComposite(Base::Bytes(wall.begin(), wall.end() - 16)));
+}
+
+TEST_CASE("A GS picture is the bitmap it was made from") {
+    // 20x3: padded for the GS, in 4 bits an index.
+    Base::Bytes indices(60);
+    for (std::size_t i = 0; i < indices.size(); i++) indices[i] = static_cast<std::uint8_t>(i % 3);
+    const Base::Bytes rgb{10, 20, 30, 40, 50, 60, 70, 80, 90};
+    const auto picture = Base::GsImage::FromIndexed(indices.data(), 20, 3, rgb.data(), 3);
+    CHECK(picture.size() % 16 == 0);
+    const auto view = Base::GsImage::Read(picture);
+    REQUIRE(view);
+    CHECK(view->Narrow);
+    CHECK(view->Stored == 32);
+    const auto read = SimsSimulation::BitmapCodec::Read(picture);
+    CHECK(read.Width == 20);
+    CHECK(read.Height == 3);
+    for (std::size_t i = 0; i < indices.size(); i++) {
+        CHECK(read.Rgba[i * 4] == rgb[indices[i] * 3]);
+        CHECK(read.Rgba[i * 4 + 3] == 255);
+    }
+    CHECK_FALSE(Base::GsImage::Read(Base::Bytes(picture.begin(), picture.end() - 16)));
+
+    // More than 16 colours: 8 bits, and the palette in the GS's order reads back.
+    Base::Bytes rgba(40 * 4);
+    for (std::size_t i = 0; i < 40; i++) {
+        rgba[i * 4] = static_cast<std::uint8_t>(i * 6);
+        rgba[i * 4 + 3] = 255;
+    }
+    const auto wide = SimsSimulation::BitmapCodec::Read(Base::GsImage::FromPremultiplied(rgba.data(), 40, 1));
+    CHECK(wide.Rgba == rgba);
 }

@@ -28,7 +28,7 @@ UIImage Upload(const SimsBitmap& bitmap, bool transparent) {
 }
 
 UIImage Load(const LiveUI& ui, const std::string& path, bool transparent) {
-    return Upload(SimsBitmap(ui.Content.Read(path)), transparent);
+    return DecodeImage(ui.Content.Read(path), transparent);
 }
 
 UIImage TryLoad(const LiveUI& ui, const std::string& path, bool transparent) {

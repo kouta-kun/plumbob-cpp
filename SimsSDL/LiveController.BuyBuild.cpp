@@ -39,8 +39,7 @@ UIImage LoadDisposePreview(const Base::Json& reference, const std::string& root)
     const std::filesystem::path file(Text(reference, "file"));
     if (file.empty() || file.filename() != file) return {};
     try {
-        if (const auto made = SimsSimulation::CatalogPictures::Read(file.string()))
-            return CreateImage(made->Width, made->Height, made->Rgba, true);
+        if (auto made = SimsSimulation::CatalogPictures::Read(file.string())) return DecodeImage(std::move(made->Gs));
         const SimsBitmap bitmap(Base::ReadAllBytes((std::filesystem::path(root) / file).string()));
         if (bitmap.Width() > 512 || bitmap.Height() > 512) return {};
         return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);

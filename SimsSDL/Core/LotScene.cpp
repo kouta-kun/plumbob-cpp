@@ -1,3 +1,4 @@
+#include "Base/GsImage.hpp"
 #include "Base/PaletteImage.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
 
@@ -598,7 +599,7 @@ LotScene FromExported(const Exporter::ExportedLotScene& payload) {
     s.Stories = payload.Stories;
     if (payload.Lighting) s.Lighting = ToLighting(*payload.Lighting);
     s.Textures = Each<LotScene::Texture>(payload.Textures, [](const Exporter::Texture& t) {
-        return LotScene::Texture{t.File, t.StoredWidth(), t.StoredHeight(), t.Encoding};
+        return LotScene::Texture{t.File, t.StoredWidth(), t.StoredHeight(), t.Native ? "gsi" : t.Encoding};
     }, 128);
     for (const auto& sprite : payload.Sprites) s.Sprites.push_back(ToSprite(sprite));
     s.SoundSources = Each<LotScene::SoundSource>(payload.SoundSources, [](const Exporter::SoundSourceRecord& r) {
@@ -844,6 +845,25 @@ std::vector<Base::Bytes> LotScene::ReadPixelsFromResolvedRoot(const std::vector<
     return result;
 }
 
+std::shared_ptr<const Base::Bytes> LotScene::NativeTexture(const Texture& texture, const std::string& resolvedRoot) {
+    if (texture.Encoding != "gsi") return nullptr;
+    ValidateTextureFile(texture.File);
+    auto relative = texture.File;
+    std::replace(relative.begin(), relative.end(), '\\', '/');
+    const auto prefix = resolvedRoot.ends_with('/') ? resolvedRoot : resolvedRoot + '/';
+    const auto combined = Base::Path::Combine(resolvedRoot, relative);
+    auto stored = Assets::TryReadBytes(combined);
+    const auto file = stored ? Assets::Canonicalize(combined) : ResolveRealPath(combined);
+    if (!file.starts_with(prefix)) throw ContentError("Lot texture escapes scene directory");
+    if (!stored) stored = std::make_shared<const Base::Bytes>(Base::ReadAllBytes(file));
+    const auto view = Base::GsImage::Read(*stored);
+    const auto wall = view ? std::nullopt : Base::GsImage::ReadComposite(*stored);
+    if (view ? view->Width != texture.Width || view->Height != texture.Height
+             : !wall || wall->Width != texture.Width || wall->Height != texture.Height)
+        throw ContentError("Truncated lot texture: " + texture.File);
+    return stored;
+}
+
 Base::Bytes LotScene::DecodeTextureBytes(const Texture& texture, Base::Bytes data) {
     const auto encoding = texture.Encoding.value_or("rgba");
     if (encoding == "rgba" || encoding == "depth8") {
@@ -856,6 +876,18 @@ Base::Bytes LotScene::DecodeTextureBytes(const Texture& texture, Base::Bytes dat
                                                  static_cast<std::size_t>(texture.Width) * static_cast<std::size_t>(texture.Height));
         if (!pixels) throw ContentError("Truncated lot texture: " + texture.File);
         return std::move(*pixels);
+    }
+    if (encoding == "gsi") {
+        const auto view = Base::GsImage::Read(data);
+        const auto wall = view ? std::nullopt : Base::GsImage::ReadComposite(data);
+        if (view ? view->Width != texture.Width || view->Height != texture.Height
+                 : !wall || wall->Width != texture.Width || wall->Height != texture.Height)
+            throw ContentError("Truncated lot texture: " + texture.File);
+#ifdef _EE
+        return data;  // uploaded as it is
+#else
+        return view ? Base::GsImage::ToRgba(*view, 0, view->Width) : Base::GsImage::CompositeToRgba(*wall);
+#endif
     }
     if (encoding == "bmp") {
         auto image = SimsSimulation::BitmapCodec::Read(data);
@@ -1032,7 +1064,7 @@ void LotScene::Validate(const ValidatedState& validated, bool wallSurface, bool 
         const auto encoding = texture.Encoding.value_or("rgba");
         if (texture.Width <= 0 || texture.Height <= 0 || texture.Width > 4096 || texture.Height > 4096 ||
             (encoding != "rgba" && encoding != "bmp" && encoding != "tga" && encoding != "png" && encoding != "depth8" &&
-             encoding != "pal8"))
+             encoding != "pal8" && encoding != "gsi"))
             throw ContentError("Invalid lot texture metadata");
         ResourceKey(texture.File);
         textureBytes += texture.ByteSize();

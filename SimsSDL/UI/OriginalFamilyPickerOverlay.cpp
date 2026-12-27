@@ -35,8 +35,7 @@ SimsBitmapFont LoadFont(const GameContent& content, const char* path, const Sims
 }
 
 UIImage Upload(const GameContent& content, const std::string& path) {
-    const SimsBitmap bitmap(content.Read(path));
-    return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+    return DecodeImage(content.Read(path));
 }
 
 UIImage Render(const std::string& value, const SimsBitmapFont& font, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
@@ -108,8 +107,7 @@ OriginalFamilyPickerOverlay::OriginalFamilyPickerOverlay(int house, std::vector<
             std::optional<UIImage> image;
             if (data) {
                 try {
-                    const SimsBitmap bitmap{Base::ReadOnlyMemory(*data)};
-                    image = CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+                    image = DecodeImage(*data);
                 } catch (const std::exception&) {
                 }
             }

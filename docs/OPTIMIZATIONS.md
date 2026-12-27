@@ -195,6 +195,20 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | PS2: the compressor's output buffer is allocated once at its bound | packing a full-screen picture asked for 962 KB (a buffer grown by a few bytes doubled), now about 0.5 MB | no: the other platforms use compress2 |
 | Each neighbourhood animation frame trimmed to the box that is not the key colour, found and copied 75 rows at a time | the neighbourhood screen now loads on stock 32 MB (a full-screen frame was decoded into 1.9 MB, twice); same picture | yes: less memory anywhere |
 
+## Pictures on the disc in the GS's own form
+
+`ps2/make_iso.py` turns the game's pictures into what the GS draws (`Base/GsImage.hpp`: 4 or 8 bit indices and a palette,
+laid out for DMA) with `sims_index --gsi`, under the game's own names; the PC build reads the game's files as before.
+`ps2/gs.cpp` draws from the file's bytes where they are.
+
+| What | Effect (PCSX2) | Upstream? |
+|---|---|---|
+| Sim textures (895) converted when the disc is built: no BMP decode, renumbering or padding at run time, and the GS reads the same buffer the simulation's cache holds | house 5 (3 Sims): in use at scene ready 15.31 to 15.25 MB, highest address 28.15 to 27.93 MB; load 47.2 to 47.3 s (no change); picture unchanged | no: a PC uploads RGBA |
+| Interface and neighbourhood pictures (UIGraphics.far), catalog pictures and text converted: overlays upload the disc's bytes; the neighbourhood background comes in 75 row strips and the animation frames cut to their boxes, so nothing is composed or cropped at run time; text is rasterized straight to 4 bit coverage. Larger pictures wait deflated, as pixels did | neighbourhood shown about 1.6 s after the button, from 4.5 s; in use there 8.86 to 8.84 MB, highest address 28.25 to 28.02 MB over two rounds of live, buy, build, map and house; pictures unchanged but for the running water's phase | no: a PC uploads RGBA |
+| Wall and floor art composed when the disc is built (`ArtPictures.bin`; for walls see the next row): the scene takes the picture as it is instead of decoding sprites, composing RGBA, halving and making a palette | house 5: in use at scene ready 15.31 to 14.96 MB, highest address 28.22 to 27.36 MB; scene ready 46.7 to 47.0 s and drawing a wall 7.2 to 7.7 s slower (the pictures are read one by one; a real drive's seeks are not measured); picture unchanged | the composing is no use to a PC |
+| Walls put together by the GS: the disc has each pattern's art and each style's mask once (GsImage "GSM1"), the mask is written into the frame buffer's alpha bit and the art drawn under the destination alpha test. The ceiling seal is the art drawn again a row higher (its mirrored fill not reproduced); fences, whose rims are softened, stay whole | `ArtPictures.bin` 13.2 to 3.1 MB. House 5 (PCSX2, fast and slow CDVD): scene ready 0.3 to 0.4 s sooner, the re-export after a wall is drawn 0.2 to 0.5 s shorter; draw 1 to 2 ms a frame longer, frame rate the same; memory in use 0.05 to 0.1 MB more (a wall texture holds its own copies of art and mask). Picture as before but for the top rows of sealed walls | no: a PC has the memory for composed walls |
+| Roof materials (18) and ExpansionShared's Sim textures (74) converted too | 92 more pictures; no measurable memory change (not yet seen with a roof on screen) | no: a PC uploads RGBA |
+
 ## Buy and build mode
 
 RAM = 8.27 MB program + heap break, house 5, PCSX2 with the allocation tracker; buy mode: entered, 16 pages of the

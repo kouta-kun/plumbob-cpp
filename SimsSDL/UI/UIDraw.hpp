@@ -40,6 +40,10 @@ struct UIPart {
 UIImage CreateImage(int width, int height, Base::Bytes pixels, bool magenta = false, bool blue = false,
                     bool decontaminateEdges = false);
 UIImage CreateImage(const SimsBitmapFont::HiDpiRaster& raster);
+// From a game's BMP or TGA file: where the disc holds it as the GS draws it (the PS2's, key colours already clear), that,
+// else as CreateImage makes it of the decoded pixels.
+UIImage DecodeImage(Base::Bytes file, bool magenta = true, bool blue = false);
+UIImage DecodeTarga(Base::Bytes file);
 
 // A rectangle of the logical canvas in canvas pixels.
 Base::Vector4 ScaledRect(const CGRect& rect, float scale);

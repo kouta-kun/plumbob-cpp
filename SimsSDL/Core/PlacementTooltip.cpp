@@ -121,7 +121,7 @@ SimsBitmapFont::HiDpiRaster CompositeTrimmedBoxHiDpi(const std::vector<SimsBitma
             }
         }
     }
-    return {logicalW, logicalH, pixelW, pixelH, std::move(pixels)};
+    return {logicalW, logicalH, pixelW, pixelH, std::move(pixels), {}};
 }
 
 }  // namespace
@@ -172,12 +172,22 @@ Box Rasterize(std::string_view text, const SimsBitmapFont& font) {
     return {width, height, std::move(pixels)};
 }
 
+namespace {
+
+// A line without a margin as pixels, to be put into a box.
+SimsBitmapFont::HiDpiRaster Pixels(const SimsBitmapFont& font, std::string_view line, SimsBitmapFont::Color color) {
+    auto made = font.RasterizeRgba(line, color, 0);
+    return {made.Width, made.Height, made.Width, made.Height, std::move(made.Rgba), {}};
+}
+
+}  // namespace
+
 SimsBitmapFont::HiDpiRaster RasterizeHiDpi(std::string_view text, const SimsBitmapFont& font) {
     const auto lines = Lines(text);
     std::vector<SimsBitmapFont::HiDpiRaster> labels;
     int maxLineWidth = 0;
     for (const auto& line : lines) {
-        labels.push_back(font.RasterizeHiDpi(line, 0, 0, 0, 0));
+        labels.push_back(Pixels(font, line, {0, 0, 0}));
         maxLineWidth = std::max(maxLineWidth, font.TextWidth(line));
     }
     return CompositeTrimmedBoxHiDpi(labels, font, maxLineWidth, 2, 1);
@@ -185,7 +195,7 @@ SimsBitmapFont::HiDpiRaster RasterizeHiDpi(std::string_view text, const SimsBitm
 
 SimsBitmapFont::HiDpiRaster RasterizeBoxHiDpi(std::string_view label, const SimsBitmapFont& font,
                                               SimsBitmapFont::Color textColor) {
-    return CompositeTrimmedBoxHiDpi({font.RasterizeHiDpi(label, textColor, 0)}, font, font.TextWidth(label), 2, 1);
+    return CompositeTrimmedBoxHiDpi({Pixels(font, label, textColor)}, font, font.TextWidth(label), 2, 1);
 }
 
 CGRect Rect(CGSize size, CGPoint point, CGSize canvas) {

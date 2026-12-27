@@ -1,7 +1,10 @@
 #include "SimsSDL/UI/UITexture.hpp"
 
+#include "Base/GsImage.hpp"
 #include "Base/PaletteImage.hpp"
 #include "Base/Zlib.hpp"
+#include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
+#include "SimsSDL/Core/GeometryAndJsonPrimitives.hpp"
 
 #include <cstring>
 #include <utility>
@@ -15,6 +18,30 @@ UITexture::UITexture(int width, int height)
 UITexture::UITexture(int width, int height, Base::Bytes pixels)
     : width_(width), height_(height), pixels_(std::move(pixels)) {
     Pack();
+}
+
+UITexture::UITexture(std::shared_ptr<const Base::Bytes> picture) : width_(0), height_(0), native_(std::move(picture)) {
+    const auto view = Base::GsImage::Read(*native_);
+    if (!view) throw ContentError("Truncated picture");
+    width_ = view->Width;
+    height_ = view->Height;
+    // Much of the interface is loaded long before it is drawn, if it ever is: the larger pictures wait deflated.
+    if (native_->size() < 2048) return;
+    Base::Bytes deflated = Base::ZlibCompress(*native_, 1);
+    if (deflated.size() > native_->size() / 4 * 3) return;
+    deflated.shrink_to_fit();
+    nativeSize_ = native_->size();
+    packed_ = std::move(deflated);
+    native_.reset();
+}
+
+std::shared_ptr<const Base::Bytes> UITexture::Native() const {
+    if (nativeSize_) {
+        native_ = std::make_shared<const Base::Bytes>(Base::ZlibDecompress(packed_, nativeSize_));
+        Base::Bytes().swap(packed_);
+        nativeSize_ = 0;
+    }
+    return native_;
 }
 
 void UITexture::Pack() {
@@ -31,6 +58,12 @@ void UITexture::Pack() {
 }
 
 void UITexture::Unpack() const {
+    if (Native() && pixels_.empty()) {
+        auto view = *Base::GsImage::Read(*native_);
+        view.Flags = 0;  // clear stays clear
+        pixels_ = SpritePixels::PremultipliedSRGB(Base::GsImage::ToRgba(view, 0, view.Width));
+        return;
+    }
     if (packed_.empty()) return;
     const std::size_t count = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_);
     if (packedRgba_) {
@@ -54,6 +87,7 @@ void UITexture::Replace(UIRegion region, int, Base::ByteSpan bytes, int bytesPer
         released_ = false;
     }
     Unpack();
+    native_.reset();  // the pixels are the picture from now on
     const std::int64_t rowBytes = std::int64_t{region.Width} * 4;
     for (int row = 0; row < region.Height; row++) {
         const std::int64_t target = ((std::int64_t{region.Y} + row) * width_ + region.X) * 4;

@@ -1,3 +1,4 @@
+#include "Base/GsImage.hpp"
 #include "SimsSDL/Core/LotScene.hpp"
 #include "SimsSDL/UI/OriginalNeighborhoodOverlay.hpp"
 
@@ -237,8 +238,7 @@ OriginalNeighborhoodOverlay::Entry ReadEntry(const Base::Json& json) {
 }
 
 UIImage ClassicBitmapImage(const GameContent& content, const std::string& path) {
-    const SimsBitmap bitmap(content.Read(path));
-    return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+    return DecodeImage(content.Read(path));
 }
 
 // Four frames as in the game's button sheets: normal, pressed, under the pointer, disabled.
@@ -364,20 +364,25 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     : strings_(content), font_(font), tooltipFont_(TooltipFont(content, font)) {
     const float interiorGammaAlpha = ReadRolloverInteriorAlpha(content);
     const float interiorLinearOpacity = GammaCoverageToLinear(interiorGammaAlpha);
+    rolloverBackgroundOpacity_ = interiorLinearOpacity;
     {
-        const SimsTarga tiler(content.Read("UIGraphics/Nbhd/HotSpotPopupTiler.tga"));
-        auto rgba = tiler.Rgba();
-        if (interiorLinearOpacity > 0.0f) {
-            for (std::size_t i = 0; i < rgba.size(); i += 4) {
-                const auto raw = rgba[i + 3];
-                if (raw == 0 || raw == 255) continue;
-                const float coverage = GammaCoverageToLinear(raw / 255.0f * interiorGammaAlpha);
-                rgba[i + 3] = static_cast<std::uint8_t>(
-                    std::clamp(std::nearbyint(255.0f * coverage / interiorLinearOpacity), 0.0f, 255.0f));
+        auto file = content.Read("UIGraphics/Nbhd/HotSpotPopupTiler.tga");
+        if (Base::GsImage::Is(file)) {  // the PS2's disc has its alpha worked out already (tools/index/gsi.cpp)
+            rolloverBackground_ = DecodeTarga(std::move(file));
+        } else {
+            const SimsTarga tiler(file);
+            auto rgba = tiler.Rgba();
+            if (interiorLinearOpacity > 0.0f) {
+                for (std::size_t i = 0; i < rgba.size(); i += 4) {
+                    const auto raw = rgba[i + 3];
+                    if (raw == 0 || raw == 255) continue;
+                    const float coverage = GammaCoverageToLinear(raw / 255.0f * interiorGammaAlpha);
+                    rgba[i + 3] = static_cast<std::uint8_t>(
+                        std::clamp(std::nearbyint(255.0f * coverage / interiorLinearOpacity), 0.0f, 255.0f));
+                }
             }
+            rolloverBackground_ = CreateImage(tiler.Width(), tiler.Height(), rgba);
         }
-        rolloverBackground_ = CreateImage(tiler.Width(), tiler.Height(), rgba);
-        rolloverBackgroundOpacity_ = interiorLinearOpacity;
     }
 
     if (std::filesystem::file_size(manifestPath) > 4 * 1024 * 1024)
@@ -431,8 +436,12 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     if (mode_ == 7) {
         try {
             for (int i = 1; i <= 16; i++) {
-                const SimsBitmap bitmap(
-                    content.Read("UIGraphics/Magicland/Nhood_balloon" + std::to_string(i) + ".bmp"));
+                auto file = content.Read("UIGraphics/Magicland/Nhood_balloon" + std::to_string(i) + ".bmp");
+                if (Base::GsImage::Is(file)) {  // padded already
+                    balloonFrames_.push_back(DecodeImage(std::move(file)));
+                    continue;
+                }
+                const SimsBitmap bitmap(file);
                 if (bitmap.Width() == 64 && bitmap.Height() == 64) {
                     // A keyed border, so that sampling does not take the other edge's colour.
                     Base::Bytes padded(66 * 66 * 4, 255);
@@ -480,12 +489,29 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
 
     const std::filesystem::path root = LotScene::ResolveRealPath(sessionPath);
 
-    const auto backgroundData = String(manifest, "backgroundImagePath")
-                                    ? Base::ReadAllBytes(ResolveSessionFile(root, *String(manifest, "backgroundImagePath")))
-                                    : content.Read(String(manifest, "backgroundResource").value_or(""));
-    const SimsBitmap backgroundBitmap(backgroundData, std::pair{0, 0});  // checked; its pixels are read below
-    if (backgroundBitmap.Width() != canvasWidth_ || backgroundBitmap.Height() != canvasHeight_)
-        throw ContentError("Neighborhood background dimensions differ from its manifest");
+    // The PS2's disc holds the background in strips of 75 rows under its name, and the frames of the animations cut to
+    // their boxes, all as the GS draws them: nothing is decoded or put together here.
+    const auto backgroundName = String(manifest, "backgroundResource").value_or("");
+    std::vector<UIImage> strips;
+    try {
+        for (int i = 0; i * 75 < canvasHeight_; i++) {
+            auto file = content.Read(backgroundName + "~" + std::to_string(i));
+            strips.push_back(DecodeImage(std::move(file)));
+        }
+    } catch (const ContentError&) {
+        strips.clear();
+    }
+    basePatches_.clear();
+
+    Base::Bytes backgroundData;
+    if (strips.empty()) {
+        backgroundData = String(manifest, "backgroundImagePath")
+                             ? Base::ReadAllBytes(ResolveSessionFile(root, *String(manifest, "backgroundImagePath")))
+                             : content.Read(backgroundName);
+        const SimsBitmap header(backgroundData, std::pair{0, 0});  // checked; its pixels are read below
+        if (header.Width() != canvasWidth_ || header.Height() != canvasHeight_)
+            throw ContentError("Neighborhood background dimensions differ from its manifest");
+    }
     // What each layer's first frame adds to the background: only the box around what is not the key colour is kept.
     struct Patch {
         int X = 0, Y = 0, Width = 0, Height = 0;
@@ -502,7 +528,14 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
         const int ox = static_cast<int>(std::round(positionX)), oy = static_cast<int>(std::round(positionY));
         Animation animation{{positionX, positionY}, {}};
         for (std::size_t frame = 0; frame < resources.size(); frame++) {
-            const auto data = content.Read(resources[frame].GetString());
+            auto data = content.Read(resources[frame].GetString());
+            if (const auto view = Base::GsImage::Read(data); view && !strips.empty()) {
+                const int left = view->Left, top = view->Top;
+                animation.Frames.push_back({DecodeImage(std::move(data)), left, top});
+                // The first frame of each layer is part of the background: drawn over it, under everything else.
+                if (frame == 0) basePatches_.push_back({animation.Frames.back(), animation.Position});
+                continue;
+            }
             const SimsBitmap header(data, std::pair{0, 0});
             const int width = header.Width(), height = header.Height();
             if (width > 4096 || height > 4096) throw ContentError("Neighborhood animation frame exceeds 4096 pixels");
@@ -545,6 +578,11 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
     if (mode_ == 7) largeBack = {largeBack[2], largeBack[0], largeBack[1]};
     for (const char* path : largeBack) {
         try {
+            try {
+                largeBackground_ = DecodeImage(content.Read(std::string(path) + "~l"));
+                break;
+            } catch (const ContentError&) {
+            }
             const auto data = content.Read(path);
             const SimsBitmap header(data, std::pair{0, 0});
             if (header.Width() >= 64 && header.Height() >= 64) {
@@ -572,12 +610,13 @@ OriginalNeighborhoodOverlay::OriginalNeighborhoodOverlay(const GameContent& cont
 #ifdef _EE
     constexpr int StripRows = 75;
 #else
-    const int StripRows = backgroundBitmap.Height();
+    const int StripRows = canvasHeight_;
 #endif
-    background_.clear();
-    const int width = backgroundBitmap.Width();
-    for (int first = 0; first < backgroundBitmap.Height(); first += StripRows) {
-        const int rows = std::min(StripRows, backgroundBitmap.Height() - first);
+    background_ = std::move(strips);
+    const int width = canvasWidth_;
+    const bool made = !background_.empty();
+    for (int first = 0; !made && first < canvasHeight_; first += StripRows) {
+        const int rows = std::min(StripRows, canvasHeight_ - first);
         auto pixels = SimsBitmap(backgroundData, std::pair{first, rows}).TakeRgba();
         for (const auto& patch : patches) {
             for (int y = std::max(0, first - patch.Y); y < patch.Height && patch.Y + y < first + rows; y++) {
@@ -1129,6 +1168,10 @@ std::vector<UIPart> OriginalNeighborhoodOverlay::DrawItems(CGSize canvas, float 
         items.push_back({strip, {mapRect.MinX(), stripTop, mapRect.Width, height}});
         stripTop += height;
     }
+    for (const auto& [shown, position] : basePatches_)
+        items.push_back({shown.Image,
+                         {left + (position.X + shown.X) * factor, top + (position.Y + shown.Y) * factor,
+                          shown.Image.Size.Width * factor, shown.Image.Size.Height * factor}});
 
     const auto appendAnimations = [&](bool multiFrame) {
         for (const auto& animation : animations_) {

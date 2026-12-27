@@ -44,8 +44,7 @@ SimsBitmapFont Font(const GameContent& content, const char* path, const char* fa
 }
 
 UIImage Bitmap(const GameContent& content, const std::string& path) {
-    const SimsBitmap bitmap(content.Read(path));
-    return CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true);
+    return DecodeImage(content.Read(path));
 }
 
 // A rectangle with rounded corners and a border, smoothed at the corners.
@@ -546,8 +545,7 @@ const std::vector<UIImage>& OriginalSavesOverlay::Portraits(const SaveManager::N
         for (const auto& raw :
              SaveManager::ReadNeighborhoodPortraits(neighborhood.UserDataDirectory, MaxCardPortraits)) {
             try {
-                const SimsBitmap bitmap(raw);
-                found->second.push_back(CreateImage(bitmap.Width(), bitmap.Height(), bitmap.Rgba(), true));
+                found->second.push_back(DecodeImage(raw));
             } catch (const std::exception&) {
             }
         }

@@ -162,6 +162,8 @@ private:
         CGPoint Position;
         std::vector<AnimationFrame> Frames;
     };
+    // The PS2's: the layers' first frames, drawn over the background instead of put into it.
+    std::vector<std::pair<AnimationFrame, CGPoint>> basePatches_;
     struct Transformed {
         double Left, Top, Factor;
     };
