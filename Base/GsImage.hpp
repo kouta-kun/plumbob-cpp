@@ -1,0 +1,290 @@
+// Pictures as the PS2's Graphics Synthesizer draws them: 4 or 8 bit indices and a palette, laid out so that a file
+// read into memory is a texture with nothing done to it. ps2/make_iso.py puts the game's pictures on the disc this way
+// (tools/index), and ps2/gs.cpp makes the same of the pictures the game itself draws.
+//
+// The layout, little endian: "GSI1"; the picture's width and height (2 bytes each); the width the indices are padded to
+// (2); bits an index, 4 or 8 (1); 0 (1); colours used (2); 0 (2). Then the palette, 16 or 256 entries of R, G, B,
+// alpha with straight colour and alpha up to 0x80, the 256 in the order the GS reads them; then the indices, rows
+// padded to 32 (4 bit, the left pixel in the low half) or 16 pixels, the whole a multiple of 16 bytes. Every part
+// starts on a multiple of 16, as DMA needs of a buffer that does.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+#include <vector>
+
+#include "Base/Memory.hpp"
+
+namespace Base::GsImage {
+
+constexpr std::size_t HeaderSize = 16;
+constexpr int MaxSide = 1024;  // the GS takes no larger
+
+// The order a 256 entry palette is read in.
+constexpr int Swizzled(int i) { return (i & 0xE7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1); }
+
+struct View {
+    int Width = 0, Height = 0;  // of the picture
+    int Stored = 0;             // the padded width
+    int Colours = 0;
+    bool Narrow = false;  // 4 bit
+    const std::uint8_t* Palette = nullptr;
+    const std::uint8_t* Indices = nullptr;
+
+    std::size_t IndexBytes() const {
+        const auto pixels = static_cast<std::size_t>(Stored) * static_cast<std::size_t>(Height);
+        return Narrow ? pixels / 2 : pixels;
+    }
+    int IndexAt(int x, int y) const {
+        const auto at = static_cast<std::size_t>(y) * Stored + x;
+        if (!Narrow) return Indices[at];
+        const auto byte = Indices[at / 2];
+        return x & 1 ? byte >> 4 : byte & 15;
+    }
+    // The palette entry an index names, as R | G << 8 | B << 16 | A << 24.
+    std::uint32_t Colour(int index) const {
+        std::uint32_t colour;
+        std::memcpy(&colour, Palette + 4 * (Narrow ? index : Swizzled(index)), 4);
+        return colour;
+    }
+};
+
+inline bool Is(const std::uint8_t* data, std::size_t size) { return size >= HeaderSize && !std::memcmp(data, "GSI1", 4); }
+inline bool Is(const Bytes& data) { return Is(data.data(), data.size()); }
+
+// Nothing when the bytes are not a whole picture.
+inline std::optional<View> Read(const std::uint8_t* data, std::size_t size) {
+    if (!Is(data, size)) return std::nullopt;
+    const auto word = [&](int at) { return data[at] | (data[at + 1] << 8); };
+    View view;
+    view.Width = word(4);
+    view.Height = word(6);
+    view.Stored = word(8);
+    view.Colours = word(12);
+    view.Narrow = data[10] == 4;
+    if ((data[10] != 4 && data[10] != 8) || view.Width < 1 || view.Height < 1 || view.Stored < view.Width ||
+        view.Stored > MaxSide || view.Height > MaxSide || view.Stored % (view.Narrow ? 32 : 16) ||
+        view.Colours < 1 || view.Colours > (view.Narrow ? 16 : 256))
+        return std::nullopt;
+    const std::size_t palette = view.Narrow ? 64 : 1024;
+    view.Palette = data + HeaderSize;
+    view.Indices = view.Palette + palette;
+    if (size < HeaderSize + palette + ((view.IndexBytes() + 15) & ~std::size_t{15})) return std::nullopt;
+    return view;
+}
+inline std::optional<View> Read(const Bytes& data) { return Read(data.data(), data.size()); }
+
+// A picture of indices into `palette` (entries as View::Colour gives them), one byte an index in rows of `width`.
+inline Bytes Make(const std::uint8_t* indices, int width, int height, const std::uint32_t* palette, int colours) {
+    const bool narrow = colours <= 16;
+    const int unit = narrow ? 32 : 16;
+    const int stored = (width + unit - 1) / unit * unit;
+    const std::size_t paletteBytes = narrow ? 64 : 1024;
+    const std::size_t pixels = static_cast<std::size_t>(stored) * height;
+    const std::size_t indexBytes = ((narrow ? pixels / 2 : pixels) + 15) & ~std::size_t{15};
+    Bytes out(HeaderSize + paletteBytes + indexBytes);
+    std::memcpy(out.data(), "GSI1", 4);
+    const auto word = [&](int at, int value) {
+        out[at] = static_cast<std::uint8_t>(value);
+        out[at + 1] = static_cast<std::uint8_t>(value >> 8);
+    };
+    word(4, width);
+    word(6, height);
+    word(8, stored);
+    out[10] = narrow ? 4 : 8;
+    word(12, colours);
+    for (int i = 0; i < colours; i++)
+        std::memcpy(out.data() + HeaderSize + 4 * (narrow ? i : Swizzled(i)), &palette[i], 4);
+    auto* at = out.data() + HeaderSize + paletteBytes;
+    for (int y = 0; y < height; y++) {
+        const auto* row = indices + static_cast<std::size_t>(y) * width;
+        if (narrow) {
+            auto* line = at + static_cast<std::size_t>(y) * stored / 2;
+            for (int x = 0; x < stored; x += 2) {
+                const auto low = row[std::min(x, width - 1)], high = row[std::min(x + 1, width - 1)];
+                line[x / 2] = static_cast<std::uint8_t>(low | (high << 4));
+            }
+        } else {
+            auto* line = at + static_cast<std::size_t>(y) * stored;
+            std::memcpy(line, row, static_cast<std::size_t>(width));
+            std::memset(line + width, row[width - 1], static_cast<std::size_t>(stored - width));
+        }
+    }
+    return out;
+}
+
+// The GS palette entry of a premultiplied pixel: straight colour, alpha up to 0x80.
+inline std::uint32_t Entry(const std::uint8_t* p) {
+    const unsigned a = p[3];
+    if (a == 0) return 0;
+    const auto straight = [a](unsigned c) { return std::min(255u, (c * 255 + a / 2) / a); };
+    return straight(p[0]) | (straight(p[1]) << 8) | (straight(p[2]) << 16) | (((a * 128 + 127) / 255) << 24);
+}
+
+inline int Channel(std::uint32_t colour, int c) { return static_cast<int>((colour >> (c * 8)) & 255); }
+
+// Up to 256 colours for a picture that has more: median cut over its colours rounded to 4 bits a channel.
+inline void Quantize(const std::vector<std::uint32_t>& pixels, std::vector<std::uint8_t>& indices, std::uint32_t* palette) {
+    struct Bucket {
+        std::uint32_t Count, Sum[4];
+    };
+    std::vector<std::uint16_t> slot(65536, 0);
+    std::vector<Bucket> buckets;
+    const auto key = [](std::uint32_t c) {
+        return ((c >> 4) & 0xF) | ((c >> 8) & 0xF0) | ((c >> 12) & 0xF00) | ((std::min(c >> 24, 127u) >> 3) << 12);
+    };
+    for (const auto pixel : pixels) {
+        auto& at = slot[key(pixel)];
+        if (!at) {
+            if (buckets.size() == 65535) continue;
+            buckets.push_back({});
+            at = static_cast<std::uint16_t>(buckets.size());
+        }
+        auto& bucket = buckets[at - 1];
+        bucket.Count++;
+        for (int c = 0; c < 4; c++) bucket.Sum[c] += static_cast<std::uint32_t>(Channel(pixel, c));
+    }
+    const auto value = [&](std::uint16_t b, int c) { return static_cast<int>(buckets[b].Sum[c] / buckets[b].Count); };
+    std::vector<std::uint16_t> order(buckets.size());
+    for (std::size_t i = 0; i < order.size(); i++) order[i] = static_cast<std::uint16_t>(i);
+    struct Box {
+        std::size_t First, Last;
+        int Widest;
+        std::uint64_t Score;
+    };
+    const auto measure = [&](std::size_t first, std::size_t last) {
+        int low[4] = {255, 255, 255, 255}, high[4] = {0, 0, 0, 0};
+        std::uint64_t count = 0;
+        for (std::size_t i = first; i < last; i++) {
+            count += buckets[order[i]].Count;
+            for (int c = 0; c < 4; c++) {
+                const int v = value(order[i], c);
+                low[c] = std::min(low[c], v);
+                high[c] = std::max(high[c], v);
+            }
+        }
+        int widest = 0;
+        for (int c = 1; c < 4; c++)
+            if (high[c] - low[c] > high[widest] - low[widest]) widest = c;
+        const std::uint64_t score = last - first > 1 ? count * static_cast<std::uint64_t>(high[widest] - low[widest]) : 0;
+        return Box{first, last, widest, score};
+    };
+    std::vector<Box> boxes{measure(0, order.size())};
+    while (boxes.size() < 256) {
+        std::size_t best = 0;
+        for (std::size_t i = 1; i < boxes.size(); i++)
+            if (boxes[i].Score > boxes[best].Score) best = i;
+        const Box box = boxes[best];
+        if (!box.Score) break;
+        std::sort(order.begin() + static_cast<std::ptrdiff_t>(box.First), order.begin() + static_cast<std::ptrdiff_t>(box.Last),
+                  [&](std::uint16_t a, std::uint16_t b) { return value(a, box.Widest) < value(b, box.Widest); });
+        std::uint64_t total = 0, half = 0;
+        for (std::size_t i = box.First; i < box.Last; i++) total += buckets[order[i]].Count;
+        std::size_t middle = box.First;
+        while (middle < box.Last - 1 && (half += buckets[order[middle]].Count) * 2 < total) middle++;
+        middle = std::max(middle, box.First + 1);
+        boxes[best] = measure(box.First, middle);
+        boxes.push_back(measure(middle, box.Last));
+    }
+    std::vector<std::uint8_t> entryOf(buckets.size(), 0);
+    for (std::size_t i = 0; i < boxes.size(); i++) {
+        std::uint64_t count = 0, sum[4] = {};
+        for (std::size_t j = boxes[i].First; j < boxes[i].Last; j++) {
+            count += buckets[order[j]].Count;
+            for (int c = 0; c < 4; c++) sum[c] += buckets[order[j]].Sum[c];
+            entryOf[order[j]] = static_cast<std::uint8_t>(i);
+        }
+        std::uint32_t colour = 0;
+        for (int c = 0; c < 4; c++) colour |= static_cast<std::uint32_t>(sum[c] / count) << (c * 8);
+        palette[i] = colour;
+    }
+    for (std::size_t i = 0; i < pixels.size(); i++) {
+        const auto at = slot[key(pixels[i])];
+        indices[i] = at ? entryOf[at - 1] : 0;
+    }
+}
+
+// From premultiplied RGBA of any size: one past the GS's largest is sampled down.
+inline Bytes FromPremultiplied(const std::uint8_t* rgba, int width, int height) {
+    int stride = 1;
+    while (width / stride > MaxSide || height / stride > MaxSide) stride *= 2;
+    const int w = std::max(1, width / stride), h = std::max(1, height / stride);
+    const std::size_t count = static_cast<std::size_t>(w) * h;
+    const auto entry = [&](std::size_t i) { return Entry(rgba + (i / w * stride * width + i % w * stride) * 4); };
+
+    std::vector<std::uint8_t> indices(count);
+    std::uint32_t palette[256] = {};
+    int colours = 0;
+    {
+        std::uint16_t table[1024] = {};  // index + 1
+        std::uint32_t last = ~entry(0);
+        std::uint8_t lastIndex = 0;
+        for (std::size_t i = 0; i < count; i++) {
+            const auto value = entry(i);
+            if (value != last) {
+                std::uint32_t slot = (value * 2654435761u) >> 22;
+                while (table[slot] && palette[table[slot] - 1] != value) slot = (slot + 1) & 1023;
+                if (!table[slot]) {
+                    if (colours == 256) {
+                        colours = 257;
+                        break;
+                    }
+                    palette[colours++] = value;
+                    table[slot] = static_cast<std::uint16_t>(colours);
+                }
+                last = value;
+                lastIndex = static_cast<std::uint8_t>(table[slot] - 1);
+            }
+            indices[i] = lastIndex;
+        }
+    }
+    if (colours > 256) {
+        // Only now is the whole picture wanted as palette entries.
+        std::vector<std::uint32_t> pixels(count);
+        for (std::size_t i = 0; i < count; i++) pixels[i] = entry(i);
+        Quantize(pixels, indices, palette);
+        colours = 256;
+    }
+    return Make(indices.data(), w, h, palette, colours);
+}
+
+// From an opaque picture given as palette indices, its palette as R, G, B. The colours are renumbered to those used, in
+// the order they are first met, as FromPremultiplied would number them.
+inline Bytes FromIndexed(const std::uint8_t* indices, int width, int height, const std::uint8_t* rgb, int count) {
+    std::vector<std::uint8_t> mapped(static_cast<std::size_t>(width) * height);
+    std::uint32_t palette[256] = {};
+    std::int16_t number[256];
+    std::fill(number, number + 256, std::int16_t{-1});
+    int used = 0;
+    for (std::size_t i = 0; i < mapped.size(); i++) {
+        const int index = std::min<int>(indices[i], count - 1);
+        if (number[index] < 0) {
+            const std::uint8_t pixel[4] = {rgb[index * 3], rgb[index * 3 + 1], rgb[index * 3 + 2], 255};
+            const auto value = Entry(pixel);
+            int found = 0;
+            while (found < used && palette[found] != value) found++;
+            if (found == used) palette[used++] = value;
+            number[index] = static_cast<std::int16_t>(found);
+        }
+        mapped[i] = static_cast<std::uint8_t>(number[index]);
+    }
+    return Make(mapped.data(), width, height, palette, used);
+}
+
+// Straight-alpha RGBA of `columns` columns from `left`, for what draws with the processor (portraits).
+inline Bytes ToRgba(const View& view, int left, int columns) {
+    Bytes out(static_cast<std::size_t>(columns) * view.Height * 4);
+    auto* to = out.data();
+    for (int y = 0; y < view.Height; y++)
+        for (int x = left; x < left + columns; x++, to += 4) {
+            const std::uint32_t colour = view.Colour(view.IndexAt(x, y));
+            for (int c = 0; c < 3; c++) to[c] = static_cast<std::uint8_t>(Channel(colour, c));
+            to[3] = static_cast<std::uint8_t>(std::min(255, (Channel(colour, 3) * 255 + 64) / 128));
+        }
+    return out;
+}
+
+}  // namespace Base::GsImage

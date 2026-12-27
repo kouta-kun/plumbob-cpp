@@ -185,6 +185,17 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | PS2: the compressor's output buffer is allocated once at its bound | packing a full-screen picture asked for 962 KB (a buffer grown by a few bytes doubled), now about 0.5 MB | no: the other platforms use compress2 |
 | Each neighbourhood animation frame trimmed to the box that is not the key colour, found and copied 75 rows at a time | the neighbourhood screen now loads on stock 32 MB (a full-screen frame was decoded into 1.9 MB, twice); same picture | yes: less memory anywhere |
 
+## Pictures on the disc in the GS's own form
+
+`ps2/make_iso.py` turns the game's pictures into what the GS draws (`Base/GsImage.hpp`: 4 or 8 bit indices and a palette,
+laid out for DMA) with `sims_index --gsi`, under the game's own names; the PC build reads the game's files as before.
+`ps2/gs.cpp` draws from the file's bytes where they are.
+
+| What | Effect (PCSX2) | Upstream? |
+|---|---|---|
+| Sim textures (895) converted when the disc is built: no BMP decode, renumbering or padding at run time, and the GS reads the same buffer the simulation's cache holds | house 5 (3 Sims): in use at scene ready 15.31 to 15.25 MB, highest address 28.15 to 27.93 MB; load 47.2 to 47.3 s (no change); picture unchanged | no: a PC uploads RGBA |
+
+
 ## Buy and build mode
 
 RAM = 8.27 MB program + heap break, house 5, PCSX2 with the allocation tracker; buy mode: entered, 16 pages of the

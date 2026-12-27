@@ -186,6 +186,7 @@ public:
         bool Depth8 = false;
         const Base::Bytes* Pixels = nullptr;
         const Base::Bytes* Palette = nullptr;  // PS2: Pixels are indices into these R, G, B
+        std::shared_ptr<const Base::Bytes> Native{};  // PS2: a Base/GsImage.hpp picture, in place of Pixels
     };
 
     // gl1: no SDL_GPU device; textures go to OpenGL 1.1 and the vertex buffers stay in memory (GL1.hpp).

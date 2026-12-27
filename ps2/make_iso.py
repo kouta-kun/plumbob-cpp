@@ -4,7 +4,8 @@
 The files go into a few large archives (P0.PAK, ...) listed in FILES.IDX, which ps2/vfs.cpp serves as "pak:/game"
 and "pak:/work". Only the base game goes on it (see KEEP). Needs xorriso, Pillow, PS2DEV and PS2SDK.
 The disc also carries indexes of the game's files (tools/index), which spare the console reading them all at start-up,
-and the catalog's pictures, made ahead by the same program. The Sims' textures go on it at half size.
+and the catalog's pictures, made ahead by the same program. The Sims' textures go on it at half size, laid out as the
+PS2 draws them (Base/GsImage.hpp).
 The program that makes them is built with CMake into ps2/build/host; SIMS_INDEX names one already built.
 The disc holds the game's own data: it is for its owner only.
 """
@@ -122,8 +123,37 @@ def half_bmp(data):
     return out.getvalue()
 
 
-def rewrite_far(data, keep, textures=False):
-    """A FAR archive of the entries keep() names, their IFF files English only and, with textures, its BMPs halved."""
+class Pictures:
+    """Pictures made into what the PS2 draws (Base/GsImage.hpp), by sims_index --gsi."""
+
+    def __init__(self, tool):
+        self.process = subprocess.Popen([tool, '--gsi'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.made = 0
+
+    def convert(self, data, use):
+        """The picture for data, a game's BMP or TGA used as `use` says (tools/index/gsi.hpp), or data itself."""
+        self.process.stdin.write(struct.pack('<Ic', len(data), use.encode()) + data)
+        self.process.stdin.flush()
+        size = struct.unpack('<I', self.process.stdout.read(4))[0]
+        if not size:
+            return data
+        self.made += 1
+        return self.process.stdout.read(size)
+
+    def close(self):
+        self.process.stdin.close()
+        if self.process.wait():
+            raise RuntimeError('sims_index --gsi failed')
+
+
+def sim_texture(data, pictures):
+    """A Sim texture at half size, as the PS2 draws it."""
+    return pictures.convert(half_bmp(data), 't')
+
+
+def rewrite_far(data, keep, textures=None):
+    """A FAR archive of the entries keep() names, their IFF files English only and, with textures (Pictures), its BMPs
+    halved and converted. The entries keep the game's names."""
     at = struct.unpack_from('<I', data, 12)[0]
     count, at = struct.unpack_from('<I', data, at)[0], at + 4
     body, manifest, kept = bytearray(data[:16]), bytearray(), 0
@@ -137,7 +167,7 @@ def rewrite_far(data, keep, textures=False):
         if name.lower().endswith(b'.iff'):
             entry = english_iff(entry)
         elif textures and name.lower().endswith(b'.bmp'):
-            entry = half_bmp(entry)
+            entry = sim_texture(entry, textures)
         manifest += struct.pack('<IIII', len(entry), len(entry), len(body), length) + name
         body += entry
         kept += 1
@@ -151,9 +181,9 @@ def shared_keeps(name):
     return not name.endswith(b'.iff') or name == b'work.iff'
 
 
-def for_disc(name, source, scratch):
+def for_disc(name, source, scratch, pictures):
     """The file to put on the disc for a game file: the game's own, or in scratch an English-only copy of it, or a
-    Sim texture at half size."""
+    Sim texture at half size as the PS2 draws it."""
     lower = name.lower()
     textures = lower.startswith(SIM_TEXTURES)
     if not (textures and lower.endswith('.bmp') or
@@ -164,9 +194,10 @@ def for_disc(name, source, scratch):
     if lower.endswith('.iff'):
         made = english_iff(data)
     elif lower.endswith('.bmp'):
-        made = half_bmp(data)
+        made = sim_texture(data, pictures)
     elif data.startswith(b'FAR!byAZ'):
-        made = rewrite_far(data, shared_keeps if lower.endswith('expansionshared.far') else lambda _: True, textures)
+        made = rewrite_far(data, shared_keeps if lower.endswith('expansionshared.far') else lambda _: True,
+                           pictures if textures else None)
     else:
         return source
     if made == data:
@@ -196,6 +227,7 @@ def main():
     out = os.path.abspath(out)
     irx = os.path.join(os.environ['PS2SDK'], 'iop', 'irx')
     tool = index_tool()
+    pictures = Pictures(tool)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as scratch:
         disc = os.path.join(scratch, 'disc')
         os.mkdir(disc)
@@ -234,9 +266,11 @@ def main():
                     source = os.path.join(directory, name)
                     if prefix == 'game':
                         below_root = os.path.relpath(source, root)
-                        source = for_disc(below_root, source, scratch)
+                        source = for_disc(below_root, source, scratch, pictures)
                         game_files.append((below_root, source))
                     wanted.append((f'{where}/{name}', source))
+        pictures.close()
+        print(f'{pictures.made} pictures converted')
         for name, path in make_indexes(tool, scratch, game_files, game_folders):
             wanted.append((f'game/{name}', path))
         for where, source in sorted(wanted, key=lambda file: disc_rank(file[0])):

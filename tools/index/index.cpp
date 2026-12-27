@@ -3,15 +3,18 @@
 // (CatalogPictures), written below <out> at the places they take below <game>. <game> must hold exactly the files the disc will: ps2/make_iso.py arranges that.
 #include <cstdio>
 #include <exception>
+#include <string_view>
 
 #include "Base/File.hpp"
 #include "Base/Path.hpp"
 #include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsSimulation/AvatarAnimations.hpp"
 #include "SimsSimulation/CatalogPictures.hpp"
+#include "tools/index/gsi.hpp"
 #include "tools/index/pictures.hpp"
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--gsi") return ConvertPictures();
     if (argc != 3) {
         std::fprintf(stderr, "usage: %s <game> <out>\n", argv[0]);
         return 2;

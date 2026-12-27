@@ -1,3 +1,4 @@
+#include "Base/GsImage.hpp"
 #include "SimsSimulation/BitmapCodec.hpp"
 
 #include <algorithm>
@@ -98,6 +99,14 @@ std::optional<IndexedBitmap> BitmapCodec::ReadIndexed(const Base::Bytes& data) {
 DecodedBitmap BitmapCodec::Read(const Base::Bytes& data) { return ReadColumns(data, 0, INT32_MAX); }
 
 DecodedBitmap BitmapCodec::ReadColumns(const Base::Bytes& data, int left, int columns) {
+    // What the PS2's disc holds in the place of a BMP (Base/GsImage.hpp).
+    if (Base::GsImage::Is(data)) {
+        const auto view = Base::GsImage::Read(data);
+        if (!view) throw Base::InvalidDataException("Truncated picture");
+        left = std::clamp(left, 0, view->Width);
+        const int kept = std::clamp(columns, 0, view->Width - left);
+        return {kept, view->Height, Base::GsImage::ToRgba(*view, left, kept)};
+    }
     Check(data, data.size());
     const int pixels = GetInt32(data, 10);
     const int header = GetInt32(data, 14);

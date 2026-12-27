@@ -3,6 +3,7 @@
 #include <filesystem>
 
 #include "Base/File.hpp"
+#include "Base/GsImage.hpp"
 #include "Base/Path.hpp"
 #include "SimsSimulation/AtomicSaveCommitter.hpp"
 #include "SimsSimulation/BitmapCodec.hpp"
@@ -146,4 +147,34 @@ TEST_CASE("InMemorySessionAssets keeps files and scenes under enabled roots") {
     InMemorySessionAssets::DisableAndClearRoot(root);
     CHECK_FALSE(InMemorySessionAssets::IsInMemoryPath(root));
     CHECK_FALSE(InMemorySessionAssets::ContainsFile(five));
+}
+
+TEST_CASE("A GS picture is the bitmap it was made from") {
+    // 20x3: padded for the GS, in 4 bits an index.
+    Base::Bytes indices(60);
+    for (std::size_t i = 0; i < indices.size(); i++) indices[i] = static_cast<std::uint8_t>(i % 3);
+    const Base::Bytes rgb{10, 20, 30, 40, 50, 60, 70, 80, 90};
+    const auto picture = Base::GsImage::FromIndexed(indices.data(), 20, 3, rgb.data(), 3);
+    CHECK(picture.size() % 16 == 0);
+    const auto view = Base::GsImage::Read(picture);
+    REQUIRE(view);
+    CHECK(view->Narrow);
+    CHECK(view->Stored == 32);
+    const auto read = SimsSimulation::BitmapCodec::Read(picture);
+    CHECK(read.Width == 20);
+    CHECK(read.Height == 3);
+    for (std::size_t i = 0; i < indices.size(); i++) {
+        CHECK(read.Rgba[i * 4] == rgb[indices[i] * 3]);
+        CHECK(read.Rgba[i * 4 + 3] == 255);
+    }
+    CHECK_FALSE(Base::GsImage::Read(Base::Bytes(picture.begin(), picture.end() - 16)));
+
+    // More than 16 colours: 8 bits, and the palette in the GS's order reads back.
+    Base::Bytes rgba(40 * 4);
+    for (std::size_t i = 0; i < 40; i++) {
+        rgba[i * 4] = static_cast<std::uint8_t>(i * 6);
+        rgba[i * 4 + 3] = 255;
+    }
+    const auto wide = SimsSimulation::BitmapCodec::Read(Base::GsImage::FromPremultiplied(rgba.data(), 40, 1));
+    CHECK(wide.Rgba == rgba);
 }

@@ -85,7 +85,8 @@ std::vector<GPUTexturePtr> GPUContext::UploadTextures(const std::vector<Image>& 
             stats.DepthMapBytes += image.Pixels->size();
             continue;
         }
-        const auto name = image.Palette ? GL1::CreateIndexedTexture(image.Width, image.Height, image.Pixels->data(),
+        const auto name = image.Native ? GL1::CreateNativeTexture(image.Native)
+                          : image.Palette ? GL1::CreateIndexedTexture(image.Width, image.Height, image.Pixels->data(),
                                                                     image.Palette->data(),
                                                                     static_cast<int>(image.Palette->size() / 3))
                                         : GL1::CreateTexture(image.Width, image.Height, image.Pixels->data());

@@ -1,4 +1,5 @@
 // AvatarSceneGeometry.cs, slice 1: construction, resource lookup, textures, the plumbob, skates and hand props.
+#include "Base/GsImage.hpp"
 #include "SimsSimulation/AvatarSceneGeometry.hpp"
 
 #include <algorithm>
@@ -390,7 +391,12 @@ AvatarSceneGeometry::TexturePointer AvatarSceneGeometry::ReadTexture(const std::
     Base::Bytes bytes = resource.Read().ToArray();
     int width, height;
     const std::string extension = resource.Extension();
-    if (Base::EqualsOrdinalIgnoreCase(extension, ".bmp") && bytes.size() >= 54 && bytes[0] == 'B' && bytes[1] == 'M') {
+    // The PS2's disc holds the picture as the GS draws it, under the game's name for it.
+    const auto native = Base::GsImage::Read(bytes);
+    if (native) {
+        width = native->Width;
+        height = native->Height;
+    } else if (Base::EqualsOrdinalIgnoreCase(extension, ".bmp") && bytes.size() >= 54 && bytes[0] == 'B' && bytes[1] == 'M') {
         width = Base::BinaryPrimitives::ReadInt32LittleEndian(Base::ByteSpan(bytes).subspan(18, 4));
         height = std::abs(Base::BinaryPrimitives::ReadInt32LittleEndian(Base::ByteSpan(bytes).subspan(22, 4)));
     } else if (Base::EqualsOrdinalIgnoreCase(extension, ".tga") && bytes.size() >= 18) {
@@ -404,7 +410,7 @@ AvatarSceneGeometry::TexturePointer AvatarSceneGeometry::ReadTexture(const std::
     auto result = std::make_shared<TextureSource>();
     result->Sha1Hex = Base::Sha1::ShortHex(bytes);
     result->Bytes = std::make_shared<const Base::Bytes>(std::move(bytes));
-    result->Encoding = SimsEngine::World::MaterialFiles::ToLowerInvariant(extension.substr(1));
+    result->Encoding = native ? "gsi" : SimsEngine::World::MaterialFiles::ToLowerInvariant(extension.substr(1));
     result->Width = width;
     result->Height = height;
     result->FileName = resource.Name();

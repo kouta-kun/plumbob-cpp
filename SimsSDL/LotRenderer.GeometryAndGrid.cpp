@@ -378,6 +378,14 @@ void LotRenderer::UpdateAppearancePreview(const HouseholdAppearancePreview& prev
     prepared.reserve(preview.Textures.size());
     for (std::size_t i = 0; i < preview.Textures.size(); i++) {
         const auto& metadata = preview.Textures[i];
+#ifdef _EE
+        if (metadata.Encoding == "gsi") {  // the "pixels" are the picture as the GS draws it
+            GPUContext::Image image{metadata.Width, metadata.Height};
+            image.Native = std::make_shared<const Base::Bytes>(pixels[i]);
+            images.push_back(std::move(image));
+            continue;
+        }
+#endif
         prepared.push_back(SpritePixels::PremultipliedSRGB(pixels[i]));
         images.push_back({metadata.Width, metadata.Height, false, &prepared.back()});
     }

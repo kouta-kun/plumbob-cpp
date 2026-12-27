@@ -22,6 +22,7 @@
 #include <memory>
 #include <vector>
 
+#include "Base/GsImage.hpp"
 #include "SimsSDL/Core/CachedPow.hpp"
 #include "SimsSDL/GL1.hpp"
 #include "ps2/gs.hpp"
@@ -30,6 +31,8 @@
 namespace SimsSDL::GL1 {
 
 namespace {
+
+namespace Image = Base::GsImage;
 
 GSGLOBAL* g_gs = nullptr;
 bool g_active = false;
@@ -43,13 +46,11 @@ using DepthMode = GPUContext::DepthMode;
 struct Texture {
     GSTEXTURE Gs{};  // Width and Height are the padded size the indices are laid out in
     int Width = 0, Height = 0;  // of the picture
-    std::uint8_t* Indices = nullptr;
-    std::uint32_t* Clut = nullptr;
+    // The picture as Base/GsImage.hpp lays it out: the GS reads its palette and indices from here. A file's bytes as
+    // they were read, shared with whoever else holds them.
+    std::shared_ptr<const Base::Bytes> Data;
+    Image::View View;
     bool Narrow = false;  // 4 bit
-    ~Texture() {
-        std::free(Indices);
-        std::free(Clut);
-    }
 };
 std::vector<std::unique_ptr<Texture>> g_textures;
 std::vector<std::uint32_t> g_freeNames;
@@ -57,144 +58,29 @@ std::uint64_t g_textureBytes = 0;
 
 Texture* Find(std::uint32_t name) { return name && name <= g_textures.size() ? g_textures[name - 1].get() : nullptr; }
 
-// The order a 256 entry palette is read in.
-constexpr int Swizzled(int i) { return (i & 0xE7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1); }
+std::size_t Bytes(const Texture& t) { return t.View.IndexBytes(); }
 
-std::size_t Bytes(const Texture& t) {
-    const auto pixels = static_cast<std::size_t>(t.Gs.Width) * t.Gs.Height;
-    return t.Narrow ? pixels / 2 : pixels;
-}
-
-// Lays indices out for the GS: padded to whole quadwords, 4 bit ones packed with the left pixel in the low half.
-void Store(Texture& t, const std::vector<std::uint8_t>& indices, int width, int height, int colours) {
-    t.Width = width;
-    t.Height = height;
-    t.Narrow = colours <= 16;
-    const int unit = t.Narrow ? 32 : 16;
-    const int padded = (width + unit - 1) / unit * unit;
-    t.Gs.Width = static_cast<u32>(padded);
-    t.Gs.Height = static_cast<u32>(height);
+// Points the GS's record of a texture at a picture. False when the bytes are not one.
+bool Store(Texture& t, std::shared_ptr<const Base::Bytes> data) {
+    // DMA reads whole quadwords; the heap's blocks start on one.
+    if (reinterpret_cast<std::uintptr_t>(data->data()) % 16) data = std::make_shared<const Base::Bytes>(*data);
+    const auto view = Image::Read(*data);
+    if (!view || reinterpret_cast<std::uintptr_t>(data->data()) % 16) return false;
+    t.Data = std::move(data);
+    t.View = *view;
+    t.Width = view->Width;
+    t.Height = view->Height;
+    t.Narrow = view->Narrow;
+    t.Gs.Width = static_cast<u32>(view->Stored);
+    t.Gs.Height = static_cast<u32>(view->Height);
     t.Gs.PSM = t.Narrow ? GS_PSM_T4 : GS_PSM_T8;
-    const std::size_t size = (Bytes(t) + 15) & ~std::size_t{15};
-    std::free(t.Indices);
-    t.Indices = static_cast<std::uint8_t*>(memalign(128, size));
-    if (!t.Indices) throw Base::InvalidOperationException("out of memory for a texture");
-    for (int y = 0; y < height; y++) {
-        const auto* row = &indices[static_cast<std::size_t>(y) * width];
-        if (t.Narrow) {
-            auto* out = t.Indices + static_cast<std::size_t>(y) * padded / 2;
-            for (int x = 0; x < padded; x += 2) {
-                const auto low = row[std::min(x, width - 1)], high = row[std::min(x + 1, width - 1)];
-                out[x / 2] = static_cast<std::uint8_t>(low | (high << 4));
-            }
-        } else {
-            auto* out = t.Indices + static_cast<std::size_t>(y) * padded;
-            std::memcpy(out, row, static_cast<std::size_t>(width));
-            std::memset(out + width, row[width - 1], static_cast<std::size_t>(padded - width));
-        }
-    }
-    SyncDCache(t.Indices, t.Indices + size);
-    t.Gs.Mem = reinterpret_cast<u32*>(t.Indices);
+    SyncDCache(const_cast<std::uint8_t*>(t.Data->data()), const_cast<std::uint8_t*>(t.Data->data() + t.Data->size()));
+    t.Gs.Mem = reinterpret_cast<u32*>(const_cast<std::uint8_t*>(view->Indices));
+    t.Gs.Clut = reinterpret_cast<u32*>(const_cast<std::uint8_t*>(view->Palette));
+    t.Gs.ClutPSM = GS_PSM_CT32;
+    t.Gs.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
     gsKit_setup_tbw(&t.Gs);
-}
-
-int IndexAt(const Texture& t, int x, int y) {
-    if (t.Narrow) {
-        const auto byte = t.Indices[static_cast<std::size_t>(y) * t.Gs.Width / 2 + x / 2];
-        return x & 1 ? byte >> 4 : byte & 15;
-    }
-    return t.Indices[static_cast<std::size_t>(y) * t.Gs.Width + x];
-}
-
-// The GS palette entry of a premultiplied pixel: straight colour, alpha up to 0x80.
-std::uint32_t Entry(const std::uint8_t* p) {
-    const unsigned a = p[3];
-    if (a == 0) return 0;
-    const auto straight = [a](unsigned c) { return std::min(255u, (c * 255 + a / 2) / a); };
-    return straight(p[0]) | (straight(p[1]) << 8) | (straight(p[2]) << 16) | (((a * 128 + 127) / 255) << 24);
-}
-
-int Channel(std::uint32_t colour, int c) { return static_cast<int>((colour >> (c * 8)) & 255); }
-
-// Up to 256 colours for a picture that has more: median cut over its colours rounded to 4 bits a channel.
-void Quantize(const std::vector<std::uint32_t>& pixels, std::vector<std::uint8_t>& indices, std::uint32_t* palette) {
-    struct Bucket {
-        std::uint32_t Count, Sum[4];
-    };
-    std::vector<std::uint16_t> slot(65536, 0);
-    std::vector<Bucket> buckets;
-    const auto key = [](std::uint32_t c) {
-        return ((c >> 4) & 0xF) | ((c >> 8) & 0xF0) | ((c >> 12) & 0xF00) | ((std::min(c >> 24, 127u) >> 3) << 12);
-    };
-    for (const auto pixel : pixels) {
-        auto& at = slot[key(pixel)];
-        if (!at) {
-            if (buckets.size() == 65535) continue;
-            buckets.push_back({});
-            at = static_cast<std::uint16_t>(buckets.size());
-        }
-        auto& bucket = buckets[at - 1];
-        bucket.Count++;
-        for (int c = 0; c < 4; c++) bucket.Sum[c] += static_cast<std::uint32_t>(Channel(pixel, c));
-    }
-    const auto value = [&](std::uint16_t b, int c) { return static_cast<int>(buckets[b].Sum[c] / buckets[b].Count); };
-    std::vector<std::uint16_t> order(buckets.size());
-    for (std::size_t i = 0; i < order.size(); i++) order[i] = static_cast<std::uint16_t>(i);
-    struct Box {
-        std::size_t First, Last;
-        int Widest;
-        std::uint64_t Score;
-    };
-    const auto measure = [&](std::size_t first, std::size_t last) {
-        int low[4] = {255, 255, 255, 255}, high[4] = {0, 0, 0, 0};
-        std::uint64_t count = 0;
-        for (std::size_t i = first; i < last; i++) {
-            count += buckets[order[i]].Count;
-            for (int c = 0; c < 4; c++) {
-                const int v = value(order[i], c);
-                low[c] = std::min(low[c], v);
-                high[c] = std::max(high[c], v);
-            }
-        }
-        int widest = 0;
-        for (int c = 1; c < 4; c++)
-            if (high[c] - low[c] > high[widest] - low[widest]) widest = c;
-        const std::uint64_t score = last - first > 1 ? count * static_cast<std::uint64_t>(high[widest] - low[widest]) : 0;
-        return Box{first, last, widest, score};
-    };
-    std::vector<Box> boxes{measure(0, order.size())};
-    while (boxes.size() < 256) {
-        std::size_t best = 0;
-        for (std::size_t i = 1; i < boxes.size(); i++)
-            if (boxes[i].Score > boxes[best].Score) best = i;
-        const Box box = boxes[best];
-        if (!box.Score) break;
-        std::sort(order.begin() + box.First, order.begin() + box.Last,
-                  [&](std::uint16_t a, std::uint16_t b) { return value(a, box.Widest) < value(b, box.Widest); });
-        std::uint64_t total = 0, half = 0;
-        for (std::size_t i = box.First; i < box.Last; i++) total += buckets[order[i]].Count;
-        std::size_t middle = box.First;
-        while (middle < box.Last - 1 && (half += buckets[order[middle]].Count) * 2 < total) middle++;
-        middle = std::max(middle, box.First + 1);
-        boxes[best] = measure(box.First, middle);
-        boxes.push_back(measure(middle, box.Last));
-    }
-    std::vector<std::uint8_t> entryOf(buckets.size(), 0);
-    for (std::size_t i = 0; i < boxes.size(); i++) {
-        std::uint64_t count = 0, sum[4] = {};
-        for (std::size_t j = boxes[i].First; j < boxes[i].Last; j++) {
-            count += buckets[order[j]].Count;
-            for (int c = 0; c < 4; c++) sum[c] += buckets[order[j]].Sum[c];
-            entryOf[order[j]] = static_cast<std::uint8_t>(i);
-        }
-        std::uint32_t colour = 0;
-        for (int c = 0; c < 4; c++) colour |= static_cast<std::uint32_t>(sum[c] / count) << (c * 8);
-        palette[i] = colour;
-    }
-    for (std::size_t i = 0; i < pixels.size(); i++) {
-        const auto at = slot[key(pixels[i])];
-        indices[i] = at ? entryOf[at - 1] : 0;
-    }
+    return true;
 }
 
 // --- register packets ----------------------------------------------------------------------------------------------
@@ -298,13 +184,17 @@ void Select(Texture& t, bool linear, bool repeat, float& su, float& sv) {
         for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
                 indices[static_cast<std::size_t>(y) * width + x] =
-                    static_cast<std::uint8_t>(IndexAt(t, x * t.Width / width, y * t.Height / height));
+                    static_cast<std::uint8_t>(t.View.IndexAt(x * t.Width / width, y * t.Height / height));
+        std::uint32_t palette[256];
+        for (int i = 0; i < t.View.Colours; i++) palette[i] = t.View.Colour(i);
+        auto resampled = std::make_shared<const Base::Bytes>(
+            Image::Make(indices.data(), width, height, palette, t.View.Colours));
         Send();
         gsKit_queue_exec(g_gs);
         dmaKit_wait_fast();
         gsKit_TexManager_free(g_gs, &t.Gs);
         g_textureBytes -= Bytes(t);
-        Store(t, indices, width, height, t.Narrow ? 16 : 256);
+        Store(t, std::move(resampled));
         g_textureBytes += Bytes(t);
     }
     Send();  // the upload goes into the queue after what is waiting here
@@ -526,8 +416,8 @@ void WriteSpriteDepths() {
             if (x1 <= x0 || y1 <= y0) continue;
             if (!met) {
                 met = true;
-                for (int i = 0; i < (color->Narrow ? 16 : 256); i++)
-                    opaque[i] = (color->Clut[color->Narrow ? i : Swizzled(i)] >> 24) >= 126;
+                for (int i = 0; i < color->View.Colours; i++)
+                    opaque[i] = (color->View.Colour(i) >> 24) >= 126;
                 const float near = q.DepthInterval.X, step = (q.DepthInterval.Y - near) / 254.0f;
                 for (int l = 0; l < 128; l++)
                     z[l] = static_cast<std::uint16_t>(
@@ -553,7 +443,7 @@ void WriteSpriteDepths() {
                 int start = x0, level = -1;  // of the run at hand; -1: clear
                 for (int x = x0; x < x1; x++) {
                     const int here =
-                        opaque[IndexAt(*color, columns[x - x0], cy)] ? depths[depthColumns[x - x0]] >> 1 : -1;
+                        opaque[color->View.IndexAt(columns[x - x0], cy)] ? depths[depthColumns[x - x0]] >> 1 : -1;
                     if (here == level) continue;
                     if (level >= 0) Run(start, x, y, z[level]);
                     start = x;
@@ -625,22 +515,9 @@ SDL_GPUSampler* SamplerHandle(bool linear, bool repeat) {
     return reinterpret_cast<SDL_GPUSampler*>(&g_samplers[(linear ? 2 : 0) + (repeat ? 1 : 0)]);
 }
 
-// Puts an indexed picture where the GS reads it from, under a new name.
-static std::uint32_t Keep(const std::vector<std::uint8_t>& indices, int w, int h, const std::uint32_t* palette, int colours) {
+std::uint32_t CreateNativeTexture(std::shared_ptr<const Base::Bytes> picture) {
     auto texture = std::make_unique<Texture>();
-    Store(*texture, indices, w, h, colours);
-    texture->Clut = static_cast<std::uint32_t*>(memalign(128, texture->Narrow ? 64 : 1024));
-    if (!texture->Clut) throw Base::InvalidOperationException("out of memory for a palette");
-    if (texture->Narrow) {
-        std::memcpy(texture->Clut, palette, 64);
-    } else {
-        for (int i = 0; i < 256; i++) texture->Clut[Swizzled(i)] = palette[i];
-    }
-    SyncDCache(texture->Clut, texture->Clut + (texture->Narrow ? 16 : 256));
-    texture->Gs.Clut = reinterpret_cast<u32*>(texture->Clut);
-    texture->Gs.ClutPSM = GS_PSM_CT32;
-    texture->Gs.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
-
+    if (!picture || !Store(*texture, std::move(picture))) return 0;
     g_textureBytes += Bytes(*texture);
     g_stats.Textures++;
     g_stats.TextureBytes = g_textureBytes;
@@ -657,74 +534,14 @@ static std::uint32_t Keep(const std::vector<std::uint8_t>& indices, int w, int h
 
 std::uint32_t CreateTexture(int width, int height, const std::uint8_t* rgba) {
     if (width <= 0 || height <= 0) return 0;
-    // The GS takes 1024 a side at most.
-    int stride = 1;
-    while (width / stride > 1024 || height / stride > 1024) stride *= 2;
-    const int w = std::max(1, width / stride), h = std::max(1, height / stride);
-    const std::size_t count = static_cast<std::size_t>(w) * h;
-    const auto entry = [&](std::size_t i) {
-        return Entry(rgba + (i / w * stride * width + i % w * stride) * 4);
-    };
-
-    std::vector<std::uint8_t> indices(count);
-    std::uint32_t palette[256] = {};
-    int colours = 0;
-    {
-        std::uint16_t table[1024] = {};  // index + 1
-        std::uint32_t last = ~entry(0);
-        std::uint8_t lastIndex = 0;
-        for (std::size_t i = 0; i < count; i++) {
-            const auto value = entry(i);
-            if (value != last) {
-                std::uint32_t slot = (value * 2654435761u) >> 22;
-                while (table[slot] && palette[table[slot] - 1] != value) slot = (slot + 1) & 1023;
-                if (!table[slot]) {
-                    if (colours == 256) {
-                        colours = 257;
-                        break;
-                    }
-                    palette[colours++] = value;
-                    table[slot] = static_cast<std::uint16_t>(colours);
-                }
-                last = value;
-                lastIndex = static_cast<std::uint8_t>(table[slot] - 1);
-            }
-            indices[i] = lastIndex;
-        }
-    }
-    if (colours > 256) {
-        // Only now is the whole picture wanted as palette entries.
-        std::vector<std::uint32_t> pixels(count);
-        for (std::size_t i = 0; i < count; i++) pixels[i] = entry(i);
-        Quantize(pixels, indices, palette);
-        colours = 256;
-    }
-
-    return Keep(indices, w, h, palette, colours);
+    return CreateNativeTexture(std::make_shared<const Base::Bytes>(Image::FromPremultiplied(rgba, width, height)));
 }
 
 std::uint32_t CreateIndexedTexture(int width, int height, const std::uint8_t* indices, const std::uint8_t* rgb,
                                    int colours) {
-    if (width <= 0 || height <= 0 || width > 1024 || height > 1024) return 0;
-    // Renumbered to the colours used, in the order they are first met, as CreateTexture would number them.
-    std::vector<std::uint8_t> mapped(static_cast<std::size_t>(width) * height);
-    std::uint32_t palette[256] = {};
-    std::int16_t number[256];
-    std::fill(std::begin(number), std::end(number), std::int16_t{-1});
-    int used = 0;
-    for (std::size_t i = 0; i < mapped.size(); i++) {
-        const int index = std::min<int>(indices[i], colours - 1);
-        if (number[index] < 0) {
-            const std::uint8_t pixel[4] = {rgb[index * 3], rgb[index * 3 + 1], rgb[index * 3 + 2], 255};
-            const auto value = Entry(pixel);
-            int found = 0;
-            while (found < used && palette[found] != value) found++;
-            if (found == used) palette[used++] = value;
-            number[index] = static_cast<std::int16_t>(found);
-        }
-        mapped[i] = static_cast<std::uint8_t>(number[index]);
-    }
-    return Keep(mapped, width, height, palette, used);
+    if (width <= 0 || height <= 0 || width > Image::MaxSide || height > Image::MaxSide) return 0;
+    return CreateNativeTexture(
+        std::make_shared<const Base::Bytes>(Image::FromIndexed(indices, width, height, rgb, colours)));
 }
 
 // Textures go away between frames or before the first draw of one, so no queued packet still points at them.

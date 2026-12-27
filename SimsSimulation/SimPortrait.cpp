@@ -1,3 +1,4 @@
+#include "Base/GsImage.hpp"
 #include "SimsSimulation/SimPortrait.hpp"
 
 #include <algorithm>
@@ -68,7 +69,7 @@ void Put(Base::Bytes& rgba, int width, int x, int y, Px pixel, Rgb back) {
 }
 
 std::shared_ptr<const Image> Decode(const Base::Bytes& data) {
-    if (data.size() >= 2 && data[0] == 'B' && data[1] == 'M') {
+    if (Base::GsImage::Is(data) || (data.size() >= 2 && data[0] == 'B' && data[1] == 'M')) {
         auto bitmap = BitmapCodec::Read(data);
         return std::make_shared<const Image>(Image{bitmap.Width, bitmap.Height, std::move(bitmap.Rgba)});
     }

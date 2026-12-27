@@ -159,6 +159,13 @@ std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene:
             missing.begin() + static_cast<std::ptrdiff_t>(std::min(first + Together, missing.size())));
         std::vector<Base::Bytes> palettes;
 #ifdef _EE
+        // A picture the disc has as the GS draws it is drawn from the bytes as they are.
+        if (auto native = LotScene::NativeTexture(part.front(), sceneRoot_)) {
+            GPUContext::Image image{part.front().Width, part.front().Height};
+            image.Native = std::move(native);
+            GPU.BatchingUploads([&] { textureCache_[part.front().File] = GPU.UploadTextures({image}).front(); }, command);
+            continue;
+        }
         // An 8-bit picture is what the GS draws from already: no 32-bit copy of it is made.
         auto pixels = LotScene::ReadPixelsFromResolvedRoot(part, sceneRoot_, &palettes);
 #else
