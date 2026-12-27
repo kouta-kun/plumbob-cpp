@@ -146,6 +146,28 @@ after trimming). The heap there is fragmented, so what matters is large contiguo
 | The exporter's sprite list is reserved at the last whole scene's size | see above | yes |
 | zlib compresses with a 4 KB window and small tables on the PS2: its default state is 64 KB pieces | removes one of the requests that failed | no |
 
+Small blocks (PS2 only, `ps2/pool.hpp`): requests of up to 128 bytes come from a static 2.5 MB pool of 2 KB pages, one
+block size a page, with no header, in front of newlib's malloc (4 bytes of header and a multiple of 16 bytes a block).
+It is a free-list pool, so nothing has to be known to be permanent; what does not fit goes to the heap. Not upstream: a
+PC has the memory.
+
+Stock 32 MB, house 5, game seconds until out of memory, by the seconds between a script's presses of Return (R3) (PCSX2). The
+runs differ by the heap's layout far more than by anything else, and end at a few moments of the game's day, so compare
+many. All were built with `NeighborhoodFamilies` and `HouseholdAppearance*` kept out of the overlay, without which
+runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
+
+| Seconds between presses | 17 | 19 | 21 | 24 | 28 | 31 | 35 | Median |
+|---|---|---|---|---|---|---|---|---|
+| No pool | 280 | 264 | 679 | 302 | 397 | 1251 | 345 | 345 |
+| 1024 pages, up to 128 bytes | 335 | 354 | 1257 | 997 | 365 | 1242 | 521 | 521 |
+| 1280 pages, up to 128 bytes (chosen) | 874 | 352 | 1640 | 1004 | 296 | 1629 | 350 | 874 |
+| 1536 pages, up to 128 bytes | 334 | | 1256 | 549 | 367 | | 265 | 367 |
+| 1792 pages, up to 256 bytes | 335 | | 1255 | 372 | 296 | | 1008 | 372 |
+
+| What | Effect (PCSX2) | Upstream? |
+|---|---|---|
+| Blocks of up to 128 bytes from the pool | heap blocks while playing about 91,000 to 18,000; stock runs longer than without in 6 of 7 timings; free in pieces when it stops much the same (2.2 to 5.2 MB, largest 100 to 390 KB; without, 3.9 to 5.5 MB, 94 to 170 KB) | no |
+
 ## Buy and build mode
 
 RAM = 8.27 MB program + heap break, house 5, PCSX2 with the allocation tracker; buy mode: entered, 16 pages of the

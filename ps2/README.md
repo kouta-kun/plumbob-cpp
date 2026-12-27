@@ -77,6 +77,8 @@ profile in `work/runtime/profiles/player` (the import's file copy fails on the h
 - `Base/File.cpp` (`_EE`): there are 64 file descriptors and every FAR archive stays open, so handles share 32.
 - `compat.hpp` covers what newlib and its libstdc++ lack; `hostfs.cpp` fixes `stat` on the host drive; `linkfile` keeps
   the unwind tables.
+- `pool_malloc.cpp` (client only): blocks of up to 128 bytes come from a static pool (`pool.hpp`), not newlib's heap.
+  `mallinfo` does not count them; `ps2::pool::Used()` does.
 - `oom.cpp` (client only, `--wrap=_malloc_r`): an allocation that fails first releases the disc cache's heap blocks and
   the decoded art, then a 256 KB reserve (taken back at a frame's end when it fits), and logs each step (`memory:`
   lines). If it still fails, the game stops with an "out of memory" screen rather than go on with a swallowed

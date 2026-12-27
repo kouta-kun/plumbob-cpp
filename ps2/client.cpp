@@ -34,6 +34,7 @@
 #include "SimsSimulation/SceneExporter.hpp"
 #include "ps2/gs.hpp"
 #include "ps2/oom.hpp"
+#include "ps2/pool_malloc.hpp"
 #include "ps2/vfs.hpp"
 
 extern "C" char _end[];  // the end of the program's code, data and bss
@@ -96,7 +97,7 @@ constexpr int ScreenWidth = 640, ScreenHeight = 448;
 void Report(const char* what) {
     const auto m = mallinfo();
     std::printf("MEM %-24s in use %6.2f MB, RAM used up to %6.2f MB (image ends at %.2f MB)\n", what,
-                (m.uordblks + m.hblkhd) / 1048576.0, reinterpret_cast<std::uintptr_t>(sbrk(0)) / 1048576.0,
+                (m.uordblks + m.hblkhd + ps2::pool::Used()) / 1048576.0, reinterpret_cast<std::uintptr_t>(sbrk(0)) / 1048576.0,
                 reinterpret_cast<std::uintptr_t>(_end) / 1048576.0);
     std::fflush(stdout);
 }

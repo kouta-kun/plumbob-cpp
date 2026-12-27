@@ -3,6 +3,7 @@
 // buffer of its own, since printf may allocate.
 #include "ps2/oom.hpp"
 #include "Base/Shortage.hpp"
+#include "ps2/pool_malloc.hpp"
 
 #include <debug.h>
 #include <kernel.h>
@@ -36,7 +37,13 @@ std::size_t g_refused = 0;  // the size of the first request that could not be m
 
 unsigned InUse() {
     const auto m = mallinfo();
-    return static_cast<unsigned>(m.uordblks + m.hblkhd);
+    return static_cast<unsigned>(m.uordblks + m.hblkhd + pool::Used());
+}
+
+// A small block from the pool, anything else from the heap.
+void* Allocate(struct _reent* reent, std::size_t size) {
+    void* block = pool::Take(reent, size);
+    return block ? block : __real__malloc_r(reent, size);
 }
 
 template <class... Values>
@@ -64,7 +71,7 @@ Figures g_then;  // at that request: unwinding after it frees much of what was i
 Figures Heap() {
     const auto m = mallinfo();
     const auto top = reinterpret_cast<std::uintptr_t>(EndOfHeap()), used = reinterpret_cast<std::uintptr_t>(sbrk(0));
-    return {static_cast<unsigned>(m.uordblks + m.hblkhd), static_cast<unsigned>(m.fordblks),
+    return {static_cast<unsigned>(m.uordblks + m.hblkhd + pool::Used()), static_cast<unsigned>(m.fordblks),
             static_cast<unsigned>(top > used ? top - used : 0)};
 }
 
@@ -77,13 +84,13 @@ void* Recover(struct _reent* reent, std::size_t size) {
         const unsigned freed = before - InUse();
         if (freed == 0) continue;
         Say("memory: released %u KB of %s", freed / 1024, g_stages[i].What);
-        block = __real__malloc_r(reent, size);
+        block = Allocate(reent, size);
     }
     if (!block && g_reserve) {
         std::free(g_reserve);
         g_reserve = nullptr;
         Say("memory: VERY LOW, the %u KB reserve is spent", static_cast<unsigned>(ReserveSize / 1024));
-        block = __real__malloc_r(reent, size);
+        block = Allocate(reent, size);
     }
     if (!block) {
         const Figures heap = Heap();
@@ -154,7 +161,7 @@ void Stop() {
 
 extern "C" void* __wrap__malloc_r(struct _reent* reent, std::size_t size) {
     using namespace ps2::oom;
-    void* block = __real__malloc_r(reent, size);
+    void* block = Allocate(reent, size);
     if (block || g_fallible || g_busy) return block;
     g_busy = true;
     block = Recover(reent, size);

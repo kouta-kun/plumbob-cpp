@@ -20,7 +20,7 @@ export FAST=" ps2/gs.cpp
     SimsSDL/Core/ScenePicking.cpp SimsSDL/Client/SimulationBridge.cpp
     SimsSimulation/AvatarSceneGeometry.Build.cpp SimsEngine/Character/Pose.cpp
     SimsEngine/Simulation/RouteExecutor.GoalsAndPathfinding.cpp SimsEngine/Formats/Sprite.cpp
-    SimsEngine/Formats/FarArchive.cpp SimsEngine/Content/CharacterSearchPath.cpp SimsSDL/UI/UITexture.cpp "
+    SimsEngine/Formats/FarArchive.cpp SimsEngine/Content/CharacterSearchPath.cpp SimsSDL/UI/UITexture.cpp ps2/pool_malloc.cpp "
 FAST=$(echo $FAST)
 FAST=" $FAST "
 common() {
@@ -37,13 +37,16 @@ if [ "$1" = load ]; then
 else
     name=sims_ps2
     extra="-Wl,--wrap=pthread_create -Wl,--wrap=_malloc_r"
+    for call in free realloc calloc memalign malloc_usable_size; do  # ps2/pool_malloc.cpp
+        extra="$extra -Wl,--wrap=_${call}_r"
+    done
     for call in Open Close Read Write Lseek Ioctl Mkdir Rmdir Remove Dopen Dclose Dread Getstat; do
         extra="$extra -Wl,--wrap=fio$call"
     done
     # The desktop client, less its SDL_GPU device, OpenGL backend and window program.
     sources=$( common
         find SimsSDL -name '*.cpp' ! -name Program.cpp ! -name GPU.cpp ! -name GL1.cpp ! -name SpirvReflection.cpp
-        ls ps2/client.cpp ps2/gpu.cpp ps2/gs.cpp ps2/vfs.cpp ps2/vu1.cpp ps2/overlay.cpp ps2/oom.cpp )
+        ls ps2/client.cpp ps2/gpu.cpp ps2/gs.cpp ps2/vfs.cpp ps2/vu1.cpp ps2/overlay.cpp ps2/oom.cpp ps2/pool_malloc.cpp )
 fi
 # The client's code for the neighbourhood screens and for buy and build mode can leave memory (ps2/overlay.hpp).
 export OVERLAY='^-'
