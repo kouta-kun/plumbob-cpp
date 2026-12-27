@@ -9,6 +9,7 @@
 #include <map>
 #include <sstream>
 
+#include "Base/GsImage.hpp"
 #include "SimsSimulation/ArtPictures.hpp"
 #include "Base/PaletteImage.hpp"
 #include "Base/Path.hpp"
@@ -3436,18 +3437,20 @@ SceneExporter::BuildResult SceneExporter::Build(
             missingResources.Add("roof-material:" + settings.Style());
         } else {
             const std::vector<std::uint8_t> roofBytes = Base::ReadAllBytes(*roofPath);
-            if (roofBytes.size() < 54 || roofBytes[0] != 'B' || roofBytes[1] != 'M') throw Base::InvalidDataException("Roof material is not a BMP");
+            const auto native = Base::GsImage::Read(roofBytes);  // the PS2's disc has them as the GS draws them
+            if (!native && (roofBytes.size() < 54 || roofBytes[0] != 'B' || roofBytes[1] != 'M'))
+                throw Base::InvalidDataException("Roof material is not a BMP");
             const auto ReadInt32 = [&](std::size_t at) {
                 return static_cast<std::int32_t>(static_cast<std::uint32_t>(roofBytes[at]) | (static_cast<std::uint32_t>(roofBytes[at + 1]) << 8) |
                                                  (static_cast<std::uint32_t>(roofBytes[at + 2]) << 16) | (static_cast<std::uint32_t>(roofBytes[at + 3]) << 24));
             };
-            const std::int32_t roofWidth = ReadInt32(18);
-            const std::int64_t roofHeight = std::llabs(static_cast<std::int64_t>(ReadInt32(22)));
+            const std::int32_t roofWidth = native ? native->Width : ReadInt32(18);
+            const std::int64_t roofHeight = native ? native->Height : std::llabs(static_cast<std::int64_t>(ReadInt32(22)));
             if (roofWidth < 1 || roofWidth > 4096 || roofHeight < 1 || roofHeight > 4096) throw Base::InvalidDataException("Invalid roof texture dimensions");
             const int texture = static_cast<int>(textures.size());
             const std::string textureFile = "roof-" + std::to_string(styleIndex) + ".bmp";
             files.Set(textureFile, std::make_shared<const std::vector<std::uint8_t>>(roofBytes));
-            textures.push_back(Texture{textureFile, roofWidth, static_cast<int>(roofHeight), "bmp"});
+            textures.push_back(Texture{textureFile, roofWidth, static_cast<int>(roofHeight), native ? "gsi" : "bmp"});
             const std::string roofFileName = Base::Path::GetFileName(*roofPath);
             RoofSurface material{"surface", static_cast<std::uint32_t>(styleIndex), settings.Pitch(), roofFileName};
             const int totalStories = totalLotStories > 0 ? totalLotStories : Stories(lot, &world);

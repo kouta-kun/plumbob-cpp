@@ -103,7 +103,9 @@ def english_iff(data):
 
 
 # The Sims' textures: everything painted on them is in these two folders, as 8-bit BMPs.
-SIM_TEXTURES = ('gamedata/skins/', 'gamedata/textures/')
+SIM_TEXTURES = ('gamedata/skins/', 'gamedata/textures/', 'expansionshared/')
+# Small pictures the lot repeats over its roofs.
+ROOF_TEXTURES = 'gamedata/roofs/'
 
 
 def half_bmp(data):
@@ -237,7 +239,8 @@ def for_disc(name, source, scratch, pictures):
     Sim texture at half size as the PS2 draws it."""
     lower = name.lower()
     textures = lower.startswith(SIM_TEXTURES)
-    if not (textures and lower.endswith('.bmp') or
+    roof = lower.startswith(ROOF_TEXTURES) and lower.endswith('.bmp')
+    if not (roof or textures and lower.endswith('.bmp') or
             lower.startswith(('gamedata/', 'expansionshared/')) and lower.endswith(('.iff', '.far')) or
             lower == 'uigraphics/uigraphics.far'):
         return source
@@ -245,6 +248,8 @@ def for_disc(name, source, scratch, pictures):
         data = original.read()
     if lower.endswith('.iff'):
         made = english_iff(data)
+    elif roof:
+        made = pictures.convert(data, 't')
     elif lower.endswith('.bmp'):
         made = sim_texture(data, pictures)
     elif data.startswith(b'FAR!byAZ'):
@@ -318,8 +323,9 @@ def main():
                     source = os.path.join(directory, name)
                     if prefix == 'game':
                         below_root = os.path.relpath(source, root)
-                        source = for_disc(below_root, source, scratch, pictures)
-                        game_files.append((below_root, source))
+                        original, source = source, for_disc(below_root, source, scratch, pictures)
+                        # The catalog's roof pictures are made from the bitmaps themselves.
+                        game_files.append((below_root, original if below_root.lower().startswith(ROOF_TEXTURES) else source))
                     wanted.append((f'{where}/{name}', source))
         pictures.close()
         print(f'{pictures.made} pictures converted')
