@@ -57,13 +57,16 @@ struct ObjectEntry {
     std::vector<Formats::Objf::Function> FunctionEntries() const {
         return Formats::Objf::FunctionEntries(*File, *Chunk, Definition);
     }
+    // With `keep` false nothing is added to what the entry and its chunks hold: for a look that will not be repeated,
+    // such as the catalog's, where the cached table would also keep alive the semi-global file it was read with.
     std::shared_ptr<const Formats::InteractionTable> FindInteractionTable(
         const BehaviorScope* scope = nullptr, std::uint8_t language = 1,
-        const std::shared_ptr<const ObjectEntry>& masterFallback = nullptr) const;
+        const std::shared_ptr<const ObjectEntry>& masterFallback = nullptr, bool keep = true) const;
 
 private:
     std::shared_ptr<const Formats::InteractionTable> ReadInteractionTable(const BehaviorScope* scope, std::uint8_t language,
-                                                                          const ObjectEntry* masterFallback) const;
+                                                                          const ObjectEntry* masterFallback,
+                                                                          bool keep) const;
 };
 
 class ObjectRegistry {

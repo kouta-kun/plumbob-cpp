@@ -138,6 +138,14 @@ void OriginalBuyOverlay::LoadArt() {
     next_ = load("Buttons/ScrollRight.bmp");
 }
 
+void OriginalBuyOverlay::ReleaseArt() {
+    artLoaded_ = false;
+    universal_ = patch_ = frame_ = unknown_ = previous_ = next_ = {};
+    buttons_ = roomButtons_ = subSortButtons_ = backButtons_ = functionBackButtons_ = {};
+    functionSubSortButtons_ = {};
+    priceTips_.clear();
+}
+
 const BuyCatalogPage::Item* OriginalBuyOverlay::Item(std::uint32_t guid) const {
     if (page_)
         for (const auto& item : page_->Items)

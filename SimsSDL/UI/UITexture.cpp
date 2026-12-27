@@ -21,8 +21,11 @@ void UITexture::Pack() {
     const std::size_t count = pixels_.size() / 4;
     if (count < 1024 || count * 4 != pixels_.size() || count != static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_)) return;  // not worth the trouble
     auto packed = Base::PaletteImage::Pack(pixels_.data(), count);
-    if (!packed) return;  // too many colours: stays as it is
-    packed_ = Base::ZlibCompress(*packed, 1);  // the fastest: flat art and text shrink well at any level
+    // The fastest level: flat art and text shrink well at any.
+    Base::Bytes deflated = Base::ZlibCompress(packed ? *packed : pixels_, 1);
+    if (!packed && deflated.size() > pixels_.size() / 4 * 3) return;  // not worth the trouble
+    packedRgba_ = !packed;
+    packed_ = std::move(deflated);
     packed_.shrink_to_fit();
     Base::Bytes().swap(pixels_);
 }
@@ -30,6 +33,11 @@ void UITexture::Pack() {
 void UITexture::Unpack() const {
     if (packed_.empty()) return;
     const std::size_t count = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_);
+    if (packedRgba_) {
+        pixels_ = Base::ZlibDecompress(packed_, count * 4);
+        Base::Bytes().swap(packed_);
+        return;
+    }
     const Base::Bytes indexed = Base::ZlibDecompress(packed_, 2 + 256 * 4 + count);  // at most, with 256 colours
     pixels_ = *Base::PaletteImage::Unpack(indexed.data(), indexed.size(), count);
     Base::Bytes().swap(packed_);

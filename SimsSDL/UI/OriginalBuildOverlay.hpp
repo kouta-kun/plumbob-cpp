@@ -88,6 +88,8 @@ public:
 
     void Hover(std::optional<CGPoint> point) { hoveredPoint_ = point; }
     void ClearHover() { hoveredPoint_.reset(); }
+    // Forgets the panel's own art and price labels; it is read again when next drawn (no C# counterpart).
+    void ReleaseArt();
     // Forgets the items.
     void Clear();
     void ChangeKind(BuildCatalogPage::CatalogKind kind);

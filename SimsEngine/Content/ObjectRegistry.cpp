@@ -178,7 +178,8 @@ std::optional<std::string> ObjectEntry::CatalogString(int index, std::uint8_t la
 }
 
 std::shared_ptr<const InteractionTable> ObjectEntry::FindInteractionTable(
-    const BehaviorScope* scope, std::uint8_t language, const std::shared_ptr<const ObjectEntry>& masterFallback) const {
+    const BehaviorScope* scope, std::uint8_t language, const std::shared_ptr<const ObjectEntry>& masterFallback,
+    bool keep) const {
     const auto overrideVersion = TuningOverrideImporter::Version();
     const auto semiGlobal = scope ? scope->SemiGlobal : nullptr;
     {
@@ -189,7 +190,8 @@ std::shared_ptr<const InteractionTable> ObjectEntry::FindInteractionTable(
             cached->OverrideVersion == overrideVersion)
             return cached->Table;
     }
-    auto table = ReadInteractionTable(scope, language, masterFallback.get());
+    auto table = ReadInteractionTable(scope, language, masterFallback.get(), keep);
+    if (!keep) return table;
     const std::lock_guard lock(interactionLock);
     InteractionTables = std::make_shared<InteractionTableCache>(InteractionTableCache{
         semiGlobal, language, masterFallback, masterFallback != nullptr, overrideVersion, table});
@@ -197,7 +199,8 @@ std::shared_ptr<const InteractionTable> ObjectEntry::FindInteractionTable(
 }
 
 std::shared_ptr<const InteractionTable> ObjectEntry::ReadInteractionTable(const BehaviorScope* scope, std::uint8_t language,
-                                                                          const ObjectEntry* masterFallback) const {
+                                                                          const ObjectEntry* masterFallback,
+                                                                          bool keep) const {
     const auto rawTreeTableId = Definition[ObjdField::TreeTableId];
     std::uint16_t treeTableId;
     if (rawTreeTableId == 0xFFFF) {
@@ -213,8 +216,9 @@ std::shared_ptr<const InteractionTable> ObjectEntry::ReadInteractionTable(const 
         const auto* chunk = file->Find(ResourceType::Ttab, treeTableId);
         if (!chunk) continue;
         const auto* namesChunk = file->Find(ResourceType::Ttas, treeTableId);
-        const auto names = namesChunk ? StringTable::Read(*file, *namesChunk).ForLanguage(language)
-                                      : std::vector<std::string>{};
+        const auto names = !namesChunk ? std::vector<std::string>{}
+                           : keep      ? StringTable::Read(*file, *namesChunk).ForLanguage(language)
+                                       : StringTable::UncachedLanguage(*file, *namesChunk, language);
         auto table = InteractionTable::Read(*file, *chunk).WithNames(
             [&](const Interaction& entry) -> std::optional<std::string> {
                 if (entry.TtaIndex >= 0 && entry.TtaIndex < static_cast<int>(names.size()) && !names[entry.TtaIndex].empty())

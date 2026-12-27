@@ -463,6 +463,8 @@ bool SimulationServer::HandleCore(const Json& request, const std::string& id, co
             editingView != requestedEditingView || doorWindowBuildToolActive != requestedDoorWindowView;
         const auto wallpaperViewChanged = wallpaperBuildToolActive != requestedWallpaperView;
         if (viewChanged || wallpaperViewChanged) {
+            const auto previousStories = Stories();
+            const auto previousDoorWindow = doorWindowBuildToolActive;
             editingView = requestedEditingView;
             doorWindowBuildToolActive = requestedDoorWindowView;
             wallpaperBuildToolActive = requestedWallpaperView;
@@ -470,7 +472,12 @@ bool SimulationServer::HandleCore(const Json& request, const std::string& id, co
                 viewLevel = FallbackViewLevel(Stories());
                 ClearCutaway();
             }
-            if (viewChanged || !streaming || revision == 0 || cutawayStale(wallpaperBuildToolActive)) Export();
+            // Only when the scene would differ (the C# exports on every change of view): the view is in the scene through
+            // the floors it has, the walls the door and window tool shows and the cutaway, and a scene made twice is held
+            // twice while the client takes the new one.
+            if (!streaming || revision == 0 || previousStories != Stories() || previousDoorWindow != doorWindowBuildToolActive ||
+                cutawayStale(wallpaperBuildToolActive))
+                Export();
         }
         result = State();
     } else if (op == "walls") {

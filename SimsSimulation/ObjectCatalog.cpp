@@ -377,7 +377,7 @@ std::vector<std::string> ObjectCatalog::CatalogRatings(const ObjectEntry& item, 
     }
     try {
         if (!item.HasNoMasterInteractionTable()) {
-            if (const auto table = item.FindInteractionTable(scope, language, masterFallback)) {
+            if (const auto table = item.FindInteractionTable(scope, language, masterFallback, false)) {
                 std::vector<const Interaction*> nonDebug;
                 for (const auto& entry : table->Interactions())
                     if ((entry.Flags & 0x80) == 0) nonDebug.push_back(&entry);

@@ -39,8 +39,9 @@ public:
     void Replace(UIRegion region, int mipmapLevel, Base::ByteSpan bytes, int bytesPerRow);
 
 private:
-    // A picture of up to 256 colours waits for its upload as compressed palette indices, a small part of the size:
-    // much of the interface is loaded long before it is drawn, if it ever is.
+    // A picture waits for its upload compressed: as palette indices when it has up to 256 colours (a small part of the
+    // size), else as it is. Much of the interface is loaded long before it is drawn, if it ever is, and of a catalog page's
+    // previews only those pointed at are drawn.
     void Pack();
     void Unpack() const;
 
@@ -50,6 +51,7 @@ private:
     mutable Base::Bytes packed_;
     int version_ = 0;
     bool released_ = false;
+    mutable bool packedRgba_ = false;  // packed_ is the pixels themselves, deflated
 };
 
 class UITextureDescriptor {

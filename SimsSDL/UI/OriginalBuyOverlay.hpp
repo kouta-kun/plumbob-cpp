@@ -58,6 +58,8 @@ public:
     void ClearFunctionCategory(int index);
     void ClearFunctionSubsort(int index);
     void LeaveFunctionSubsort();
+    // Forgets the panel's own art and price labels; it is read again when next drawn (no C# counterpart).
+    void ReleaseArt();
     // Forgets the items.
     void ClearPage();
     // Throws if the page or one of its pictures is no good.

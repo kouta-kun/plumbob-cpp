@@ -119,6 +119,25 @@ after trimming). The heap there is fragmented, so what matters is large contiguo
 | Disc cache of 13 blocks, not 24 (PS2): as many as the unloaded overlay's memory holds, so none of the heap while playing | about 0.7 MB while playing; lot load about 2 s longer | no |
 | Route search's cell array sized once, not grown by doubling; a search that runs out of memory gives up the walk | small; not measured by itself | maybe |
 
+## Buy and build mode
+
+RAM = 8.27 MB program + heap break, house 5, PCSX2 with the allocation tracker; buy mode: entered, 16 pages of the
+8 function categories browsed, left. Before: 31.5 MB playing, 36.4 on entering, 39.4 after the pages, peak 47.1 on
+leaving. After the first five rows: 33.0 on entering, 34.5 after the pages, peak 36.4 on leaving. Build mode did not
+finish opening in four minutes before the last row (one preview alone took 33 MB).
+
+| What | Effect (PCSX2) | Upstream? |
+|---|---|---|
+| Catalog pictures' files deleted once the client has read them (PS2): its scene directory is memory, and every page browsed stayed in it | about 5 MB over 16 pages; browsing now stays level | no: a PC writes them to disk |
+| Panel art and price labels of buy and build mode forgotten on leaving (and on changing between the two), read again on the next entry | not measured separately (under 1 MB) | maybe |
+| A change of view (entering or leaving buy/build) re-exports the scene only if it would differ: another number of floors, the door and window walls, or a cutaway | no second scene held for a moment: entering 36.4 to 33.0 MB, leaving 47.1 to 36.4 MB | maybe: the C# exports on every change of view |
+| Catalog ratings no longer cache an interaction table on each object browsed (which also held the semi-global file it was read with) | not measured separately; probably small | maybe: check what the C# table keeps alive |
+| Interface pictures of more than 256 colours also wait for their upload deflated | not measured separately | maybe |
+| Roof and foundation pictures of the build panel drawn at their size on screen, not four times it (PS2) | 33 MB to 1.5 MB to make one preview; build mode opens (31.7 to 32.1 MB, peak 34.1) | no |
+
+Not yet: a tool change that does re-export in build mode (walls, doors and windows) holds two scenes at once and takes
+the peak to 46 MB.
+
 ## Simulation
 
 | What | Effect (PCSX2) | Upstream? |

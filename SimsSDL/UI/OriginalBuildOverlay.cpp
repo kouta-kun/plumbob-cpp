@@ -137,7 +137,7 @@ UIImage RasterImage(const SimsBitmapFont::HiDpiRaster& raster) { return CreateIm
 
 // The foundation tool's four frames (normal, pressed, hovered, disabled): a flat button with the foundation on it.
 UIImage FoundationToolStrip() {
-    constexpr int frame = 40, scale = 2;
+    constexpr int frame = 40, scale = std::min(2, RoofShapeIconArt::DefaultScale);
     const auto icon = RoofShapeIconArt::RenderFoundation(false, 32, 32, scale);
     struct Face {
         std::uint8_t R, G, B;
@@ -282,6 +282,26 @@ void OriginalBuildOverlay::LoadArt() {
     };
     roofTrimIcons_ = trimArt(36, 36);
     roofTrimPreviews_ = trimArt(96, 80);
+}
+
+void OriginalBuildOverlay::ReleaseArt() {
+    artLoaded_ = false;
+    universal_ = patch_ = frame_ = unknown_ = previous_ = next_ = {};
+    buttons_ = {};
+    history_ = {};
+    terrainModeIcons_ = terrainModePreviews_ = {};
+    poolToolIcon_ = waterToolIcon_ = poolPopupPreview_ = waterPopupPreview_ = {};
+    roofPitchButtons_ = {};
+    roofPatternTemplate_ = roofPitchPreview_ = roofPatternFallbackPreview_ = {};
+    roofShapeIcons_ = {};
+    roofShapePreviews_ = {};
+    foundationIcons_ = {};
+    foundationPreviews_ = {};
+    foundationTool_ = {};
+    foundationHeightButtons_ = {};
+    foundationHeightPreviews_ = {};
+    roofTrimIcons_ = roofTrimPreviews_ = {};
+    priceTips_.clear();
 }
 
 const BuildCatalogPage::Item* OriginalBuildOverlay::SelectedItem() const {

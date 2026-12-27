@@ -46,6 +46,27 @@ UIImage LoadDisposePreview(const Base::Json& reference, const std::string& root)
     }
 }
 
+// The PS2's scene directory is memory, and a catalog's pictures are read once, when their page arrives: the files go
+// then (the server writes them again when asked for a page again).
+void DiscardPictures([[maybe_unused]] const Base::Json* result, [[maybe_unused]] const std::string& root) {
+#ifdef _EE
+    const auto discard = [&](const Base::Json* reference) {
+        if (!reference || !reference->IsObject()) return;
+        const std::filesystem::path file(Text(*reference, "file"));
+        std::error_code ignored;
+        if (!file.empty() && file.filename() == file) std::filesystem::remove(std::filesystem::path(root) / file, ignored);
+    };
+    if (!result) return;
+    discard(result->Find("preview"));  // the dispose panel's
+    const auto* items = result->Find("items");
+    if (!items || !items->IsArray()) return;
+    for (const auto& item : items->Items()) {
+        discard(item.Find("icon"));
+        discard(item.Find("preview"));
+    }
+#endif
+}
+
 }  // namespace
 
 // --- the modes ---------------------------------------------------------------------------------------------------
@@ -73,6 +94,8 @@ void LiveController::ActivateBuyMode(bool allowDuringDialog) {
     EnterEditingMode(true, allowDuringDialog);
     if (!ui_.BuyMode) return;
     CancelHeldEditSelection();
+    ui_.Build().Clear();
+    ui_.Build().ReleaseArt();
     ui_.Buy().ClearCategory(0);
     RequestCatalog(0);
 }
@@ -84,6 +107,7 @@ void LiveController::ActivateBuildMode() {
     pendingCatalog_.clear();
     pendingBuildCatalog_.clear();
     ui_.Buy().ClearPage();
+    ui_.Buy().ReleaseArt();
     ui_.Build().ChangeKind(BuildCatalogPage::CatalogKind::Floor);
     RequestBuildCatalog(0);
 }
@@ -110,7 +134,9 @@ void LiveController::LeaveEditingMode() {
     pendingCatalog_.clear();
     pendingBuildCatalog_.clear();
     ui_.Buy().ClearPage();
+    ui_.Buy().ReleaseArt();
     ui_.Build().Clear();
+    ui_.Build().ReleaseArt();
     ui_.Build().ClearHover();
     ui_.Buy().Hover(std::nullopt);
     ui_.CatalogPopup().Hover(std::nullopt, ui_.CurrentUptime());
@@ -571,6 +597,7 @@ void LiveController::EditingResponse(const Base::Json& message) {
             const auto* preview = result ? result->Find("preview") : nullptr;
             if (preview && preview->IsObject() && ui_.DisposePanel && ui_.DisposePanel->ObjectID == object)
                 ui_.DisposePanel->Preview = LoadDisposePreview(*preview, renderer_.SceneRoot());
+            DiscardPictures(result, renderer_.SceneRoot());
         } else if (id == pendingBuildCatalog_) {
             pendingBuildCatalog_.clear();
             if (result && ui_.BuildMode && renderer_.Scene()) {
@@ -597,6 +624,7 @@ void LiveController::EditingResponse(const Base::Json& message) {
                 }
                 if (pointer_) Hover(*pointer_);
             }
+            DiscardPictures(result, renderer_.SceneRoot());
         } else if (wallScaffoldRequest_ && id == *wallScaffoldRequest_) {
             WallScaffoldAnswered(message);
         } else if (pendingArchitecture_.erase(id) > 0) {
@@ -612,6 +640,7 @@ void LiveController::EditingResponse(const Base::Json& message) {
                 if (held && held->IsCatalog() && !ui_.Buy().Item(held->CatalogGuid)) CancelHeldEditSelection();
                 if (pointer_) Hover(*pointer_);
             }
+            DiscardPictures(result, renderer_.SceneRoot());
         } else if (pendingBuildCursor_ && id == pendingBuildCursor_->first) {
             const auto key = pendingBuildCursor_->second;
             pendingBuildCursor_.reset();
