@@ -980,7 +980,9 @@ void LiveController::Tick(Base::Vector2 canvas) {
     if (auto frame = bridge_.TakeAnimation()) renderer_.QueueAnimation(std::move(*frame));
     CentreOnSelectedSimIfPending();
     UpdateCutaway();
-    if (simless_) EnsureSimlessEditingMode();
+    // Not under the family creation screen, which covers the lot: the catalog and the build grid (3 MB in one piece on a
+    // whole lot) would be there for nothing, and the PS2 has no room for them beside the screen.
+    if (simless_ && !creationLot_) EnsureSimlessEditingMode();
     if (ui_.BuyMode || ui_.BuildMode || placementAnchor_) {
         UpdateEditing();
     } else {

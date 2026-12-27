@@ -2,8 +2,8 @@
 
 // OriginalHouseholdCreationOverlay.cs: the "create a family" and "create a Sim" screens, drawn from the game's own
 // bitmaps over the whole canvas (800 x 600, centred). Like the C#, it is not a UIOverlay: the controller asks for
-// DrawItems and passes clicks and keys. Item 0 of DrawItems is the base background, so the Sim previews can be put
-// straight after it. Keys are the C#'s strings: "\x1b", "\t", "\r", "\n", U+F702 (left), U+F703 (right), U+F729
+// DrawItems and passes clicks and keys. The first BackgroundStripCount items of DrawItems are the base background, so
+// the Sim previews can be put straight after them. Keys are the C#'s strings: "\x1b", "\t", "\r", "\n", U+F702 (left), U+F703 (right), U+F729
 // (home), U+F72B (end), U+F728 (forward delete), "\x7f" or "\b" (backspace), else the text typed.
 #include <functional>
 #include <map>
@@ -14,6 +14,7 @@
 
 #include "SimsSDL/Core/HouseholdCreation.hpp"
 #include "SimsSDL/Core/Packs.hpp"
+#include "SimsSDL/UI/BackgroundStrips.hpp"
 #include "SimsSDL/UI/OriginalUIStrings.hpp"
 #include "SimsSDL/UI/UIDraw.hpp"
 
@@ -154,7 +155,8 @@ private:
     OriginalUIStrings strings_;
     SimsBitmapFont font_, font8_, font9_, font12_, font14_, font16_, tooltipFont_;
     FontSlot traitSlot_;
-    UIImage outerFill_, familyBackground_, simBackground_, tileButton_;
+    UIImage outerFill_, tileButton_;
+    BackgroundStrips familyBackground_, simBackground_;
     std::map<std::string, ButtonSheet> buttonSheets_;
     std::map<std::string, UIImage> textImages_;
     std::vector<Draft> members_;

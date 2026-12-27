@@ -160,8 +160,8 @@ def sim_texture(data, pictures):
 NEIGHBORHOOD_FRAMES = re.compile(rb'(nbhd/diffn1-n\d_8|downtown/dscreen0\d|visland/visland_(waves00\d|port|trees)|'
                                  rb'community/nscreen_unleashed_waves00\d|studiotown/dscreen_top_layer|'
                                  rb'magicland/dscreen_waves\d)\.bmp$')
-BACKGROUNDS = re.compile(rb'(nbhd/nscreen|downtown/dscreen|visland/visland|community/nscreen_unleashed|'
-                         rb'studiotown/dscreen|magicland/dscreen)\.bmp$')
+BACKGROUNDS = re.compile(rb'(nbhd/(nscreen|dsgnfambkg|createacharback|pickbkg|pickbkgmagic)|downtown/dscreen|'
+                         rb'visland/visland|community/nscreen_unleashed|studiotown/dscreen|magicland/dscreen)\.bmp$')
 EXTRA_USES = ((re.compile(rb'/largeback\.bmp$'), b'~l', 'l'),
               (re.compile(rb'^cpanel/catalog/thumbtemplate\.bmp$'), b'~f', 'f'),
               (re.compile(rb'^cpanel/catalogunknown\.bmp$'), b'~g', 'g'),

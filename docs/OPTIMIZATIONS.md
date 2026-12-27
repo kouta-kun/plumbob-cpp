@@ -227,6 +227,7 @@ finish opening in four minutes before the last row (one preview alone took 33 MB
 
 | Catalog pictures made when the disc is built, by the pages' own code (`tools/index`, `CatalogPictures`): 675 pictures, lossless, 3.6 MB. No pictures are rendered or written to RAM in the game | buy page 4.8 to 1.9 s (mean of 7 full pages), entering buy mode 8.2 to 4.7 s; peak while browsing 34.9 to 32.7 MB; disc build +2 s | maybe: any port could ship them made |
 | Neighbourhood background built in strips of 75 rows (PS2); only the drawn box of each layer's first frame kept for it; `CreateImage` takes its pixels instead of copying them; one column decoded of the large backdrop | no 1.9 MB blocks for the background (the neighbourhood still does not fit a stock console: its full-screen animation frames are up to 962 KB a file) | maybe: `CreateImage`, the column decode |
+| Family creation and family picker backgrounds as eight strips of 75 rows (on the PS2 disc in the GS's format, elsewhere decoded one at a time); no buy mode or build grid under the creation screen | "Create New Family" opens on 32 MB: it asked for 1.9 MB pieces (backgrounds) and a 3 MB one (the grid of the whole lot), and the picker reopened over the map for 480 KB | maybe: the grid and catalog page under a covered screen |
 
 Not yet: a tool change that does re-export in build mode (walls, doors and windows) holds two scenes at once and takes
 the peak to 46 MB.
