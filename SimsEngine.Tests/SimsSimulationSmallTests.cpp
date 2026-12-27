@@ -5,6 +5,7 @@
 #include "Base/File.hpp"
 #include "Base/GsImage.hpp"
 #include "Base/Path.hpp"
+#include "SimsSimulation/ArtPictures.hpp"
 #include "SimsSimulation/AtomicSaveCommitter.hpp"
 #include "SimsSimulation/BitmapCodec.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
@@ -147,6 +148,31 @@ TEST_CASE("InMemorySessionAssets keeps files and scenes under enabled roots") {
     InMemorySessionAssets::DisableAndClearRoot(root);
     CHECK_FALSE(InMemorySessionAssets::IsInMemoryPath(root));
     CHECK_FALSE(InMemorySessionAssets::ContainsFile(five));
+}
+
+TEST_CASE("Art pictures are found by their sprite and variant") {
+    namespace Art = SimsSimulation::ArtPictures;
+    const Base::Bytes indices(64, 1), rgb{1, 2, 3, 4, 5, 6};
+    const auto picture = Base::GsImage::FromIndexed(indices.data(), 8, 8, rgb.data(), 2);
+    const auto name = Art::Name('w', "/a/b/WallThing.wll", 1793);
+    CHECK(name == "w/wallthing.wll/1793");
+    Art::Writer writer;
+    writer.Add(name, Art::WallVariant(515, 1, false, false), 15, 16, picture);
+    writer.Add(name, Art::WallVariant(515, 2, true, false), 15, 16, picture);
+    writer.Add(Art::Name('f', "floors.iff", 513), 0, 16, 16, picture);
+    CHECK(writer.Pictures() == 1);
+    const auto dir = std::filesystem::temp_directory_path() / ("sims-art-test-" + Base::NewGuidN());
+    std::filesystem::create_directories(dir);
+    Base::WriteAllBytes((dir / std::string(Art::FileName)).string(), writer.Finish());
+    const auto found = Art::Find(dir.string(), name, Art::WallVariant(515, 2, true, false));
+    REQUIRE(found);
+    CHECK(found->Width == 15);
+    CHECK(found->Height == 16);
+    CHECK(*found->Gs == picture);
+    CHECK_FALSE(Art::Find(dir.string(), name, Art::WallVariant(515, 3, true, false)));
+    CHECK_FALSE(Art::Find(dir.string(), Art::Name('f', "other.flr", 513), 0));
+    Art::Release();
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("A GS picture is the bitmap it was made from") {

@@ -9,6 +9,7 @@
 #include <map>
 #include <sstream>
 
+#include "SimsSimulation/ArtPictures.hpp"
 #include "Base/PaletteImage.hpp"
 #include "Base/Path.hpp"
 #include "SimsEngine/Formats/LotObjects.hpp"
@@ -1090,6 +1091,18 @@ SceneExporter::BuildResult SceneExporter::Build(
                     if (zoom == 1) missingResources.Add("floor:" + std::to_string(pattern));
                     return -1;
                 }
+                const std::string name = zoom == 1 ? "floor-" + std::to_string(pattern) + ".rgba"
+                                                   : "floor-" + std::to_string(pattern) + "-z" + std::to_string(zoom) + ".rgba";
+                const bool road = pattern == 10 || pattern == 11;
+                if (HalfArt && zoom == 2) {
+                    if (auto made = ArtPictures::Find(gameRoot, ArtPictures::Name('f', art->Source(), spriteId), road)) {
+                        const int result = static_cast<int>(textures.size());
+                        textures.push_back(Texture{name, made->Width, made->Height, "rgba", true, true});
+                        files.Set(name, std::move(made->Gs));
+                        floorTextures.Add(key, result);
+                        return result;
+                    }
+                }
                 const DepthSprite sprite = DepthSprite::Read(*art, *chunk);
                 if (sprite.Frames().empty()) {
                     if (zoom == 1) missingResources.Add("floor:" + std::to_string(pattern) + ":frame:0");
@@ -1107,68 +1120,11 @@ SceneExporter::BuildResult SceneExporter::Build(
                     if (zoom == 1) missingResources.Add("floor-palette:" + std::to_string(pattern));
                     return -1;
                 }
-                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(frame.Width) * static_cast<std::size_t>(frame.Height) * 4);
-                for (std::size_t pixel = 0; pixel < frame.Indices.size(); pixel++) {
-                    if (frame.Alpha[pixel] == 0) continue;
-                    if (frame.Indices[pixel] >= colors->size()) {
-                        if (zoom == 1) missingResources.Add("floor-palette:" + std::to_string(pattern));
-                        return -1;
-                    }
-                    const PaletteColor color = (*colors)[frame.Indices[pixel]];
-                    const std::size_t at = pixel * 4;
-                    bytes[at] = color.Red;
-                    bytes[at + 1] = color.Green;
-                    bytes[at + 2] = color.Blue;
-                    bytes[at + 3] = static_cast<std::uint8_t>(std::clamp((frame.Alpha[pixel] * 255 + 15) / 31, 0, 255));
-                    // Sims.exe tints bright white line pixels yellow on road floor patterns 10 and 11.
-                    if ((pattern == 10 || pattern == 11) && std::min(color.Red, std::min(color.Green, color.Blue)) > 64) {
-                        bytes[at + 1] = static_cast<std::uint8_t>(static_cast<float>(color.Green) * 0.8f);
-                        bytes[at + 2] = static_cast<std::uint8_t>(static_cast<float>(color.Blue) * 0.12f);
-                    }
+                std::vector<std::uint8_t> bytes = ComposeFloor(frame, *colors, road);
+                if (bytes.empty()) {
+                    if (zoom == 1) missingResources.Add("floor-palette:" + std::to_string(pattern));
+                    return -1;
                 }
-                // Bleed edge texels into transparent diamond border pixels to prevent bilinear seams.
-                int firstOpaqueRow = -1;
-                int lastOpaqueRow = -1;
-                for (int py = 0; py < frame.Height; py++) {
-                    const int rowStart = py * frame.Width;
-                    int firstX = -1;
-                    int lastX = -1;
-                    for (int px = 0; px < frame.Width; px++) {
-                        if (bytes[static_cast<std::size_t>((rowStart + px) * 4 + 3)] == 0) continue;
-                        if (firstX < 0) firstX = px;
-                        lastX = px;
-                    }
-                    if (firstX < 0) continue;
-                    if (firstOpaqueRow < 0) firstOpaqueRow = py;
-                    lastOpaqueRow = py;
-                    const auto leftAt = static_cast<std::size_t>((rowStart + firstX) * 4);
-                    for (int px = 0; px < firstX; px++) {
-                        const auto dst = static_cast<std::size_t>((rowStart + px) * 4);
-                        bytes[dst] = bytes[leftAt];
-                        bytes[dst + 1] = bytes[leftAt + 1];
-                        bytes[dst + 2] = bytes[leftAt + 2];
-                        bytes[dst + 3] = 255;
-                    }
-                    const auto rightAt = static_cast<std::size_t>((rowStart + lastX) * 4);
-                    for (int px = lastX + 1; px < frame.Width; px++) {
-                        const auto dst = static_cast<std::size_t>((rowStart + px) * 4);
-                        bytes[dst] = bytes[rightAt];
-                        bytes[dst + 1] = bytes[rightAt + 1];
-                        bytes[dst + 2] = bytes[rightAt + 2];
-                        bytes[dst + 3] = 255;
-                    }
-                }
-                const auto rowBytes = static_cast<std::size_t>(frame.Width) * 4;
-                if (firstOpaqueRow > 0)
-                    for (int py = 0; py < firstOpaqueRow; py++)
-                        std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(firstOpaqueRow) * rowBytes), rowBytes,
-                                    bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(py) * rowBytes));
-                if (lastOpaqueRow >= 0 && lastOpaqueRow < frame.Height - 1)
-                    for (int py = lastOpaqueRow + 1; py < frame.Height; py++)
-                        std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(lastOpaqueRow) * rowBytes), rowBytes,
-                                    bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(py) * rowBytes));
-                const std::string name = zoom == 1 ? "floor-" + std::to_string(pattern) + ".rgba"
-                                                   : "floor-" + std::to_string(pattern) + "-z" + std::to_string(zoom) + ".rgba";
                 const int result = static_cast<int>(textures.size());
                 textures.push_back(StoreArt(files, name, frame.Width, frame.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))));
                 floorTextures.Add(key, result);

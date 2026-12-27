@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "Base/GsImage.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "Base/MemMark.hpp"
 
@@ -394,6 +395,8 @@ const PickMask& LotRenderer::Mask(int texture) {
     if (const auto found = maskCache_.find(info.File); found != maskCache_.end()) return found->second;
     auto pixels = LotScene::ReadPixelsFromResolvedRoot({info}, sceneRoot_).at(0);
     PickMask mask;
+    if (const auto view = Base::GsImage::Read(pixels))  // the PS2's: only its alpha is wanted
+        pixels = Base::GsImage::ToRgba(*view, 0, view->Width);
     if (info.IsDepth())
         mask = std::move(pixels);
     else

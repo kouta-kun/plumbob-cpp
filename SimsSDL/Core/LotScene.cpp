@@ -599,7 +599,7 @@ LotScene FromExported(const Exporter::ExportedLotScene& payload) {
     s.Stories = payload.Stories;
     if (payload.Lighting) s.Lighting = ToLighting(*payload.Lighting);
     s.Textures = Each<LotScene::Texture>(payload.Textures, [](const Exporter::Texture& t) {
-        return LotScene::Texture{t.File, t.StoredWidth(), t.StoredHeight(), t.Encoding};
+        return LotScene::Texture{t.File, t.StoredWidth(), t.StoredHeight(), t.Native ? "gsi" : t.Encoding};
     }, 128);
     for (const auto& sprite : payload.Sprites) s.Sprites.push_back(ToSprite(sprite));
     s.SoundSources = Each<LotScene::SoundSource>(payload.SoundSources, [](const Exporter::SoundSourceRecord& r) {

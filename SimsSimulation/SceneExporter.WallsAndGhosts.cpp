@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Base/GsImage.hpp"
+#include "SimsSimulation/ArtPictures.hpp"
 #include "Base/HalfImage.hpp"
 #include "Base/PaletteImage.hpp"
 #include "Base/BinaryPrimitives.hpp"
@@ -337,6 +339,8 @@ SceneExporter::Texture SceneExporter::StoreArt(FileMap& files, const std::string
 }
 
 SceneExporter::ByteArray SceneExporter::FullArt(const Texture& texture, ByteArray stored) {
+    if (const auto view = Base::GsImage::Read(*stored))  // what is composed from art needs its pixels
+        stored = std::make_shared<const std::vector<std::uint8_t>>(Base::GsImage::ToRgba(*view, 0, view->Width));
     if (!texture.Half) return stored;
     return std::make_shared<const std::vector<std::uint8_t>>(
         Base::HalfImage::Double(stored->data(), texture.Width, texture.Height, texture.Encoding == "depth8" ? 1 : 4));
@@ -391,6 +395,55 @@ int SceneExporter::SplitVerticalWallTexture(int leftTexture, int rightTexture, s
     textures.push_back(StoreArt(files, name, width, height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(combined))));
     splitTextures.Set(key, result);
     return result;
+}
+
+SceneExporter::WallRgbaBytes SceneExporter::ComposeWall(const IndexedFrame& art, const std::vector<PaletteColor>& colors,
+                                                         const IndexedFrame& mask, int frame, int zoom, bool sealTop,
+                                                         bool soften) {
+    int topPad = sealTop ? (zoom == 0 ? 1 : zoom == 2 ? 4 : 2) : 0;
+    const int extraTop = sealTop && frame == 3 ? topPad : 0;
+    if (sealTop && frame != 3 && zoom == 2) topPad++;
+    const int outHeight = art.Height + extraTop;
+    std::vector<std::uint8_t> buffer(static_cast<std::size_t>(art.Width) * outHeight * 4);
+    for (int py = 0; py < art.Height; py++)
+        for (int px = 0; px < art.Width; px++) {
+            const int pixel = py * art.Width + px;
+            if (!art.Opaque[static_cast<std::size_t>(pixel)]) continue;
+            const int colorIndex = art.Indices[static_cast<std::size_t>(pixel)];
+            const PaletteColor color = colorIndex < static_cast<int>(colors.size()) ? colors[static_cast<std::size_t>(colorIndex)] : PaletteColor{};
+            const int maskX = px * mask.Width / art.Width;
+            const int maskY = py * mask.Height / art.Height;
+            const bool visible = mask.Opaque[static_cast<std::size_t>(maskY * mask.Width + maskX)] != 0;
+            const std::size_t at = static_cast<std::size_t>(((py + extraTop) * art.Width + px) * 4);
+            buffer[at] = color.Red;
+            buffer[at + 1] = color.Green;
+            buffer[at + 2] = color.Blue;
+            buffer[at + 3] = visible ? 255 : 0;
+        }
+    if (soften) SoftenBakedRim(buffer, art.Width, outHeight);
+    if (topPad > 0) {
+        const int maxCeilingPy = extraTop + (zoom == 0 ? 11 : zoom == 2 ? 42 : 21);
+        for (int px = 0; px < art.Width; px++) {
+            int topPy = -1;
+            for (int py = 0; py < outHeight; py++) {
+                if (buffer[static_cast<std::size_t>((py * art.Width + px) * 4 + 3)] != 0) {
+                    topPy = py;
+                    break;
+                }
+            }
+            if (topPy <= 0 || topPy > maxCeilingPy) continue;
+            const int fillStart = std::max(0, topPy - topPad);
+            for (int py = fillStart; py < topPy; py++) {
+                const std::size_t srcAt = static_cast<std::size_t>((std::min(2 * topPy - 1 - py, outHeight - 1) * art.Width + px) * 4);
+                const std::size_t dstAt = static_cast<std::size_t>((py * art.Width + px) * 4);
+                buffer[dstAt] = buffer[srcAt];
+                buffer[dstAt + 1] = buffer[srcAt + 1];
+                buffer[dstAt + 2] = buffer[srcAt + 2];
+                buffer[dstAt + 3] = 255;
+            }
+        }
+    }
+    return WallRgbaBytes{art.Width, outHeight, std::move(buffer)};
 }
 
 int SceneExporter::ResolveWallTexture(const IffFile* wallArtwork, const std::string& gameRoot,
@@ -486,6 +539,22 @@ int SceneExporter::ResolveWallTexture(const IffFile* wallArtwork, const std::str
         maskFile = wallArtwork;
         maskChunk = candidateMask;
     }
+    // Made already, for what the disc has pictures of.
+    const bool soften = styleArt.File == nullptr && IsFenceStyle(styleArt.BaseStyle);
+    const std::string styleName = styleArt.File == nullptr ? std::to_string(styleArt.BaseStyle) : "obj" + std::to_string(styleArt.SpriteBase);
+    const std::string sealSuffix = effectiveSealTop ? "-s" : "";
+    const std::string name = "wall-" + std::to_string(pattern) + "-" + styleName + "-" + std::to_string(frame) + "-" +
+                             (down ? "down" : "up") + "-" + std::to_string(zoom) + sealSuffix + ".rgba";
+    if (HalfArt && zoom == 1 && maskFile == wallArtwork && frame >= 0 && frame < 4) {
+        if (auto made = ArtPictures::Find(gameRoot, ArtPictures::Name('w', patternFile->Source(), patternChunk->Id),
+                                          ArtPictures::WallVariant(maskChunk->Id, frame, effectiveSealTop, soften))) {
+            const int result = static_cast<int>(textures.size());
+            textures.push_back(Texture{name, made->Width, made->Height, "rgba", true, true});
+            files.Set(name, std::move(made->Gs));
+            wallTextures.Set(key, result);
+            return result;
+        }
+    }
     const auto patternSprite = CachedSprite(*patternFile, *patternChunk);
     const auto maskSprite = CachedSprite(*maskFile, *maskChunk);
     if (frame >= static_cast<int>(patternSprite->Frames().size()) || frame >= static_cast<int>(maskSprite->Frames().size())) {
@@ -503,56 +572,9 @@ int SceneExporter::ResolveWallTexture(const IffFile* wallArtwork, const std::str
     wallRgbaBytesCache.TrimIfNeeded(2048);
     const auto rendered = wallRgbaBytesCache.GetOrAdd(
         {patternFile, patternChunk->Id, maskFile, maskChunk->Id, frame, zoom, effectiveSealTop}, [&] {
-            const IndexedFrame& mask = maskSprite->Frames()[static_cast<std::size_t>(frame)];
-            int topPad = effectiveSealTop ? (zoom == 0 ? 1 : zoom == 2 ? 4 : 2) : 0;
-            const int extraTop = effectiveSealTop && frame == 3 ? topPad : 0;
-            if (effectiveSealTop && frame != 3 && zoom == 2) topPad++;
-            const int outHeight = art.Height + extraTop;
-            std::vector<std::uint8_t> buffer(static_cast<std::size_t>(art.Width) * outHeight * 4);
-            for (int py = 0; py < art.Height; py++)
-                for (int px = 0; px < art.Width; px++) {
-                    const int pixel = py * art.Width + px;
-                    if (!art.Opaque[static_cast<std::size_t>(pixel)]) continue;
-                    const int colorIndex = art.Indices[static_cast<std::size_t>(pixel)];
-                    const PaletteColor color = colorIndex < static_cast<int>(colors->size()) ? (*colors)[static_cast<std::size_t>(colorIndex)] : PaletteColor{};
-                    const int maskX = px * mask.Width / art.Width;
-                    const int maskY = py * mask.Height / art.Height;
-                    const bool visible = mask.Opaque[static_cast<std::size_t>(maskY * mask.Width + maskX)] != 0;
-                    const std::size_t at = static_cast<std::size_t>(((py + extraTop) * art.Width + px) * 4);
-                    buffer[at] = color.Red;
-                    buffer[at + 1] = color.Green;
-                    buffer[at + 2] = color.Blue;
-                    buffer[at + 3] = visible ? 255 : 0;
-                }
-            if (styleArt.File == nullptr && IsFenceStyle(styleArt.BaseStyle)) SoftenBakedRim(buffer, art.Width, outHeight);
-            if (topPad > 0) {
-                const int maxCeilingPy = extraTop + (zoom == 0 ? 11 : zoom == 2 ? 42 : 21);
-                for (int px = 0; px < art.Width; px++) {
-                    int topPy = -1;
-                    for (int py = 0; py < outHeight; py++) {
-                        if (buffer[static_cast<std::size_t>((py * art.Width + px) * 4 + 3)] != 0) {
-                            topPy = py;
-                            break;
-                        }
-                    }
-                    if (topPy <= 0 || topPy > maxCeilingPy) continue;
-                    const int fillStart = std::max(0, topPy - topPad);
-                    for (int py = fillStart; py < topPy; py++) {
-                        const std::size_t srcAt = static_cast<std::size_t>((std::min(2 * topPy - 1 - py, outHeight - 1) * art.Width + px) * 4);
-                        const std::size_t dstAt = static_cast<std::size_t>((py * art.Width + px) * 4);
-                        buffer[dstAt] = buffer[srcAt];
-                        buffer[dstAt + 1] = buffer[srcAt + 1];
-                        buffer[dstAt + 2] = buffer[srcAt + 2];
-                        buffer[dstAt + 3] = 255;
-                    }
-                }
-            }
-            return WallRgbaBytes{art.Width, outHeight, std::move(buffer)};
+            return ComposeWall(art, *colors, maskSprite->Frames()[static_cast<std::size_t>(frame)], frame, zoom, effectiveSealTop,
+                               soften);
         });
-    const std::string styleName = styleArt.File == nullptr ? std::to_string(styleArt.BaseStyle) : "obj" + std::to_string(styleArt.SpriteBase);
-    const std::string sealSuffix = effectiveSealTop ? "-s" : "";
-    const std::string name = "wall-" + std::to_string(pattern) + "-" + styleName + "-" + std::to_string(frame) + "-" +
-                             (down ? "down" : "up") + "-" + std::to_string(zoom) + sealSuffix + ".rgba";
     const int result = static_cast<int>(textures.size());
     textures.push_back(StoreArt(files, name, rendered->Width, rendered->Height, "rgba", ByteArray(rendered, &rendered->Bytes)));
     wallTextures.Set(key, result);

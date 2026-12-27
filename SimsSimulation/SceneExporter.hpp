@@ -69,6 +69,8 @@ struct SceneExporter {
         // Width and Height are the art's, for all geometry. With Half the stored pixels, and what a renderer is told,
         // are half that each way (Base/HalfImage.hpp).
         bool Half = false;
+        // The stored bytes are a Base/GsImage.hpp picture (ArtPictures), which the PS2 draws as it is.
+        bool Native = false;
         int StoredWidth() const { return Half ? Base::HalfImage::Half(Width) : Width; }
         int StoredHeight() const { return Half ? Base::HalfImage::Half(Height) : Height; }
         Base::Json ToJson() const;
@@ -244,6 +246,10 @@ struct SceneExporter {
     static inline bool FarArt = true;  // the same for the far zoom, whose view then scales the medium art down
     static inline bool PaletteArt = false;  // object sprites kept as "pal8" (Base/PaletteImage.hpp), not "rgba"
     static inline bool HalfArt = false;     // object, wall and floor art (and its depths) stored at half size
+    // Every wall and floor picture of the game's files at the medium zoom, at full size: what ArtPictures.bin is made of.
+    using ArtSink = std::function<void(const std::string& name, std::uint32_t variant, int width, int height,
+                                       const std::vector<std::uint8_t>& rgba)>;
+    static void BakeArchitectureArt(const std::string& gameRoot, const ArtSink& sink);
     static inline bool OverheadMaps = true;  // off where nothing draws with them (the PS2)
     static inline bool SurroundingPlants = true;  // the decorative wild plants drawn outside the lot
     static bool FrameHasPixels(int width, int height) { return width > 0 && height > 0; }
@@ -984,6 +990,14 @@ struct SceneExporter {
     static const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& DynamicFloorEntries(const std::string& gameRoot);
     static const Base::Dictionary<int, SimsEngine::World::DynamicMaterialEntry>& DynamicWallEntries(const std::string& gameRoot);
     static bool HasProductSpeechBuffers(const std::string& gameRoot);
+
+    // A wall's and a floor's art as composed from its sprites, RGBA.
+    static WallRgbaBytes ComposeWall(const SimsEngine::Formats::IndexedFrame& art,
+                                     const std::vector<SimsEngine::Formats::PaletteColor>& colors,
+                                     const SimsEngine::Formats::IndexedFrame& mask, int frame, int zoom, bool sealTop, bool soften);
+    // Empty when the palette lacks a colour of the frame's.
+    static std::vector<std::uint8_t> ComposeFloor(const SimsEngine::Formats::DepthFrame& frame,
+                                                  const std::vector<SimsEngine::Formats::PaletteColor>& colors, bool road);
 
     static int ResolveWallTexture(const SimsEngine::Formats::IffFile* wallArtwork, const std::string& gameRoot,
                                   const Base::Dictionary<std::uint16_t, std::string>& lotWallMap,

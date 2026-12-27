@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "SimsSimulation/ArtPictures.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 
 namespace SimsSimulation {
@@ -71,6 +72,7 @@ void SceneExporter::ReleaseDecodedArt() {
     spriteCache.TryClear();
     groupCache.TryClear();
     objectPaletteCache.TryClear();
+    ArtPictures::Release();
 }
 
 void SceneExporter::TrimTransientCaches() {
