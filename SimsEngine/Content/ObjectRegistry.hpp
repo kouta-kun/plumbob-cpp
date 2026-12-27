@@ -94,6 +94,10 @@ public:
     // every person. Dropped whenever the entries change.
     mutable std::shared_ptr<const void> DerivedCache;
     mutable std::uint8_t DerivedCacheLanguage = 0;
+    // What the simulation derives from one registry and drops with it (the C# ConditionalWeakTables): the parts of
+    // multi-tile objects for the scene exporter, and the avatar geometry.
+    mutable std::shared_ptr<const void> ShadowPartsCache;
+    mutable std::shared_ptr<void> AvatarGeometryCache;
 
     Entry Find(std::uint32_t guid) const { return byGuid_.GetValueOrDefault(guid); }
     std::shared_ptr<ObjectRegistry> WithRefreshedPeople(const std::optional<std::string>& peopleFolder = std::nullopt) const;

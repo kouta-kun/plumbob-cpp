@@ -106,6 +106,7 @@ The last four: data in use 31.4 to 28.3 MB, at scene ready 29.1 to 26.2 MB, RAM 
 |---|---|---|
 | Cache of decoded object art 1 MB, not 4 (PS2): it is only read to make a texture that does not exist yet | data after loading about 2.7 MB less; no clear change in pauses over a 10-minute session | no |
 | Code of the neighbourhood screens and buy and build mode (1.6 MB) unloaded while a house is played; its memory holds disc cache blocks, and it is read back from `OVL.BIN` when something calls into it (`ps2/overlay_gen.py` makes the stubs) | data while playing about 1.5 MB less; a disc read on entering those screens | no: a PC has the memory |
+| Three leaks on every trip to the neighbourhood and back: the map's pictures stayed in the memory disc (the toolchain's `remove_all` removes only the folder; `ps2/vfs.cpp` now takes the contents along), two caches keyed by the address of an object catalog outlived it (now kept by the catalog), and decoded art keyed by the address of a parsed file stayed until a count limit (now dropped with the lot's server) | house 5, five round trips: 19.4 MB in use after each and 11.7 MB on the map (PCSX2); before, 24.2 then 28.2 MB, about 4 MB more a trip | no: the C# drops them with the catalog, and a PC deletes the files |
 
 At the lot load's peak (RAM used at the true high-water mark 35.3 to 31.1 MB; "RAM used up to" reads lower, being sampled
 after trimming). The heap there is fragmented, so what matters is large contiguous blocks:

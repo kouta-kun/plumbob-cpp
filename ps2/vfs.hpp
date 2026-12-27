@@ -14,4 +14,10 @@ bool ReadWhole(const char* path, void* to, unsigned size);
 // lost either way. `memory` is aligned to 64 bytes.
 void LendToCache(char* memory, unsigned size);
 void TakeBackFromCache(char* memory, unsigned size);
+
+// For ps2::oom, when memory is short: frees the disc cache's own blocks, and keeps fewer of them from then on. Safe
+// inside an allocation.
+void DropCacheBlocks();
+// The disc cache may grow to its full size again.
+void RestoreCache();
 }

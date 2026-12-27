@@ -32,6 +32,7 @@
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 #include "ps2/gs.hpp"
+#include "ps2/oom.hpp"
 #include "ps2/vfs.hpp"
 
 extern "C" char _end[];  // the end of the program's code, data and bss
@@ -301,6 +302,8 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
     bool ready = false;
     int calm = 0;  // frames of nothing but the house
     while (!live->QuitRequested()) {
+        // Here the last frame's work is over, whether or not something in it swallowed a std::bad_alloc.
+        if (ps2::oom::Failed()) ps2::oom::Stop();
         // Whatever takes long is in what comes before the drawing: loading a lot, opening the catalog.
         ps2::BusyBegin();
         // Here none of the overlay's code is running, and a house being played needs none of it.
@@ -407,6 +410,11 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
                         menu.empty() ? "" : ", first ", menu.empty() ? "" : menu.front().c_str());
             GL1::PrintReport(stdout, ScreenWidth, ScreenHeight);
             Report("running");
+            // After a shortage: give back what only a frame's end can, and hold the reserve again if it fits.
+            if (ps2::oom::Low()) {
+                lot->ReleaseUnusedTextures();
+                if (ps2::oom::Rearm()) ps2::RestoreCache();
+            }
             reported = now;
             reportedFrames = static_cast<int>(frames);
             tickTime = drawTime = 0;
@@ -426,6 +434,10 @@ int main(int argc, char** argv) {
     SimsSimulation::SceneExporter::SurroundingPlants = false;
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();
+    ps2::oom::Init();
+    // Cheapest to get back first.
+    ps2::oom::Add("disc cache", ps2::DropCacheBlocks);
+    ps2::oom::Add("decoded art", SimsSimulation::SceneExporter::ReleaseDecodedArt);
     Report("start");
 
     const bool disc = argc > 0 && std::strncmp(argv[0], "cdrom", 5) == 0;
@@ -451,6 +463,7 @@ int main(int argc, char** argv) {
     } catch (const std::exception& error) {
         std::printf("error: %s\n", error.what());
         Report("failed");
+        ps2::oom::Stop();
     }
     SleepThread();
     return 0;

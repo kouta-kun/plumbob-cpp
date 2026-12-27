@@ -58,6 +58,8 @@ public:
 
     // With keepSurroundings, the ground, roads and trees around the lot stay as they are.
     void LoadScene(const std::string& path, bool keepSurroundings = false);
+    // Drops the textures nothing shows and the picking masks, both read again when wanted. Only between frames.
+    void ReleaseUnusedTextures();
     float VisualZoomFactor() const { return visualZoomFactor_; }
     bool IsZoomInterpolating() const { return visualZoomFactor_ != Factor(zoom_); }
 

@@ -59,6 +59,20 @@ void SceneExporter::ReleaseFullSizeArt() {
     });
 }
 
+void SceneExporter::ReleaseDecodedArt() {
+    // Every user of these holds a shared pointer to what it got, so this is safe at any allocation.
+    partRgbaBytesCache.TryClear();
+    partDepthBytesCache.TryClear();
+    wallRgbaBytesCache.TryClear();
+    floorShadowBytesCache.TryClear();
+    archDepthBytesCache.TryClear();
+    loweredJunctionDepthBytesCache.TryClear();
+    depthSpriteCache.TryClear();
+    spriteCache.TryClear();
+    groupCache.TryClear();
+    objectPaletteCache.TryClear();
+}
+
 void SceneExporter::TrimTransientCaches() {
     partRgbaBytesCache.TrimIfNeeded(2048);
     partDepthBytesCache.TrimIfNeeded(2048);

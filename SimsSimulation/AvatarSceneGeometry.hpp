@@ -70,7 +70,7 @@ public:
         float HeadScale = 1;
     };
 
-    // The caches are keyed by registry address (the C# uses a ConditionalWeakTable): keep registries alive.
+    // One per registry, kept by it (the C# uses a ConditionalWeakTable) and not to be used after it.
     static std::shared_ptr<AvatarSceneGeometry> For(const std::string& gameRoot, const SimsEngine::Content::ObjectRegistry* registry);
 
     bool HasHandPropMesh(std::uint32_t guid);

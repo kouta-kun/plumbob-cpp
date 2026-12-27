@@ -260,11 +260,11 @@ AvatarSceneGeometry::AvatarSceneGeometry(const std::string& gameRoot, const Obje
 
 std::shared_ptr<AvatarSceneGeometry> AvatarSceneGeometry::For(const std::string& gameRoot, const ObjectRegistry* registry) {
     static std::mutex lock;
-    static std::map<const ObjectRegistry*, std::shared_ptr<AvatarSceneGeometry>> instances;
+    static std::shared_ptr<void> withoutRegistry;
     std::scoped_lock guard(lock);
-    auto& slot = instances[registry];
+    auto& slot = registry ? registry->AvatarGeometryCache : withoutRegistry;
     if (!slot) slot = std::shared_ptr<AvatarSceneGeometry>(new AvatarSceneGeometry(gameRoot, registry));
-    return slot;
+    return std::static_pointer_cast<AvatarSceneGeometry>(slot);
 }
 
 bool AvatarSceneGeometry::HasHandPropMesh(std::uint32_t guid) { return ReadHandPropBindings().contains(guid); }

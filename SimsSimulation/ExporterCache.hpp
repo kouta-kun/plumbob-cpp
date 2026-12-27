@@ -31,6 +31,11 @@ public:
         std::lock_guard guard(lock_);
         return map_.size();
     }
+    // Empties the cache unless it is in use, without waiting or allocating (for when memory has run out).
+    void TryClear() {
+        std::unique_lock guard(lock_, std::try_to_lock);
+        if (guard) map_.clear();
+    }
     void TrimIfNeeded(int maxEntries) {
         std::lock_guard guard(lock_);
         const int count = static_cast<int>(map_.size());

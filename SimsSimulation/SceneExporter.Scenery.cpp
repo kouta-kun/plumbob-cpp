@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
-#include <unordered_map>
 #include <unordered_set>
 
 #include "Base/Sort.hpp"
@@ -39,15 +38,13 @@ bool ContainsIgnoreCase(const std::string& text, const char* needle) {
 }
 
 std::mutex shadowPartsMutex;
-std::unordered_map<const Content::ObjectRegistry*, std::shared_ptr<const SceneExporter::PartMap>> shadowPartsCache;
 
 }  // namespace
 
 std::shared_ptr<const SceneExporter::PartMap> SceneExporter::GetShadowParts(const Content::ObjectRegistry& registry) {
     {
         const std::lock_guard lock(shadowPartsMutex);
-        const auto found = shadowPartsCache.find(&registry);
-        if (found != shadowPartsCache.end()) return found->second;
+        if (registry.ShadowPartsCache) return std::static_pointer_cast<const PartMap>(registry.ShadowPartsCache);
     }
     auto parts = std::make_shared<PartMap>();
     for (const auto& part : registry.Entries()) {
@@ -55,7 +52,8 @@ std::shared_ptr<const SceneExporter::PartMap> SceneExporter::GetShadowParts(cons
             parts->TryAdd(PartKey{part->File.get(), part->Definition[ObjdField::MasterId], part->Definition[ObjdField::SubIndex]}, part);
     }
     const std::lock_guard lock(shadowPartsMutex);
-    return shadowPartsCache.try_emplace(&registry, std::move(parts)).first->second;
+    if (!registry.ShadowPartsCache) registry.ShadowPartsCache = std::move(parts);
+    return std::static_pointer_cast<const PartMap>(registry.ShadowPartsCache);
 }
 
 std::vector<std::uint32_t> SceneExporter::BiomeFallbackFloraGuids(std::int16_t house, int terrainType) {

@@ -20,6 +20,7 @@
 #include "SimsEngine/Simulation/PersonAgeCategory.hpp"
 #include "SimsEngine/Simulation/WardrobeSuitService.hpp"
 #include "SimsSimulation/FanSeasonsGround.hpp"
+#include "SimsSimulation/SceneExporter.hpp"
 #include "SimsSimulation/Neighborhoods.hpp"
 #include "SimsSimulation/ServerRequest.hpp"
 #include "SimsSimulation/SimPortrait.hpp"
@@ -143,7 +144,7 @@ SimulationServer::SimulationServer(std::ostream& output, std::string session, st
     ResetLotValuationBaseline();
 }
 
-SimulationServer::~SimulationServer() = default;
+SimulationServer::~SimulationServer() { SceneExporter::ForgetFileCaches(); }
 
 void SimulationServer::AdoptSetup(std::unique_ptr<WorldBootstrap> setup) {
     if (setup_) retired_.push_back(std::move(setup_));

@@ -474,6 +474,10 @@ struct SceneExporter {
                                                                            const SimsEngine::Formats::IffChunk& chunk);
     static void TrimTransientCaches();
     static void ReleaseFullSizeArt();  // for HalfArt, after a scene
+    static void ReleaseDecodedArt();   // every decoded picture kept, when memory has run out: read again when wanted
+    // Drops what is cached by the address of a parsed file. Once a lot's server is gone its files are too, so none of
+    // it can be asked for again (except wrongly, by a new file at the same address).
+    static void ForgetFileCaches();
     static ByteArray ResolveLoweredJunctionDepthBytes(const SimsEngine::Formats::IffFile& wallArtwork, int zoom, int frame,
                                                       bool loweredSheet, const SimsEngine::Formats::IndexedFrame& artFrame,
                                                       const SimsEngine::Formats::IndexedFrame& maskFrame);

@@ -174,6 +174,11 @@ std::vector<GPUTexturePtr> LotRenderer::LoadTextures(const std::vector<LotScene:
     return result;
 }
 
+void LotRenderer::ReleaseUnusedTextures() {
+    std::erase_if(textureCache_, [](const auto& entry) { return entry.second.use_count() == 1; });
+    maskCache_.clear();
+}
+
 void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
     Base::MemMark("LoadScene begin");
     auto [scene, pixelRoot] = LotScene::LoadMetadataWithRoot(path);

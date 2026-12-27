@@ -129,6 +129,22 @@ std::uint64_t SceneExporter::HashLotArchitecture(const IffFile& lot) {
     return hash;
 }
 
+void SceneExporter::ForgetFileCaches() {
+    groupCache.TrimIfNeeded(0);
+    depthSpriteCache.TrimIfNeeded(0);
+    spriteCache.TrimIfNeeded(0);
+    spriteShapeCache.TrimIfNeeded(0);
+    objectPaletteCache.TrimIfNeeded(0);
+    partRgbaBytesCache.TrimIfNeeded(0);
+    partDepthBytesCache.TrimIfNeeded(0);
+    wallRgbaBytesCache.TrimIfNeeded(0);
+    floorShadowBytesCache.TrimIfNeeded(0);
+    loweredJunctionDepthBytesCache.TrimIfNeeded(0);
+    const std::lock_guard lock(shelterMutex);
+    cachedShelters.clear();
+    cachedLotFingerprints.clear();
+}
+
 std::uint64_t SceneExporter::LotArchitectureFingerprint(const IffFile& lot) {
     {
         const std::lock_guard lock(shelterMutex);

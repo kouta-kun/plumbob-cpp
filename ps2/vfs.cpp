@@ -3,6 +3,7 @@
 // ps2/make_iso.py writes them and the index, FILES.IDX. Writes under "pak:" go to memory and are lost at power off.
 // fileio.h refuses to be included in a program that has newlib, so the calls are declared by the names libcglue uses.
 #include "ps2/gs.hpp"
+#include "ps2/oom.hpp"
 #include <malloc.h>
 
 #include <algorithm>
@@ -101,6 +102,11 @@ struct Block {
 };
 Block Blocks[BlockCount];
 unsigned Clock = 0;
+// Blocks in memory that is not the heap's (the overlay's) are the first ones.
+unsigned Lent = 0;
+// How many of the others may be allocated: fewer once memory has run short.
+constexpr unsigned ShortBlockCount = 4;
+unsigned HeapBlockLimit = BlockCount;
 
 int ReadDisc(int pak, unsigned offset, char* to, unsigned size) {
     if (__real_fioLseek(Paks[pak], static_cast<int>(offset), 0) < 0) return -1;
@@ -118,15 +124,23 @@ bool ReadPak(int pak, unsigned offset, char* to, unsigned size) {
     while (size > 0) {
         const unsigned start = offset / BlockSize * BlockSize;
         Block* found = nullptr;
-        Block* oldest = &Blocks[0];
+        Block* oldest = nullptr;
+        unsigned allocated = 0;
+        for (unsigned i = Lent; i < BlockCount; i++) allocated += Blocks[i].Data != nullptr;
         for (auto& block : Blocks) {
             if (block.Pak == pak && block.Start == start) found = &block;
-            if (block.Used < oldest->Used) oldest = &block;
+            if (!block.Data && allocated >= HeapBlockLimit) continue;  // may not be allocated now
+            if (!oldest || block.Used < oldest->Used) oldest = &block;
         }
         if (!found) {
             found = oldest;
-            if (!found->Data) found->Data = static_cast<char*>(memalign(64, BlockSize));
-            const int got = found->Data ? ReadDisc(pak, start, found->Data, BlockSize) : -1;
+            if (found && !found->Data) {
+                const ps2::oom::Fallible fallible;
+                found->Data = static_cast<char*>(memalign(64, BlockSize));
+            }
+            // No memory for a block: the piece goes straight to the caller.
+            if (!found || !found->Data) return ReadDisc(pak, offset, to, size) == static_cast<int>(size);
+            const int got = ReadDisc(pak, start, found->Data, BlockSize);
             found->Pak = got > 0 ? pak : -1;
             found->Start = start;
             found->Length = got > 0 ? static_cast<unsigned>(got) : 0;
@@ -142,9 +156,6 @@ bool ReadPak(int pak, unsigned offset, char* to, unsigned size) {
     }
     return true;
 }
-
-// Blocks in memory that is not the heap's (the overlay's) are the first ones.
-unsigned Lent = 0;
 
 bool OnDisc(const char* path) { return std::strncmp(path, "pak:", 4) == 0; }
 
@@ -428,6 +439,18 @@ void TakeBackFromCache(char*, unsigned) {
     Lent = 0;
 }
 
+void DropCacheBlocks() {
+    const std::unique_lock guard(Lock(), std::try_to_lock);
+    if (!guard) return;
+    for (unsigned i = Lent; i < BlockCount; i++) {
+        std::free(Blocks[i].Data);
+        Blocks[i] = Block{};
+    }
+    HeapBlockLimit = ShortBlockCount;
+}
+
+void RestoreCache() { HeapBlockLimit = BlockCount; }
+
 }  // namespace ps2
 
 extern "C" {
@@ -499,11 +522,34 @@ int __wrap_fioMkdir(const char* name) {
     return Add(path, true) ? 0 : NoEntry;
 }
 
+// Whether the node is somewhere below the directory `prefix` names (with its slash).
+static bool Below(const Node& node, const std::string& prefix) {
+    Path path(node);
+    for (const char* c = prefix.c_str(); *c; c++)
+        if (path.Next() != Fold(*c)) return false;
+    return true;
+}
+
+static void Release(const Node& node) {
+    if (node.Owned) std::free(const_cast<char*>(node.Directory));
+}
+
+// A directory takes what is in it along. It has to: the toolchain's std::filesystem::remove_all asks for the files by
+// their bare names, which misses them, and then removes the directory.
 static int Erase(const char* name) {
-    Node* node = Find(Clean(name));
+    const std::string path = Clean(name);
+    Node* node = Find(path);
     if (!node) return NoEntry;
-    if (node->Owned) std::free(const_cast<char*>(node->Directory));
-    Nodes.erase(Nodes.begin() + (node - Nodes.data()));
+    const auto at = node - Nodes.data();
+    if (node->IsDirectoryNode && !path.empty()) {
+        const std::string prefix = path + "/";
+        const auto first = Position(prefix);
+        auto last = first;
+        while (last != Nodes.end() && Below(*last, prefix)) Release(*last++);
+        Nodes.erase(first, last);  // all after the directory itself, so `at` still names it
+    }
+    Release(Nodes[at]);
+    Nodes.erase(Nodes.begin() + at);
     return 0;
 }
 

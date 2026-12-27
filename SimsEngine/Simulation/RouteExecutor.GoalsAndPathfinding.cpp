@@ -1,4 +1,5 @@
 #include "SimsEngine/Simulation/RouteExecutor.hpp"
+#include "Base/Shortage.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1434,6 +1435,7 @@ std::unique_ptr<RouteExecutor::FloorPartition> RouteExecutor::TryBuildFloorParti
 } catch (const std::bad_alloc&) {
     // Short of memory (the PS2): the walk is given up, as when there is no way, and tried again later.
     std::fputs("route: out of memory, no path this time\n", stderr);
+    if (Base::RecoveredFromShortage) Base::RecoveredFromShortage();
     return nullptr;
 }
 
@@ -1707,6 +1709,7 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
 } catch (const std::bad_alloc&) {
     // Short of memory (the PS2): the walk is given up, as when there is no way, and tried again later.
     std::fputs("route: out of memory, no path this time\n", stderr);
+    if (Base::RecoveredFromShortage) Base::RecoveredFromShortage();
     return false;
 }
 
