@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "Base/Shortage.hpp"
 #include "Base/Collections.hpp"
 #include "Base/Json.hpp"
 #include "SimsEngine/Content/ObjectRegistry.hpp"
@@ -93,8 +94,7 @@ public:
     void Begin(std::shared_ptr<LineChannel> input);
     // Experimental (ps2/client.cpp): drops the exported scene, its files and every cache that drawing it fills, then
     // exports again. The world is not touched. Between calls of Step.
-    // Without `caches`, what was decoded from the game's files is kept, which the export would only read again.
-    void DropRebuildable(bool caches);
+    void DropRebuildable();
     void RebuildScene();
     // With a budget (seconds), no further request or tick is started once it is used up, and a tick longer than it
     // is followed by as long without one, so that the caller's frames go on. A tick, a request and an export are not
@@ -356,6 +356,15 @@ private:
     Json StateFloors();
     Json StateWalls();
     std::string Export(bool includeState = true);
+    // Runs work that draws the world (Base::Redo). Given up for want of memory, what it had half made is dropped.
+    template <class Work>
+    bool Drawing(Work&& work) {
+        if (Base::Redo(work)) return true;
+        animationState = {};
+        stateFloorsCache.reset();
+        stateWallsCache.reset();
+        return false;
+    }
     void ExportCutawayChange(bool includeState);
     void RefreshDynamicOrExport();
     std::optional<std::pair<int, int>> CutawaySimTile();

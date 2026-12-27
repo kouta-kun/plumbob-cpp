@@ -13,6 +13,7 @@ void* Take(struct _reent* reent, std::size_t size);
 // When the heap has no room: a place in the large blocks' region (ps2/big.hpp), or null.
 void* Overflow(struct _reent* reent, std::size_t size);
 void Playing();  // the lot is loaded: large requests go to the region from here on
+std::size_t RegionRoom(struct _reent* reent);  // the largest request the region would take
 std::size_t Used();    // bytes in blocks that are out; mallinfo knows nothing of them
 std::size_t Opened();  // bytes of the pages ever in use at once
 

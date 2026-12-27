@@ -34,6 +34,18 @@ public:
         return region_ + offset;
     }
 
+    // The largest size Take would serve.
+    std::size_t Largest() const {
+        if (count_ == MaxBlocks) return 0;
+        std::size_t most = 0, end = 0;
+        for (std::size_t i = 0; i <= count_; i++) {
+            const std::size_t gap = (i < count_ ? blocks_[i].Offset : Bytes) - end;
+            if (gap > most) most = gap;
+            if (i < count_) end = blocks_[i].Offset + blocks_[i].Size;
+        }
+        return most;
+    }
+
     bool Owns(const void* pointer) const {
         const auto* at = static_cast<const std::uint8_t*>(pointer);
         return at >= region_ && at < region_ + Bytes;

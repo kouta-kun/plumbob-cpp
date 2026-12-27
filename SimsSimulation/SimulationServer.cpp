@@ -865,119 +865,121 @@ std::optional<double> SimulationServer::Step(double budget) {
             nextAudioTick += 1.0 / 60;
             if (now - nextAudioTick > 0.25) nextAudioTick = now;
         }
-        if (!simulatorBlocked && streaming && world != nullptr && lot && registry) {
-            const auto currentCutawaySimKey = CutawaySimKey();
-            if (currentCutawaySimKey != exportedCutawaySimKey) {
-                if (!SceneExporter::CutawayMaskMatches(*world, animationState, revision, viewLevel, wallMode,
-                                                       cameraOrientation, cutawayTile, &cutawayRooms, CutawaySimTile(),
-                                                       cutawayZoom, wallpaperBuildToolActive))
-                    ExportCutawayChange(false);
-                else
-                    exportedCutawaySimKey = currentCutawaySimKey;
+        Drawing([&] {
+            if (!simulatorBlocked && streaming && world != nullptr && lot && registry) {
+                const auto currentCutawaySimKey = CutawaySimKey();
+                if (currentCutawaySimKey != exportedCutawaySimKey) {
+                    if (!SceneExporter::CutawayMaskMatches(*world, animationState, revision, viewLevel, wallMode,
+                                                           cameraOrientation, cutawayTile, &cutawayRooms, CutawaySimTile(),
+                                                           cutawayZoom, wallpaperBuildToolActive))
+                        ExportCutawayChange(false);
+                    else
+                        exportedCutawaySimKey = currentCutawaySimKey;
+                }
             }
-        }
-        if (!simulatorBlocked && streaming && speed > 0 && world != nullptr && lot && registry && now >= nextAnimation &&
-            !(DirectAnimationReady && !DirectAnimationReady())) {
-            if (!animationState.KeptState || animationState.Revision != revision) Export();
-            const auto started = std::chrono::steady_clock::now();
-            const auto currentTickInterval = TickIntervalSeconds(speed);
-            // A tick held back by Step's budget is that much further from the last.
-            const auto span = budget > 0 ? std::max(currentTickInterval, nextUpdate - loop_.TickEnd)
-                                         : currentTickInterval;
-            const auto subTickAlpha = currentTickInterval > 0
-                ? static_cast<float>(std::clamp(1.0 - (nextUpdate - now) / span, 0.0, 0.999))
-                : 0.0f;
-            lastSubTickAlpha = subTickAlpha;
-            SceneExporter::BuildOptions options;
-            options.ShowLoweredPortals = doorWindowBuildToolActive;
-            options.SubTickAlpha = subTickAlpha;
-            options.RaiseHoveredWalls = wallpaperBuildToolActive;
-            options.IncludeVoxelMap = voxelMapEnabled;
-            if (DirectAnimationSink) {
-                const auto frame = SceneExporter::AnimationDirect(
-                    lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
-                    updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
-                    CutawaySimTile(), cutawayZoom, options);
-                if (frame) DirectAnimationSink(*frame);
-            } else {
-                const auto frame = SceneExporter::Animation(
-                    lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
-                    updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
-                    CutawaySimTile(), cutawayZoom, options);
-                if (const auto* json = std::get_if<Json>(&frame))
-                    Write(Json::Object({{"type", "animation"}, {"frame", *json}}));
-            }
-            {
-                if (profileWindowStart == std::chrono::steady_clock::time_point{}) profileWindowStart = started;
-                const auto animationElapsed = std::chrono::steady_clock::now() - started;
-                const auto elapsedMs = std::chrono::duration<double, std::milli>(animationElapsed).count();
-                animationTime += animationElapsed;
-                if (elapsedMs > maxAnimationMs) maxAnimationMs = elapsedMs;
-                animationsTimed++;
-                Worst.Animation = std::max(Worst.Animation, elapsedMs / 1000.0);
-                const auto windowSec = std::max(since(profileWindowStart), 1e-6);
-                if (profile_ ? animationsTimed == 120 : windowSec >= 30) {
-                    const auto animationMs = std::chrono::duration<double, std::milli>(animationTime).count();
-                    const auto avgTick = ticksTimed > 0
-                        ? std::chrono::duration<double, std::milli>(tickTime).count() / ticksTimed
-                        : 0.0;
-                    const auto ticksPerSec = ticksTimed / windowSec;
-                    char text[320];
-                    if (profile_) {
-                        std::snprintf(text, sizeof text,
-                                      "Native profile (speed %d): animation %.2f ms/frame, ticks %d (%.0f/s, avg %.2f ms, max %.1f ms)",
-                                      speed, animationMs / animationsTimed, ticksTimed, ticksPerSec, avgTick, maxTickMs);
-                    } else {
-                        const auto people = std::count_if(world->WalkOrder.begin(), world->WalkOrder.end(), [](XObject* item) {
-                            return dynamic_cast<XPerson*>(item) != nullptr;
-                        });
-                        std::snprintf(text, sizeof text,
-                                      "Simulation performance (house %d, speed %d, %d people, %d objects): animation %.0f/s, avg %.2f ms, worst %.1f ms; ticks %.0f/s, avg %.2f ms, worst %.1f ms",
-                                      house, speed, static_cast<int>(people), static_cast<int>(world->WalkOrder.size()),
-                                      animationsTimed / windowSec, animationMs / animationsTimed, maxAnimationMs,
-                                      ticksPerSec, avgTick, maxTickMs);
+            if (!simulatorBlocked && streaming && speed > 0 && world != nullptr && lot && registry && now >= nextAnimation &&
+                !(DirectAnimationReady && !DirectAnimationReady())) {
+                if (!animationState.KeptState || animationState.Revision != revision) Export();
+                const auto started = std::chrono::steady_clock::now();
+                const auto currentTickInterval = TickIntervalSeconds(speed);
+                // A tick held back by Step's budget is that much further from the last.
+                const auto span = budget > 0 ? std::max(currentTickInterval, nextUpdate - loop_.TickEnd)
+                                             : currentTickInterval;
+                const auto subTickAlpha = currentTickInterval > 0
+                    ? static_cast<float>(std::clamp(1.0 - (nextUpdate - now) / span, 0.0, 0.999))
+                    : 0.0f;
+                lastSubTickAlpha = subTickAlpha;
+                SceneExporter::BuildOptions options;
+                options.ShowLoweredPortals = doorWindowBuildToolActive;
+                options.SubTickAlpha = subTickAlpha;
+                options.RaiseHoveredWalls = wallpaperBuildToolActive;
+                options.IncludeVoxelMap = voxelMapEnabled;
+                if (DirectAnimationSink) {
+                    const auto frame = SceneExporter::AnimationDirect(
+                        lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
+                        updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
+                        CutawaySimTile(), cutawayZoom, options);
+                    if (frame) DirectAnimationSink(*frame);
+                } else {
+                    const auto frame = SceneExporter::Animation(
+                        lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
+                        updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
+                        CutawaySimTile(), cutawayZoom, options);
+                    if (const auto* json = std::get_if<Json>(&frame))
+                        Write(Json::Object({{"type", "animation"}, {"frame", *json}}));
+                }
+                {
+                    if (profileWindowStart == std::chrono::steady_clock::time_point{}) profileWindowStart = started;
+                    const auto animationElapsed = std::chrono::steady_clock::now() - started;
+                    const auto elapsedMs = std::chrono::duration<double, std::milli>(animationElapsed).count();
+                    animationTime += animationElapsed;
+                    if (elapsedMs > maxAnimationMs) maxAnimationMs = elapsedMs;
+                    animationsTimed++;
+                    Worst.Animation = std::max(Worst.Animation, elapsedMs / 1000.0);
+                    const auto windowSec = std::max(since(profileWindowStart), 1e-6);
+                    if (profile_ ? animationsTimed == 120 : windowSec >= 30) {
+                        const auto animationMs = std::chrono::duration<double, std::milli>(animationTime).count();
+                        const auto avgTick = ticksTimed > 0
+                            ? std::chrono::duration<double, std::milli>(tickTime).count() / ticksTimed
+                            : 0.0;
+                        const auto ticksPerSec = ticksTimed / windowSec;
+                        char text[320];
+                        if (profile_) {
+                            std::snprintf(text, sizeof text,
+                                          "Native profile (speed %d): animation %.2f ms/frame, ticks %d (%.0f/s, avg %.2f ms, max %.1f ms)",
+                                          speed, animationMs / animationsTimed, ticksTimed, ticksPerSec, avgTick, maxTickMs);
+                        } else {
+                            const auto people = std::count_if(world->WalkOrder.begin(), world->WalkOrder.end(), [](XObject* item) {
+                                return dynamic_cast<XPerson*>(item) != nullptr;
+                            });
+                            std::snprintf(text, sizeof text,
+                                          "Simulation performance (house %d, speed %d, %d people, %d objects): animation %.0f/s, avg %.2f ms, worst %.1f ms; ticks %.0f/s, avg %.2f ms, worst %.1f ms",
+                                          house, speed, static_cast<int>(people), static_cast<int>(world->WalkOrder.size()),
+                                          animationsTimed / windowSec, animationMs / animationsTimed, maxAnimationMs,
+                                          ticksPerSec, avgTick, maxTickMs);
+                        }
+                        std::cerr << text << "\n";
+                        animationTime = {};
+                        animationsTimed = 0;
+                        tickTime = {};
+                        ticksTimed = 0;
+                        maxTickMs = 0;
+                        maxAnimationMs = 0;
+                        profileWindowStart = std::chrono::steady_clock::now();
                     }
-                    std::cerr << text << "\n";
-                    animationTime = {};
-                    animationsTimed = 0;
+                }
+                nextAnimation = now + (speed >= 10 ? 1.0 / 60 : 1.0 / 120);
+            } else if (now >= nextAnimation && DirectAnimationReady) {
+                nextAnimation = now + 1.0 / 240;
+            }
+            if (now >= nextScene && streaming) {
+                if (!simulatorBlocked && world != nullptr) {
+                    if (FanSeasonsGround::KeyFor(world, house, false) != exportedFanGroundKey) {
+                        Export();
+                    } else if (speed > 0 && !DirectClient) {
+                        const auto includeObjects =
+                            editingView || ComputeObjectsSignature() != lastStreamedObjectsSignature;
+                        Write(Json::Object({{"type", "state"}, {"state", State(false, includeObjects)}}));
+                    }
+                }
+                nextScene = now + 0.25;
+            } else if (now >= nextScene) {
+                if (speed > 0 && !simulatorBlocked && world != nullptr) {
+                    const auto started = std::chrono::steady_clock::now();
+                    Export();
+                    if (profile_ && ticksTimed > 0) {
+                        char text[200];
+                        std::snprintf(text, sizeof text, "Native profile: %d ticks, %.2f ms/tick, scene export %.0f ms",
+                                      ticksTimed, std::chrono::duration<double, std::milli>(tickTime).count() / ticksTimed,
+                                      since(started) * 1000);
+                        std::cerr << text << "\n";
+                    }
                     tickTime = {};
                     ticksTimed = 0;
-                    maxTickMs = 0;
-                    maxAnimationMs = 0;
-                    profileWindowStart = std::chrono::steady_clock::now();
                 }
+                nextScene = now + 1;
             }
-            nextAnimation = now + (speed >= 10 ? 1.0 / 60 : 1.0 / 120);
-        } else if (now >= nextAnimation && DirectAnimationReady) {
-            nextAnimation = now + 1.0 / 240;
-        }
-        if (now >= nextScene && streaming) {
-            if (!simulatorBlocked && world != nullptr) {
-                if (FanSeasonsGround::KeyFor(world, house, false) != exportedFanGroundKey) {
-                    Export();
-                } else if (speed > 0 && !DirectClient) {
-                    const auto includeObjects =
-                        editingView || ComputeObjectsSignature() != lastStreamedObjectsSignature;
-                    Write(Json::Object({{"type", "state"}, {"state", State(false, includeObjects)}}));
-                }
-            }
-            nextScene = now + 0.25;
-        } else if (now >= nextScene) {
-            if (speed > 0 && !simulatorBlocked && world != nullptr) {
-                const auto started = std::chrono::steady_clock::now();
-                Export();
-                if (profile_ && ticksTimed > 0) {
-                    char text[200];
-                    std::snprintf(text, sizeof text, "Native profile: %d ticks, %.2f ms/tick, scene export %.0f ms",
-                                  ticksTimed, std::chrono::duration<double, std::milli>(tickTime).count() / ticksTimed,
-                                  since(started) * 1000);
-                    std::cerr << text << "\n";
-                }
-                tickTime = {};
-                ticksTimed = 0;
-            }
-            nextScene = now + 1;
-        }
+        });
     }
     const auto afterWork = since(start);
     auto nextDeadline = std::min(nextUpdate, nextAudioTick);

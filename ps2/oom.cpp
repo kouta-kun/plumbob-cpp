@@ -11,6 +11,7 @@
 #include <sio.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -32,6 +33,8 @@ Stage g_stages[8];
 int g_count = 0;
 void* g_reserve = nullptr;
 int g_fallible = 0;
+int g_redoable = 0;    // Base::Redoable
+bool g_fatal = false;  // a refusal outside of it
 bool g_busy = false, g_failed = false;
 std::size_t g_refused = 0;  // the size of the first request that could not be met
 
@@ -95,14 +98,15 @@ void* Recover(struct _reent* reent, std::size_t size) {
     }
     if (!block) {
         const Figures heap = Heap();
+        if (g_redoable == 0) g_fatal = true;
         if (!g_failed) {
             g_failed = true;
             g_refused = size;
             g_then = heap;
         }
-        Say("memory: OUT OF MEMORY for %u bytes; in use %u KB, free in holes %u KB, not yet claimed %u KB, largest block %u KB",
+        Say("memory: OUT OF MEMORY for %u bytes; in use %u KB, free in holes %u KB, not yet claimed %u KB, largest block %u KB, region %u KB",
             static_cast<unsigned>(size), heap.InUse / 1024, heap.Holes / 1024, heap.Unclaimed / 1024,
-            LargestBlock(reent) / 1024);
+            LargestBlock(reent) / 1024, static_cast<unsigned>(pool::RegionRoom(reent)) / 1024);
     }
     return block;
 }
@@ -118,6 +122,8 @@ void Init() {
     g_reserve = std::malloc(ReserveSize);
     std::set_terminate(Terminated);
     Base::RecoveredFromShortage = Recovered;
+    Base::RedoableWork = [](int delta) { g_redoable += delta; };
+    Base::RefusedMemory = Failed;
 }
 
 void Add(const char* what, void (*release)()) {
@@ -131,21 +137,17 @@ Room Measure() {
     __malloc_lock(_REENT);
     const Figures heap = Heap();
     const unsigned largest = LargestBlock(_REENT);
-    // Each block holds the one before it.
-    void* held = nullptr;
-    unsigned blocks = 0;
-    while (void* block = __real__malloc_r(_REENT, 64 * 1024)) {
-        *static_cast<void**>(block) = held;
-        held = block;
-        blocks++;
-    }
-    while (held) {
-        void* const block = held;
-        held = *static_cast<void**>(block);
-        std::free(block);
-    }
     __malloc_unlock(_REENT);
-    return {heap.InUse, heap.Holes, heap.Unclaimed, largest, blocks};
+    return {heap.InUse, heap.Holes, heap.Unclaimed, largest, static_cast<unsigned>(pool::RegionRoom(_REENT))};
+}
+
+unsigned Largest(unsigned wanted) {
+    const auto region = static_cast<unsigned>(pool::RegionRoom(_REENT));
+    if (region >= wanted) return region;
+    __malloc_lock(_REENT);
+    const unsigned heap = LargestBlock(_REENT);
+    __malloc_unlock(_REENT);
+    return std::max(heap, region);
 }
 
 void ReleaseReserve() {
@@ -163,8 +165,11 @@ bool Rearm() {
 
 bool Failed() { return g_failed; }
 
+bool Recoverable() { return g_failed && !g_fatal; }
+
 void Recovered() {
     g_failed = false;
+    g_fatal = false;
     g_refused = 0;
 }
 

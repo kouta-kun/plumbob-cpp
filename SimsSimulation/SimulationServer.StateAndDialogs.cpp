@@ -1704,36 +1704,38 @@ Json SimulationServer::State(bool includeArchitectureGrids, bool includeObjects)
 
 std::string SimulationServer::Export(bool includeState) {
     const auto exportStarted = std::chrono::steady_clock::now();
-    revision++;
-    animationSequence = 0;
-    exportedCutawaySimKey = CutawaySimKey();
-    exportedFanGroundKey = world != nullptr ? FanSeasonsGround::KeyFor(world, house, false) : std::nullopt;
-    const auto sceneDirectory = SceneDirectory();
-    const auto exportLot = ExportedLot();
     std::string scenePath;
-    if (world != nullptr && exportLot && registry) {
-        SceneExporter::BuildOptions options;
-        options.ShowLoweredPortals = doorWindowBuildToolActive;
-        options.RaiseHoveredWalls = wallpaperBuildToolActive;
-        options.StoriesOverride = Stories();
-        options.IncludeVoxelMap = voxelMapEnabled;
-        Base::MemMark("export begin");
-        scenePath = SceneExporter::Export(exportLot, *world, *registry, game, sceneDirectory, house, revision, viewLevel,
-                                          wallMode, cameraOrientation, cutawayTile, roofsVisible, &animationState,
-                                          &cutawayRooms, CutawaySimTile(), cutawayZoom, updates, options);
-        Base::MemMark("export end");
-    } else {
-        scenePath = PlaceholderScene();
-    }
-    auto message = Json::Object({{"type", "frame"}, {"revision", revision}, {"scene", scenePath}});
-    if (includeState) message.Set("state", State());
-    Write(message);
+    Drawing([&] {
+        revision++;
+        animationSequence = 0;
+        exportedCutawaySimKey = CutawaySimKey();
+        exportedFanGroundKey = world != nullptr ? FanSeasonsGround::KeyFor(world, house, false) : std::nullopt;
+        const auto sceneDirectory = SceneDirectory();
+        const auto exportLot = ExportedLot();
+        if (world != nullptr && exportLot && registry) {
+            SceneExporter::BuildOptions options;
+            options.ShowLoweredPortals = doorWindowBuildToolActive;
+            options.RaiseHoveredWalls = wallpaperBuildToolActive;
+            options.StoriesOverride = Stories();
+            options.IncludeVoxelMap = voxelMapEnabled;
+            Base::MemMark("export begin");
+            scenePath = SceneExporter::Export(exportLot, *world, *registry, game, sceneDirectory, house, revision, viewLevel,
+                                              wallMode, cameraOrientation, cutawayTile, roofsVisible, &animationState,
+                                              &cutawayRooms, CutawaySimTile(), cutawayZoom, updates, options);
+            Base::MemMark("export end");
+        } else {
+            scenePath = PlaceholderScene();
+        }
+        auto message = Json::Object({{"type", "frame"}, {"revision", revision}, {"scene", scenePath}});
+        if (includeState) message.Set("state", State());
+        Write(message);
+    });
     Worst.Export = std::max(Worst.Export,
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - exportStarted).count());
     return scenePath;
 }
 
-void SimulationServer::DropRebuildable(bool caches) {
+void SimulationServer::DropRebuildable() {
     animationState = {};
     pieHead.reset();
     wallPreview.reset();
@@ -1741,7 +1743,6 @@ void SimulationServer::DropRebuildable(bool caches) {
     stateFloorsCache.reset();
     stateWallsCache.reset();
     InMemorySessionAssets::DeleteDirectory(SceneDirectory());
-    if (!caches) return;
     SceneExporter::ReleaseDecodedArt();
     SceneExporter::ForgetFileCaches();
     if (registry) AvatarSceneGeometry::For(game, registry.get())->ReleaseCaches();
@@ -1750,60 +1751,64 @@ void SimulationServer::DropRebuildable(bool caches) {
 void SimulationServer::RebuildScene() { Export(false); }
 
 void SimulationServer::ExportCutawayChange(bool includeState) {
-    const auto exportLot = ExportedLot();
-    if (streaming && DirectAnimationSink && world != nullptr && exportLot && registry) {
-        SceneExporter::BuildOptions options;
-        options.ShowLoweredPortals = doorWindowBuildToolActive;
-        options.RaiseHoveredWalls = wallpaperBuildToolActive;
-        options.StoriesOverride = Stories();
-        options.IncludeVoxelMap = voxelMapEnabled;
-        const auto scenePath = SceneExporter::CutawayDelta(
-            exportLot, *world, *registry, game, SceneDirectory(), house, revision + 1, animationState, viewLevel,
-            wallMode, cameraOrientation, cutawayTile, &cutawayRooms, CutawaySimTile(), cutawayZoom, updates, options);
-        if (scenePath) {
-            const auto baseRevision = revision++;
-            animationSequence = 0;
-            exportedCutawaySimKey = CutawaySimKey();
-            Write(Json::Object({{"type", "frame"},
-                                {"revision", revision},
-                                {"scene", *scenePath},
-                                {"cutawayBase", baseRevision}}));
-            RefreshDynamicOrExport();
-            return;
+    Drawing([&] {
+        const auto exportLot = ExportedLot();
+        if (streaming && DirectAnimationSink && world != nullptr && exportLot && registry) {
+            SceneExporter::BuildOptions options;
+            options.ShowLoweredPortals = doorWindowBuildToolActive;
+            options.RaiseHoveredWalls = wallpaperBuildToolActive;
+            options.StoriesOverride = Stories();
+            options.IncludeVoxelMap = voxelMapEnabled;
+            const auto scenePath = SceneExporter::CutawayDelta(
+                exportLot, *world, *registry, game, SceneDirectory(), house, revision + 1, animationState, viewLevel,
+                wallMode, cameraOrientation, cutawayTile, &cutawayRooms, CutawaySimTile(), cutawayZoom, updates, options);
+            if (scenePath) {
+                const auto baseRevision = revision++;
+                animationSequence = 0;
+                exportedCutawaySimKey = CutawaySimKey();
+                Write(Json::Object({{"type", "frame"},
+                                    {"revision", revision},
+                                    {"scene", *scenePath},
+                                    {"cutawayBase", baseRevision}}));
+                RefreshDynamicOrExport();
+                return;
+            }
         }
-    }
-    Export(includeState);
+        Export(includeState);
+    });
 }
 
 void SimulationServer::RefreshDynamicOrExport() {
-    if (streaming && world != nullptr && lot && registry && animationState.KeptState &&
-        animationState.Revision == revision &&
-        SceneExporter::CutawayMaskMatches(*world, animationState, revision, viewLevel, wallMode, cameraOrientation,
-                                          cutawayTile, &cutawayRooms, CutawaySimTile(), cutawayZoom,
-                                          wallpaperBuildToolActive)) {
-        exportedCutawaySimKey = CutawaySimKey();
-        SceneExporter::BuildOptions options;
-        options.ShowLoweredPortals = doorWindowBuildToolActive;
-        options.SubTickAlpha = speed > 0 ? lastSubTickAlpha : 0.0f;
-        options.RaiseHoveredWalls = wallpaperBuildToolActive;
-        options.IncludeVoxelMap = voxelMapEnabled;
-        if (DirectAnimationSink) {
-            const auto frame = SceneExporter::AnimationDirect(
-                lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
-                updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
-                CutawaySimTile(), cutawayZoom, options);
-            if (frame) DirectAnimationSink(*frame);
-        } else {
-            const auto frame = SceneExporter::Animation(
-                lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
-                updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
-                CutawaySimTile(), cutawayZoom, options);
-            if (const auto* json = std::get_if<Json>(&frame))
-                Write(Json::Object({{"type", "animation"}, {"frame", *json}}));
+    Drawing([&] {
+        if (streaming && world != nullptr && lot && registry && animationState.KeptState &&
+            animationState.Revision == revision &&
+            SceneExporter::CutawayMaskMatches(*world, animationState, revision, viewLevel, wallMode, cameraOrientation,
+                                              cutawayTile, &cutawayRooms, CutawaySimTile(), cutawayZoom,
+                                              wallpaperBuildToolActive)) {
+            exportedCutawaySimKey = CutawaySimKey();
+            SceneExporter::BuildOptions options;
+            options.ShowLoweredPortals = doorWindowBuildToolActive;
+            options.SubTickAlpha = speed > 0 ? lastSubTickAlpha : 0.0f;
+            options.RaiseHoveredWalls = wallpaperBuildToolActive;
+            options.IncludeVoxelMap = voxelMapEnabled;
+            if (DirectAnimationSink) {
+                const auto frame = SceneExporter::AnimationDirect(
+                    lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
+                    updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
+                    CutawaySimTile(), cutawayZoom, options);
+                if (frame) DirectAnimationSink(*frame);
+            } else {
+                const auto frame = SceneExporter::Animation(
+                    lot, *world, *registry, game, SceneDirectory(), house, revision, animationState, ++animationSequence,
+                    updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, &cutawayRooms,
+                    CutawaySimTile(), cutawayZoom, options);
+                if (const auto* json = std::get_if<Json>(&frame))
+                    Write(Json::Object({{"type", "animation"}, {"frame", *json}}));
+            }
+            return;
         }
-        return;
-    }
-    Export();
+        Export();
+    });
 }
 
 std::optional<std::pair<int, int>> SimulationServer::CutawaySimTile() {

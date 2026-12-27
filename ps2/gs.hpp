@@ -9,7 +9,7 @@ namespace ps2 {
 gsGlobal* InitScreen();
 // An arrow with its tip at a canvas pixel; between the frame's drawing and Present.
 void DrawCursor(float x, float y);
-// Gives back the memory the drawing keeps from frame to frame. Between frames.
+// Finishes what is queued without showing it, and gives back the memory the drawing keeps from frame to frame.
 void DropDrawBuffers();
 // Sends the frame, waits for the vertical blank and shows it. Other threads run while it waits.
 void Present();

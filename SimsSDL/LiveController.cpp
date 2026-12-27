@@ -1,4 +1,6 @@
 #include "SimsSDL/LiveController.hpp"
+
+#include "Base/Shortage.hpp"
 #include "Base/MemMark.hpp"
 #include "SimsSimulation/SimulationServer.hpp"
 #include "SimsEngine/World/LotRoofPlan.hpp"
@@ -288,7 +290,10 @@ void LiveController::SimulationEvent(const Base::Json& message) {
     if (revision < sceneRevision_) return;
     try {
         // A cutaway only changes walls, so the surroundings can stay.
-        renderer_.LoadScene(scene, message.Find("cutawayBase") != nullptr);
+        if (!Base::Redo([&] { renderer_.LoadScene(scene, message.Find("cutawayBase") != nullptr); })) {
+            renderer_.DropRebuildable();  // half loaded
+            return;
+        }
     } catch (const std::exception& error) {
         std::fprintf(stderr, "scene %lld: %s\n", revision, error.what());
         return;
@@ -317,12 +322,12 @@ void LiveController::UpdatePanel(const Base::Json& message) {
     panelState_.reset();
 }
 
-bool LiveController::DropRebuildable(bool caches) {
+bool LiveController::DropRebuildable() {
     auto* server = bridge_.Server();
-    if (!server || !SceneReady()) return false;
+    if (!server || sceneRevision_ == 0) return false;
     bridge_.TakeAnimation();
     renderer_.DropRebuildable();
-    server->DropRebuildable(caches);
+    server->DropRebuildable();
     return true;
 }
 
