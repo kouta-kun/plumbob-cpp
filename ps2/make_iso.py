@@ -347,7 +347,7 @@ def main():
         subprocess.run([strip, '-o', os.path.join(disc, 'SIMS_000.01'), elf], check=True)
         if os.path.exists(elf + '.ovl'):
             shutil.copy(elf + '.ovl', os.path.join(disc, 'OVL.BIN'))
-        for name in ('usbd', 'ps2mouse'):
+        for name in ('usbd', 'ps2mouse', 'ps2kbd'):
             shutil.copy(os.path.join(irx, name + '.irx'), os.path.join(disc, name.upper() + '.IRX'))
         subprocess.run(['xorriso', '-as', 'mkisofs', '-quiet', '-iso-level', '2', '--norock', '-sysid', 'PLAYSTATION',
                         '-V', 'SIMS', '-o', out, disc], check=True)

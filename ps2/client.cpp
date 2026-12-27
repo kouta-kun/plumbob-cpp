@@ -3,7 +3,8 @@
 //   sims_ps2 [<game> <workspace> [house]]        house 0 starts at the neighborhood map
 // Left stick: pointer. D-pad and right stick: scroll. Cross: left button. Circle: right button. Triangle: cancel.
 // Square: next Sim. L1/R1: zoom. L2/R2: turn the view. Start: pause. Select: walls up or down. R3: go to the Sim.
-// A USB mouse moves the same pointer; its buttons are Cross and Circle, and its wheel zooms.
+// A USB mouse moves the same pointer; its buttons are Cross and Circle, and its wheel zooms. A USB keyboard types
+// names, and its keys are the desktop's. The game is saved to a memory card (ps2/memcard.hpp).
 // Booted from the disc (ps2/make_iso.py) the game is read from its archives; otherwise from the two arguments.
 #include <delaythread.h>
 #include <kernel.h>
@@ -33,9 +34,13 @@
 #include "ps2/overlay.hpp"
 #include "SimsSDL/LotRenderer.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
+#include "SimsSimulation/SimulationServer.hpp"
 #include "ps2/gs.hpp"
+#include "ps2/keyboard.hpp"
+#include "ps2/memcard.hpp"
 #include "ps2/oom.hpp"
 #include "ps2/pool_malloc.hpp"
+#include "ps2/savestore.hpp"
 #include "ps2/vfs.hpp"
 
 extern "C" char _end[];  // the end of the program's code, data and bss
@@ -300,6 +305,23 @@ void MakeBusyArt(const std::string& game) {
                 to[3] = static_cast<std::uint8_t>(covered * 255 / 4);
             }
     ps2::SetBusyArt(panel.data(), Width, Height, spinner.data(), Side, Frames);
+    // The same box for writing the memory card.
+    const auto saving = font.Rasterize("Saving...", 0xC3, 0xCD, 0xCD);
+    Base::Bytes other = panel;
+    for (int y = 0; y < Height; y++)
+        for (int x = left; x < Width - edge; x++) {
+            const int from = (slice(y, Height) * frame.Width() + slice(x, Width)) * 4;
+            std::memcpy(&other[(y * Width + x) * 4], &frame.Rgba()[from], 3);
+        }
+    for (int y = 0; y < saving.Height; y++)
+        for (int x = 0; x < saving.Width; x++) {
+            const int row = (Height - saving.Height) / 2 + y;
+            if (left + x >= Width || row < 0 || row >= Height) continue;
+            const std::uint8_t* from = &saving.Rgba[(y * saving.Width + x) * 4];
+            std::uint8_t* to = &other[(row * Width + left + x) * 4];
+            for (int c = 0; c < 3; c++) to[c] = static_cast<std::uint8_t>((from[c] * from[3] + to[c] * (255 - from[3])) / 255);
+        }
+    ps2::SetSavingArt(other.data());
 }
 
 void Run(const SimsSDL::LiveOptions& options, bool disc) {
@@ -308,6 +330,10 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
     pad.Open();
     static Mouse mouse;
     mouse.Open(disc);
+    ps2::keyboard::Open(disc);
+    // The card's save goes into the file table before anything reads the game's data.
+    ps2::card::Open();
+    std::string cardMessage = ps2::card::Load();
     GPUContext gpu({}, true);
     std::unique_ptr<LotRenderer> lot;
     std::unique_ptr<LiveController> live;
@@ -431,12 +457,23 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         key(PAD_SELECT, SDLK_W);
         key(PAD_R3, SDLK_RETURN);
         if (wheel != 0) live->HandleKeyDown(wheel > 0 ? SDLK_EQUALS : SDLK_MINUS, false);
+        for (const auto& typed : ps2::keyboard::Read()) {
+            const bool text = typed.Text != 0 && live->AcceptsText();
+            live->HandleKeyDown(typed.Code, typed.Shift);
+            if (text && live->AcceptsText()) live->TextInput(std::string_view(&typed.Text, 1));
+        }
 
         lot->StepSmoothZoom(dt);
         const Uint64 beforeTick = SDL_GetTicks();
         live->Tick(canvas);
         if (live->Failed()) throw Base::InvalidOperationException(*live->Failed());
         tickTime += SDL_GetTicks() - beforeTick;
+        // What the game has written since the last frame goes to the card.
+        if (ready && ps2::card::Pending()) {
+            const auto problem = ps2::card::Flush(ps2::ShowSaving);
+            if (!problem.empty()) cardMessage = problem;
+        }
+        if (ready && !cardMessage.empty() && live->Notify("Memory card", cardMessage)) cardMessage.clear();
 
         // Until the first lot is up there is nothing to draw, and drawing would only hold up the thread loading it.
         if (!ready && !live->SceneReady()) {
@@ -520,6 +557,11 @@ int main(int argc, char** argv) {
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();
     ps2::oom::Init();
+    // A save keeps one copy of what it writes, and a failed one is undone in memory.
+    static const SimsSimulation::AtomicSaveCommitter::Transaction saves{ps2::store::Begin, ps2::store::Commit,
+                                                                        ps2::store::Rollback};
+    SimsSimulation::AtomicSaveCommitter::InPlace = &saves;
+    SimsSimulation::SimulationServer::SlotCopies = false;
     // Cheapest to get back first.
     ps2::oom::Add("disc cache", ps2::DropCacheBlocks);
     ps2::oom::Add("decoded animations", SimsEngine::Formats::PackedCurves::ReleaseDecoded);

@@ -21,8 +21,8 @@ for.
 PCSX2 settings: Emulation: enable 128 MB RAM, and Fast CDVD (much shorter load). Controllers, USB port 1: HID Mouse,
 with the pointer and both buttons bound. A DualShock in port 1 works too (see `client.cpp` for the buttons).
 
-Without the disc it runs from the host drive with `-gameargs "host:game host:work 5"`; for the mouse there, put
-`usbd.irx` and `ps2mouse.irx` from `$PS2SDK/iop/irx` next to them.
+Without the disc it runs from the host drive with `-gameargs "host:game host:work 5"`; for the mouse and the keyboard
+there, put `usbd.irx`, `ps2mouse.irx` and `ps2kbd.irx` from `$PS2SDK/iop/irx` next to them.
 
 State (2026-12-25, PCSX2): from the disc the lot, Sims and UI panel draw about 150 s after boot, at about 8 frames a
 second; 48 MB of `malloc` in use, RAM used up to 99 MB. Limits:
@@ -30,8 +30,21 @@ second; 48 MB of `malloc` in use, RAM used up to 99 MB. Limits:
 - No audio. No censor blocks, soft sprite edges or per-pixel sprite depth (depth is written only under Sims).
 - The disc has the base game, `ExpansionShared` without sound, and the profile: a disc over CD size would need a UDF
   file system, which `xorriso` does not write.
-- Saves and other writes under the disc's workspace stay in memory and are lost at power off.
+- The game is saved to a memory card (below); other writes under the disc's workspace stay in memory.
 - Animation frames take about 0.2 s each to build in house 5, so the game runs at 2 to 3 frames a second unpaused.
+
+## Saving and typing
+
+Whatever the game writes to its profile (houses, the neighbourhood, Sims' files) goes to a memory card, in slot 1 or
+2, as soon as it is written: the directory `BASIMS-00001PLUMBOB`, with an icon for the console's browser and the save, which holds
+only what differs from the disc's files, compressed (tens of kilobytes; `docs/OPTIMIZATIONS.md`). A new save is written
+under the other of the names `save.a` and `save.b` and read back before the old one is deleted. A save made with other disc data is not loaded; it is
+copied to `save.bak` if the game then writes its own. The desktop keeps its own format.
+
+A USB keyboard (US layout) types names and gives the desktop's keys. There is no on-screen keyboard.
+
+PCSX2: a memory card in slot 1 (a folder card shows the files), and USB port 2: HID Keyboard,
+with the controller's bindings moved off the keys to be typed.
 
 ## The simulation loop
 

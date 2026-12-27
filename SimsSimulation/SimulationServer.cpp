@@ -1097,8 +1097,10 @@ Json SimulationServer::SaveLotToSlot(const std::string& slot, bool isCanonical, 
     const auto savePath = SavePath(slot);
     const auto saveRuntimePath = SaveRuntimePath(slot);
     std::vector<AtomicSaveCommitter::StagedWrite> stagedWrites;
-    stagedWrites.push_back({savePath, savedBytes.Span()});
-    stagedWrites.push_back({saveRuntimePath, TextBytes(runtimeJson)});
+    if (SlotCopies) {
+        stagedWrites.push_back({savePath, savedBytes.Span()});
+        stagedWrites.push_back({saveRuntimePath, TextBytes(runtimeJson)});
+    }
     std::vector<std::string> stagedDeletes;
     std::optional<Base::HashSet<std::uint32_t>> removedUnhousedGuids;
 
@@ -1131,34 +1133,38 @@ Json SimulationServer::SaveLotToSlot(const std::string& slot, bool isCanonical, 
     Base::ReadOnlyMemory neighborhoodBytes;
     if (updatedNeighborhood) neighborhoodBytes = updatedNeighborhood->Bytes();
     if (neighborhood && neighborhoodPath) stagedWrites.push_back({*neighborhoodPath, neighborhoodBytes.Span()});
-    if (!isCanonical && updatedNeighborhood)
+    if (SlotCopies && !isCanonical && updatedNeighborhood)
         stagedWrites.push_back({SaveNeighborhoodPath(slot), neighborhoodBytes.Span()});
 
-    const auto storageSlot = Neighborhoods::StorageSlot(slot, Neighborhoods::Current());
     const auto envelopePath = SaveEnvelopePath(slot);
-    Base::CreateDirectory(Path::GetDirectoryName(envelopePath).value_or(""));
-    const auto backup = Base::FileExists(envelopePath)
-        ? SaveCompatibility::Backup(profile, storageSlot, envelopePath)
-        : std::nullopt;
-    SaveEnvelope envelope;
-    envelope.SchemaVersion = 2;
-    envelope.Engine = "native-simsengine-v0";
-    envelope.PackFingerprint = packFingerprint;
-    envelope.House = house;
-    envelope.Updates = updates;
-    envelope.State = Base::ToBase64(savedBytes.Span());
-    envelope.Packs.emplace();
-    for (const auto& pack : plugins->MigratedPacks()) envelope.Packs->push_back({pack.Id, pack.Version});
-    envelope.Plugins = plugins->Save();
-    envelope.Neighborhood = Neighborhoods::Current();
-    envelope.Runtime = runtimeMetadata;
-    envelope.Runtime->SuspendedHome = nullptr;
-    if (!isCanonical && updatedNeighborhood) envelope.NeighborhoodState = Base::ToBase64(neighborhoodBytes.Span());
-    if (savedSuspendedHome) envelope.SuspendedHome = *savedSuspendedHome;
-    envelope.RestrictedActivePersonKeys = runtimeMetadata.RestrictedActivePersonKeys;
-    envelope.CorePackFingerprint = corePackFingerprint;
-    const auto envelopeJson = envelope.ToJson().ToString();
-    stagedWrites.push_back({envelopePath, TextBytes(envelopeJson)});
+    std::optional<std::string> backup;
+    std::string envelopeJson;
+    if (SlotCopies) {
+        const auto storageSlot = Neighborhoods::StorageSlot(slot, Neighborhoods::Current());
+        Base::CreateDirectory(Path::GetDirectoryName(envelopePath).value_or(""));
+        backup = Base::FileExists(envelopePath)
+            ? SaveCompatibility::Backup(profile, storageSlot, envelopePath)
+            : std::nullopt;
+        SaveEnvelope envelope;
+        envelope.SchemaVersion = 2;
+        envelope.Engine = "native-simsengine-v0";
+        envelope.PackFingerprint = packFingerprint;
+        envelope.House = house;
+        envelope.Updates = updates;
+        envelope.State = Base::ToBase64(savedBytes.Span());
+        envelope.Packs.emplace();
+        for (const auto& pack : plugins->MigratedPacks()) envelope.Packs->push_back({pack.Id, pack.Version});
+        envelope.Plugins = plugins->Save();
+        envelope.Neighborhood = Neighborhoods::Current();
+        envelope.Runtime = runtimeMetadata;
+        envelope.Runtime->SuspendedHome = nullptr;
+        if (!isCanonical && updatedNeighborhood) envelope.NeighborhoodState = Base::ToBase64(neighborhoodBytes.Span());
+        if (savedSuspendedHome) envelope.SuspendedHome = *savedSuspendedHome;
+        envelope.RestrictedActivePersonKeys = runtimeMetadata.RestrictedActivePersonKeys;
+        envelope.CorePackFingerprint = corePackFingerprint;
+        envelopeJson = envelope.ToJson().ToString();
+        stagedWrites.push_back({envelopePath, TextBytes(envelopeJson)});
+    }
 
     AtomicSaveCommitter::Commit(profile, stagedWrites, stagedDeletes);
 

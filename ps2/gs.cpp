@@ -1069,6 +1069,23 @@ void SetBusyArt(const unsigned char* panel, int width, int height, const unsigne
     g_spinnerFrames = frames;
 }
 
+namespace {
+std::uint32_t g_savingPanel = 0;
+}
+
+void SetSavingArt(const unsigned char* panel) {
+    g_savingPanel = SimsSDL::GL1::CreateTexture(g_panelWidth, g_panelHeight, panel);
+}
+
+void ShowBusy();
+
+void ShowSaving() {
+    const std::uint32_t loading = g_busyPanel;
+    if (g_savingPanel) g_busyPanel = g_savingPanel;
+    ShowBusy();
+    g_busyPanel = loading;
+}
+
 // Drawn straight onto the picture being shown, which so stays as the last whole frame: swapping the buffers would
 // alternate between the last two.
 void ShowBusy() {

@@ -24,5 +24,8 @@ void ShowBusy();
 // The box's art, as straight-alpha RGBA: the panel, and a strip of square spinner frames drawn on its left. Without it
 // the box is plain block letters.
 void SetBusyArt(const unsigned char* panel, int width, int height, const unsigned char* spinner, int side, int frames);
+// A second panel, the size of the first, for ShowSaving: ShowBusy with it, while the memory card is written.
+void SetSavingArt(const unsigned char* panel);
+void ShowSaving();
 
 }  // namespace ps2

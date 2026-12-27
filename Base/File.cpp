@@ -197,7 +197,13 @@ namespace Base {
 void MoveFile(const std::string& from, const std::string& to, bool overwrite) {
     std::error_code error;
     if (!overwrite && std::filesystem::exists(to)) throw IOException("The file already exists: " + to);
+#ifdef _EE
+    // The disc's file system (ps2/vfs.cpp) and the IOP's file calls have no rename: the file is copied.
+    WriteAllBytes(to, ReadAllBytes(from));
+    std::filesystem::remove(from, error);
+#else
     std::filesystem::rename(from, to, error);
+#endif
     if (error) throw IOException("Could not move " + from + ": " + error.message());
 }
 

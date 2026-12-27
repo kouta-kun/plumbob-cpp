@@ -4,6 +4,9 @@
 // fileio.h refuses to be included in a program that has newlib, so the calls are declared by the names libcglue uses.
 #include "ps2/gs.hpp"
 #include "ps2/oom.hpp"
+#include "ps2/savestore.hpp"
+#include <reent.h>
+#include <dirent.h>
 #include <malloc.h>
 
 #include <algorithm>
@@ -62,7 +65,8 @@ struct Node {
     const char* Directory;  // the path of the directory it is in, "" at the top
     const char* Name;
     unsigned Offset, Size;
-    std::shared_ptr<Memory> Data;  // the contents, when Pak is -1; open handles share it
+    // The contents when Pak is -1; open handles share it. Null for a file the save store holds packed (ps2/savestore.hpp).
+    std::shared_ptr<Memory> Data;
     int Pak;
     bool IsDirectoryNode;
     bool Owned;  // made while running: the two strings are one malloc block, at Directory
@@ -80,6 +84,7 @@ struct Open {
     std::shared_ptr<Memory> Data;
     unsigned At = 0;
     std::vector<Listed> List;  // of an open directory
+    std::string Writes;        // the path, of a file the save keeps that is open for writing
 };
 
 std::recursive_mutex& Lock() {
@@ -208,6 +213,10 @@ int Compare(Path a, Path b) {
 
 bool Before(const Node& a, const Node& b) { return Compare(Path(a), Path(b)) < 0; }
 
+void Release(const Node& node) {
+    if (node.Owned) std::free(const_cast<char*>(node.Directory));
+}
+
 std::vector<Node>::iterator Position(const std::string& path) {
     return std::lower_bound(Nodes.begin(), Nodes.end(), path.c_str(),
                             [](const Node& node, const char* wanted) { return Compare(Path(node), Path(wanted)) < 0; });
@@ -246,7 +255,7 @@ Node* Add(const std::string& path, bool directory) {
 void Describe(const Node& node, Stat& out) {
     std::memset(&out, 0, sizeof out);
     out.mode = (node.IsDirectoryNode ? IsDirectory : IsFile) | AllAccess;
-    out.size = node.Pak >= 0 ? node.Size : node.Data ? node.Data->size() : 0;
+    out.size = node.Pak < 0 && node.Data ? node.Data->size() : node.Size;
 }
 
 // The disc's index, a line a file or empty directory, to the table: archive (-1 for a directory), offset, size, path.
@@ -335,8 +344,19 @@ int OpenFile(const char* path, int mode) {
         if (!node) return NoEntry;
     }
     if (node->IsDirectoryNode) return Invalid;
+    const bool kept = (mode & WriteOnly) && ps2::store::Tracked(name);
+    if (kept) ps2::store::BeforeChange(name);
     if (mode & WriteOnly) {
-        if (node->Pak >= 0) {
+        if (node->Pak < 0 && !node->Data) {  // packed
+            auto data = std::make_shared<Memory>();
+            if (!(mode & Truncate)) {
+                const auto whole = ps2::store::Unpack(name);
+                if (!whole) return BadFile;
+                *data = *whole;
+                node = Find(name);
+            }
+            node->Data = std::move(data);
+        } else if (node->Pak >= 0) {
             auto data = std::make_shared<Memory>();
             if (!(mode & Truncate)) {
                 data->resize(node->Size);
@@ -354,7 +374,12 @@ int OpenFile(const char* path, int mode) {
     open.Offset = node->Offset;
     open.Size = node->Size;
     open.Data = node->Data;
-    if (mode & Append && node->Data) open.At = node->Data->size();
+    if (open.Pak < 0 && !open.Data) {
+        open.Data = ps2::store::Unpack(name);
+        if (!open.Data) return BadFile;
+    }
+    if (mode & Append && open.Pak < 0) open.At = open.Data->size();
+    if (kept) open.Writes = name;
     Handles[NextHandle] = std::move(open);
     return NextHandle++;
 }
@@ -453,6 +478,74 @@ void RestoreCache() { HeapBlockLimit = BlockCount; }
 
 }  // namespace ps2
 
+namespace ps2::vfs {
+
+std::recursive_mutex& Lock() { return ::Lock(); }
+
+bool OnDiscFile(const std::string& path, DiscFile& out) {
+    const Node* node = Find(path);
+    if (!node || node->IsDirectoryNode || node->Pak < 0) return false;
+    out = {node->Pak, node->Offset, node->Size};
+    return true;
+}
+
+bool ReadDisc(const DiscFile& file, void* to) {
+    return file.Size == 0 || ReadPak(file.Pak, file.Offset, static_cast<char*>(to), file.Size);
+}
+
+std::vector<std::pair<std::string, unsigned>> DiscFilesBeside(const std::string& path) {
+    const std::string directory = Parent(path), prefix = directory.empty() ? directory : directory + "/";
+    std::vector<std::pair<std::string, unsigned>> files;
+    for (auto it = Position(prefix); it != Nodes.end(); ++it) {
+        if (Compare(Path(it->Directory), Path(directory.c_str())) != 0) break;
+        if (it->Pak >= 0) files.emplace_back(FullPath(*it), it->Size);
+    }
+    return files;
+}
+
+std::shared_ptr<std::vector<char>> Contents(const std::string& path) {
+    const Node* node = Find(path);
+    return node && node->Pak < 0 ? node->Data : nullptr;
+}
+
+// The node of a file, made with its directories if it is not there.
+static Node* Ensure(const std::string& path) {
+    if (Node* node = Find(path)) return node;
+    for (std::size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1))
+        if (const std::string directory = path.substr(0, slash); !Find(directory) && !Add(directory, true)) return nullptr;
+    return Add(path, false);
+}
+
+void SetPacked(const std::string& path, unsigned size) {
+    if (Node* node = Ensure(path)) {
+        node->Data.reset();
+        node->Pak = -1;
+        node->Size = size;
+    }
+}
+
+void SetDisc(const std::string& path, const DiscFile& file) {
+    if (Node* node = Ensure(path)) {
+        node->Data.reset();
+        node->Pak = file.Pak;
+        node->Offset = file.Offset;
+        node->Size = file.Size;
+    }
+}
+
+void Drop(const std::string& path) {
+    const auto found = Position(path);
+    if (found == Nodes.end() || Compare(Path(*found), Path(path.c_str())) != 0 || found->IsDirectoryNode) return;
+    Release(*found);
+    Nodes.erase(found);
+}
+
+bool Writing() {
+    return std::any_of(Handles.begin(), Handles.end(), [](const auto& open) { return !open.second.Writes.empty(); });
+}
+
+}  // namespace ps2::vfs
+
 extern "C" {
 
 int __wrap_fioOpen(const char* name, int mode) {
@@ -464,7 +557,14 @@ int __wrap_fioOpen(const char* name, int mode) {
 int __wrap_fioClose(int fd) {
     const std::lock_guard guard(Lock());
     if (fd < FirstHandle) return __real_fioClose(fd);
-    return Handles.erase(fd) ? 0 : BadFile;
+    const auto found = Handles.find(fd);
+    if (found == Handles.end()) return BadFile;
+    const std::string written = std::move(found->second.Writes);
+    Handles.erase(found);
+    if (!written.empty() && std::none_of(Handles.begin(), Handles.end(),
+                                         [&](const auto& other) { return other.second.Writes == written; }))
+        ps2::store::Written(written);
+    return 0;
 }
 
 int __wrap_fioRead(int fd, void* buffer, int size) {
@@ -530,10 +630,6 @@ static bool Below(const Node& node, const std::string& prefix) {
     return true;
 }
 
-static void Release(const Node& node) {
-    if (node.Owned) std::free(const_cast<char*>(node.Directory));
-}
-
 // A directory takes what is in it along. It has to: the toolchain's std::filesystem::remove_all asks for the files by
 // their bare names, which misses them, and then removes the directory.
 static int Erase(const char* name) {
@@ -545,9 +641,13 @@ static int Erase(const char* name) {
         const std::string prefix = path + "/";
         const auto first = Position(prefix);
         auto last = first;
-        while (last != Nodes.end() && Below(*last, prefix)) Release(*last++);
+        while (last != Nodes.end() && Below(*last, prefix)) {
+            if (!last->IsDirectoryNode && ps2::store::Tracked(FullPath(*last))) ps2::store::Removed(FullPath(*last));
+            Release(*last++);
+        }
         Nodes.erase(first, last);  // all after the directory itself, so `at` still names it
     }
+    if (!Nodes[at].IsDirectoryNode && ps2::store::Tracked(path)) ps2::store::Removed(path);
     Release(Nodes[at]);
     Nodes.erase(Nodes.begin() + at);
     return 0;
@@ -612,6 +712,15 @@ int __wrap_fioGetstat(const char* name, void* out) {
     if (!node) return NoEntry;
     Describe(*node, *static_cast<Stat*>(out));
     return 0;
+}
+
+// errno is one for all threads here, and libstdc++'s directory iterator takes any it finds after the last readdir for a
+// failed listing: another thread's failed call during a listing then stopped the game. A listing just ends.
+dirent* __real_readdir(DIR*);
+dirent* __wrap_readdir(DIR* directory) {
+    dirent* const entry = __real_readdir(directory);
+    if (!entry) _impure_ptr->_errno = 0;  // not `errno`, which the PS2SDK's headers here make another variable
+    return entry;
 }
 
 }  // extern "C"
