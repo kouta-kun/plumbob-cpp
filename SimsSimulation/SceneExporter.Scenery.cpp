@@ -166,9 +166,8 @@ SceneExporter::SceneryPrototypes SceneExporter::BuildSceneryPrototypes(
                                      ? "sprite-" + hex8(partGuid) + "-" + std::to_string(part.SpriteId) + "-" +
                                            std::to_string(part.Frame) + stageSuffix + "-a2.rgba"
                                      : baseName;
-        files.Set(name, bytes);
         const int idx = static_cast<int>(textures.size());
-        textures.push_back(Texture{name, width, height, "rgba"});
+        textures.push_back(StoreArt(files, name, width, height, "rgba", bytes));
         spriteTextures.Set(key, idx);
         return idx;
     };
@@ -186,9 +185,8 @@ SceneExporter::SceneryPrototypes SceneExporter::BuildSceneryPrototypes(
         const std::string stageSuffix = stageTag > 0 ? "-f" + std::to_string(stageTag) : "";
         const std::string depthName = "sprite-depth-" + hex8(partGuid) + "-" + std::to_string(part.SpriteId) + "-" +
                                       std::to_string(part.Frame) + stageSuffix + ".depth8";
-        files.Set(depthName, depthBytes);
         const int idx = static_cast<int>(textures.size());
-        textures.push_back(Texture{depthName, width, height, "depth8"});
+        textures.push_back(StoreArt(files, depthName, width, height, "depth8", depthBytes));
         spriteDepthTextures.Set(key, idx);
         return idx;
     };

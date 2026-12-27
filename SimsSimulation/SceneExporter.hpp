@@ -22,6 +22,7 @@
 
 #include "Base/Base64.hpp"
 #include "Base/Collections.hpp"
+#include "Base/HalfImage.hpp"
 #include "Base/Json.hpp"
 #include "SimsEngine/Content/ObjectRegistry.hpp"
 #include "SimsEngine/Formats/DrawGroup.hpp"
@@ -62,6 +63,11 @@ struct SceneExporter {
         int Width = 0;
         int Height = 0;
         std::string Encoding;
+        // Width and Height are the art's, for all geometry. With Half the stored pixels, and what a renderer is told,
+        // are half that each way (Base/HalfImage.hpp).
+        bool Half = false;
+        int StoredWidth() const { return Half ? Base::HalfImage::Half(Width) : Width; }
+        int StoredHeight() const { return Half ? Base::HalfImage::Half(Height) : Height; }
         Base::Json ToJson() const;
     };
     struct WallSide {
@@ -230,6 +236,7 @@ struct SceneExporter {
     static inline bool NearArt = true;
     static inline bool FarArt = true;  // the same for the far zoom, whose view then scales the medium art down
     static inline bool PaletteArt = false;  // object sprites kept as "pal8" (Base/PaletteImage.hpp), not "rgba"
+    static inline bool HalfArt = false;     // object, wall and floor art (and its depths) stored at half size
     static inline bool OverheadMaps = true;  // off where nothing draws with them (the PS2)
     static inline bool SurroundingPlants = true;  // the decorative wild plants drawn outside the lot
     static bool FrameHasPixels(int width, int height) { return width > 0 && height > 0; }
@@ -431,6 +438,8 @@ struct SceneExporter {
 #else
     static constexpr std::size_t DepthSpriteCacheBytes = 4 * 1024 * 1024;
 #endif
+    static constexpr std::size_t HalfArtSpriteBytes = 512 * 1024;  // of each decoded sprite cache, after a scene
+    static std::size_t DecodedBytes(const SimsEngine::Formats::DepthSprite& sprite);
     static inline ConcurrentCache<FileId, SimsEngine::Formats::Sprite> spriteCache;
     // (file, palette id, sprite key, frame)
     static inline ConcurrentCache<std::tuple<const SimsEngine::Formats::IffFile*, int, int, int>, std::vector<std::uint8_t>>
@@ -464,6 +473,7 @@ struct SceneExporter {
     static std::shared_ptr<const SimsEngine::Formats::Sprite> CachedSprite(const SimsEngine::Formats::IffFile& file,
                                                                            const SimsEngine::Formats::IffChunk& chunk);
     static void TrimTransientCaches();
+    static void ReleaseFullSizeArt();  // for HalfArt, after a scene
     static ByteArray ResolveLoweredJunctionDepthBytes(const SimsEngine::Formats::IffFile& wallArtwork, int zoom, int frame,
                                                       bool loweredSheet, const SimsEngine::Formats::IndexedFrame& artFrame,
                                                       const SimsEngine::Formats::IndexedFrame& maskFrame);
@@ -502,6 +512,13 @@ struct SceneExporter {
                                        const SimsEngine::Formats::DepthFrame& frame);
     static ByteArray ReadGeneratedOrStoredTextureBytes(const FileMap& files, const std::string& directory,
                                                        const std::string& fileName);
+    // Stores a picture of the art (RGBA, or depth8), halved under HalfArt, and gives its record. `palettize` keeps
+    // RGBA as "pal8" where it can.
+    static Texture StoreArt(FileMap& files, const std::string& name, int width, int height, const std::string& encoding,
+                            ByteArray bytes, bool palettize = false);
+    // Stored pixels at Width x Height again, for pictures made out of other pictures.
+    static ByteArray FullArt(const Texture& texture, ByteArray stored);
+    static bool TryGetFullArt(const FileMap& files, const Texture& texture, ByteArray& bytes);
     using SplitKey = std::tuple<int, int>;
     using SplitTextures = Base::Dictionary<SplitKey, int, TupleHash>;
     static int SplitVerticalWallTexture(int leftTexture, int rightTexture, std::vector<Texture>& textures, FileMap& files,

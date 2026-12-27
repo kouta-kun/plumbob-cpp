@@ -1,6 +1,7 @@
 #include "SimsSDL/UI/UITexture.hpp"
 
 #include "Base/PaletteImage.hpp"
+#include "Base/Zlib.hpp"
 
 #include <cstring>
 #include <utility>
@@ -21,14 +22,16 @@ void UITexture::Pack() {
     if (count < 1024 || count * 4 != pixels_.size() || count != static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_)) return;  // not worth the trouble
     auto packed = Base::PaletteImage::Pack(pixels_.data(), count);
     if (!packed) return;  // too many colours: stays as it is
-    packed_ = std::move(*packed);
+    packed_ = Base::ZlibCompress(*packed, 1);  // the fastest: flat art and text shrink well at any level
+    packed_.shrink_to_fit();
     Base::Bytes().swap(pixels_);
 }
 
 void UITexture::Unpack() const {
     if (packed_.empty()) return;
-    pixels_ = *Base::PaletteImage::Unpack(packed_.data(), packed_.size(),
-                                          static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_));
+    const std::size_t count = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_);
+    const Base::Bytes indexed = Base::ZlibDecompress(packed_, 2 + 256 * 4 + count);  // at most, with 256 colours
+    pixels_ = *Base::PaletteImage::Unpack(indexed.data(), indexed.size(), count);
     Base::Bytes().swap(packed_);
 }
 

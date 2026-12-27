@@ -8,17 +8,19 @@ namespace SimsSimulation {
 
 using namespace SimsEngine::Formats;
 
+std::size_t SceneExporter::DecodedBytes(const DepthSprite& sprite) {
+    std::size_t bytes = 0;
+    for (const auto& frame : sprite.Frames()) bytes += frame.Indices.size() + frame.Depth.size() + frame.Alpha.size();
+    return bytes;
+}
+
 std::shared_ptr<const DrawGroup> SceneExporter::CachedGroup(const IffFile& file, const IffChunk& chunk) {
     groupCache.TrimIfNeeded(4096);
     return groupCache.GetOrAdd({&file, chunk.Id}, [&] { return DrawGroup::Read(file, chunk); });
 }
 std::shared_ptr<const DepthSprite> SceneExporter::CachedDepthSprite(const IffFile& file, const IffChunk& chunk) {
     // Decoded sprites are three bytes a pixel, every frame of them; a lot's worth is about 17 MB.
-    depthSpriteCache.TrimToBytes(DepthSpriteCacheBytes, [](const DepthSprite& sprite) {
-        std::size_t bytes = 0;
-        for (const auto& frame : sprite.Frames()) bytes += frame.Indices.size() + frame.Depth.size() + frame.Alpha.size();
-        return bytes;
-    });
+    depthSpriteCache.TrimToBytes(DepthSpriteCacheBytes, DecodedBytes);
     return depthSpriteCache.GetOrAdd({&file, chunk.Id}, [&] { return DepthSprite::Read(file, chunk); });
 }
 std::shared_ptr<const SceneExporter::SpriteShape> SceneExporter::CachedSpriteShape(const IffFile& file, const IffChunk& chunk) {
@@ -39,6 +41,22 @@ std::shared_ptr<const SceneExporter::SpriteShape> SceneExporter::CachedSpriteSha
 std::shared_ptr<const Sprite> SceneExporter::CachedSprite(const IffFile& file, const IffChunk& chunk) {
     spriteCache.TrimIfNeeded(4096);
     return spriteCache.GetOrAdd({&file, chunk.Id}, [&] { return Sprite::Read(file, chunk); });
+}
+
+void SceneExporter::ReleaseFullSizeArt() {
+    // Every picture a scene needs is in its files by now, halved; these would only save making it again.
+    partDepthBytesCache.TrimIfNeeded(0);
+    wallRgbaBytesCache.TrimIfNeeded(0);
+    floorShadowBytesCache.TrimIfNeeded(0);
+    archDepthBytesCache.TrimIfNeeded(0);
+    loweredJunctionDepthBytesCache.TrimIfNeeded(0);
+    // Decoded sprites are kept a little for animations, which ask for frame after frame of the same ones.
+    depthSpriteCache.TrimToBytes(HalfArtSpriteBytes, DecodedBytes);
+    spriteCache.TrimToBytes(HalfArtSpriteBytes, [](const Sprite& sprite) {
+        std::size_t bytes = 0;
+        for (const auto& frame : sprite.Frames()) bytes += frame.Indices.size() + frame.Opaque.size();
+        return bytes;
+    });
 }
 
 void SceneExporter::TrimTransientCaches() {
@@ -126,9 +144,8 @@ int SceneExporter::ResolveArchitectureDepthTexture(int configuration, int width,
     });
     const std::string name =
         "wall-depth-" + std::to_string(configuration) + "-" + std::to_string(width) + "x" + std::to_string(height) + ".depth8";
-    files.Set(name, depths);
     const int result = static_cast<int>(textures.size());
-    textures.push_back(Texture{name, width, height, "depth8"});
+    textures.push_back(StoreArt(files, name, width, height, "depth8", depths));
     wallDepthTextures.Set(key, result);
     return result;
 }

@@ -525,9 +525,8 @@ void SceneExporter::EmitThumbnailAmbientOcclusion(const IffFile& lot, Simulation
                     auto dst = ApplyWallSpriteAo(*srcBytes, srcMeta.Width, srcMeta.Height, leftConcave, rightConcave);
                     const std::string shadedName = "thumb-wall-ao-" + std::to_string(sp.Texture) + "-" + (leftConcave ? "1" : "0") +
                                                    (rightConcave ? "1" : "0") + ".rgba";
-                    files.Set(shadedName, std::make_shared<const std::vector<std::uint8_t>>(std::move(dst)));
                     shadedTex = static_cast<int>(textures.size());
-                    textures.push_back(Texture{shadedName, srcMeta.Width, srcMeta.Height, "rgba"});
+                    textures.push_back(StoreArt(files, shadedName, srcMeta.Width, srcMeta.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(dst))));
                 } else {
                     shadedTex = sp.Texture;
                 }
@@ -546,9 +545,8 @@ void SceneExporter::EmitThumbnailAmbientOcclusion(const IffFile& lot, Simulation
                 if (srcMeta.Encoding == "rgba" && static_cast<int>(srcBytes->size()) == srcMeta.Width * srcMeta.Height * 4) {
                     auto dst = ApplyPropRootAo(*srcBytes, srcMeta.Width, srcMeta.Height);
                     const std::string shadedName = "thumb-prop-ao-" + std::to_string(sp.Texture) + ".rgba";
-                    files.Set(shadedName, std::make_shared<const std::vector<std::uint8_t>>(std::move(dst)));
                     shadedPropTex = static_cast<int>(textures.size());
-                    textures.push_back(Texture{shadedName, srcMeta.Width, srcMeta.Height, "rgba"});
+                    textures.push_back(StoreArt(files, shadedName, srcMeta.Width, srcMeta.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(dst))));
                 } else {
                     shadedPropTex = sp.Texture;
                 }

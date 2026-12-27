@@ -6,10 +6,10 @@
 
 namespace Base {
 
-Bytes ZlibCompress(ByteSpan data) {
+Bytes ZlibCompress(ByteSpan data, int level) {
     uLongf size = compressBound(static_cast<uLong>(data.size()));
     Bytes out(size);
-    if (compress2(out.data(), &size, data.data(), static_cast<uLong>(data.size()), 6) != Z_OK)
+    if (compress2(out.data(), &size, data.data(), static_cast<uLong>(data.size()), level) != Z_OK)
         throw InvalidOperationException("zlib could not compress the data");
     out.resize(size);
     return out;

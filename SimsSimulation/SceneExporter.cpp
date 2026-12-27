@@ -40,7 +40,7 @@ Json SceneExporter::Vertex::ToJson() const {
     return Json::Object({{"x", X}, {"y", Y}, {"z", Z}, {"u", U}, {"v", V}, {"nx", Nx}, {"ny", Ny}, {"nz", Nz}});
 }
 Json SceneExporter::Texture::ToJson() const {
-    return Json::Object({{"file", File}, {"width", Width}, {"height", Height}, {"encoding", Encoding}});
+    return Json::Object({{"file", File}, {"width", StoredWidth()}, {"height", StoredHeight()}, {"encoding", Encoding}});
 }
 Json SceneExporter::WallSide::ToJson() const {
     return Json::Object({{"x", X}, {"y", Y}, {"level", Level}, {"direction", Direction}, {"cut", Cut},

@@ -9,10 +9,20 @@ export OUT=ps2/build
 export CXX="$(command -v ccache || true) $PS2DEV/ee/bin/mips64r5900el-ps2-elf-g++"
 mkdir -p "$OUT/obj"
 # newlib makes int32_t a long, which the engine (int and int32_t are one type to it) does not expect.
-export CXXFLAGS="-std=gnu++20 -O2 -G0 -ffunction-sections -fdata-sections -fwrapv -ffp-contract=off -D_EE -DSIMS_ENGLISH_ONLY \
+export CXXFLAGS="-std=gnu++20 -Os -G0 -ffunction-sections -fdata-sections -fwrapv -ffp-contract=off -D_EE -DSIMS_ENGLISH_ONLY \
  -Wno-builtin-macro-redefined -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ -D__UINT32_TYPE__=unsigned \
  -I. -Ips2/shim -I$PS2SDK/ee/include -I$PS2SDK/common/include -I$PS2SDK/ports/include -I$PS2DEV/gsKit/include \
  -include ps2/compat.hpp"
+# Built for size but for these, where the time goes (drawing, posing, picking, route search; in loading, sprite
+# decoding, the archive and character indexes and UI pictures): docs/OPTIMIZATIONS.md has the measurements.
+export FAST=" ps2/gs.cpp
+    SimsSDL/LotRenderer.cpp SimsSDL/LotRenderer.LotPass.cpp SimsSDL/LotRenderer.GeometryAndGrid.cpp
+    SimsSDL/Core/ScenePicking.cpp SimsSDL/Client/SimulationBridge.cpp
+    SimsSimulation/AvatarSceneGeometry.Build.cpp SimsEngine/Character/Pose.cpp
+    SimsEngine/Simulation/RouteExecutor.GoalsAndPathfinding.cpp SimsEngine/Formats/Sprite.cpp
+    SimsEngine/Formats/FarArchive.cpp SimsEngine/Content/CharacterSearchPath.cpp SimsSDL/UI/UITexture.cpp "
+FAST=$(echo $FAST)
+FAST=" $FAST "
 common() {
     ls Base/*.cpp
     find SimsEngine SimsSimulation -name '*.cpp' ! -name Program.cpp
@@ -60,7 +70,8 @@ echo "$sources" |
         # Rebuild when this script or anything the object was built from (-MMD, system headers aside) is newer.
         if [ -f "${o%.o}.d" ] && [ -f "$o" ] &&
             [ -z "$(find ps2/build.sh $(sed "s/^[^ ]*://; s/\\\\$//" "${o%.o}.d") -newer "$o" 2>&1)" ]; then exit 0; fi
-        $CXX $CXXFLAGS -MMD -c "$0" -o "$o"'
+        case "$FAST" in *" $0 "*) speed=-O2 ;; *) speed= ;; esac
+        $CXX $CXXFLAGS $speed -MMD -c "$0" -o "$o"'
 if [ "$1" != load ]; then  # the VU1 program
     "$PS2DEV/dvp/bin/dvp-as" ps2/vu1_avatar.vsm -o "$OUT/obj/vu1_avatar.o"
     objects="$objects $OUT/obj/vu1_avatar.o"

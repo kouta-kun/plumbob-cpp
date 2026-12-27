@@ -39,8 +39,8 @@ public:
     void Replace(UIRegion region, int mipmapLevel, Base::ByteSpan bytes, int bytesPerRow);
 
 private:
-    // A picture of up to 256 colours waits for its upload as palette indices, a quarter of the size: much of the
-    // interface is loaded long before it is drawn, if it ever is.
+    // A picture of up to 256 colours waits for its upload as compressed palette indices, a small part of the size:
+    // much of the interface is loaded long before it is drawn, if it ever is.
     void Pack();
     void Unpack() const;
 

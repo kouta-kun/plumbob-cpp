@@ -205,7 +205,22 @@ enum Register : std::uint64_t {
 };
 constexpr std::size_t MaxPending = 2000;
 std::uint64_t g_pending[MaxPending * 2];
-std::size_t g_count = 0, g_queued = 0;
+std::size_t g_count = 0;
+
+// gsKit's queue (one buffer being filled, one being drawn) and its persistent one, which stays all but empty here.
+// Neither checks its own size.
+constexpr std::size_t QueueSize = 256 * 1024, PersistentSize = 4 * 1024;
+// Past this the queue is drawn. The margin has to hold the largest thing added between two checks (MaxPending
+// registers, 32 KB; a texture's upload packets are under 1 KB) and what gsKit_queue_exec appends.
+constexpr std::size_t QueueLimit = QueueSize - 64 * 1024;
+
+// Read off the queue itself, so that what gsKit adds (texture uploads) counts as well.
+void DrainIfFull() {
+    const GSQUEUE* q = g_gs->CurQueue;
+    if (static_cast<const char*>(q->pool_cur) - static_cast<const char*>(q->pool[q->dbuf]) >
+        static_cast<std::ptrdiff_t>(QueueLimit))
+        gsKit_queue_exec(g_gs);
+}
 
 void Send() {
     if (!g_count) return;
@@ -213,13 +228,8 @@ void Send() {
     *out++ = GIF_TAG_AD(g_count);
     *out++ = GIF_AD;
     std::memcpy(out, g_pending, g_count * 16);
-    g_queued += g_count * 16 + 32;
     g_count = 0;
-    // The queue does not check its own size.
-    if (g_queued > 768 * 1024) {
-        gsKit_queue_exec(g_gs);
-        g_queued = 0;
-    }
+    DrainIfFull();
 }
 
 void Write(Register reg, std::uint64_t value) {
@@ -292,7 +302,6 @@ void Select(Texture& t, bool linear, bool repeat, float& su, float& sv) {
         Send();
         gsKit_queue_exec(g_gs);
         dmaKit_wait_fast();
-        g_queued = 0;
         gsKit_TexManager_free(g_gs, &t.Gs);
         g_textureBytes -= Bytes(t);
         Store(t, indices, width, height, t.Narrow ? 16 : 256);
@@ -301,6 +310,7 @@ void Select(Texture& t, bool linear, bool repeat, float& su, float& sv) {
     Send();  // the upload goes into the queue after what is waiting here
     t.Gs.Filter = linear ? GS_FILTER_LINEAR : GS_FILTER_NEAREST;
     gsKit_TexManager_bind(g_gs, &t.Gs);
+    DrainIfFull();
     const unsigned tw = std::bit_width(static_cast<unsigned>(t.Width - 1)),
                    th = std::bit_width(static_cast<unsigned>(t.Height - 1));
     su = static_cast<float>(t.Width) / static_cast<float>(1u << tw);
@@ -447,12 +457,8 @@ void SendRuns() {
     *out++ = GIF_TAG(g_runCount, 1, 0, 0, 1, 2);
     *out++ = RegXyz | (RegXyz << 4);
     std::memcpy(out, g_runs, g_runCount * 16);
-    g_queued += g_runCount * 16 + 32;
     g_runCount = 0;
-    if (g_queued > 768 * 1024) {
-        gsKit_queue_exec(g_gs);
-        g_queued = 0;
-    }
+    DrainIfFull();
 }
 
 // The pixels [x0, x1) of row y at one Z.
@@ -590,7 +596,6 @@ void FlushDeferred() {
             Send();
             gsKit_queue_exec(g_gs);
             dmaKit_wait_fast();
-            g_queued = 0;
             item.Vu.TextureScale[0] = su;
             item.Vu.TextureScale[1] = sv;
             ps2::vu1::Submit(item.Vu);
@@ -992,7 +997,7 @@ GSGLOBAL* InitScreen() {
     dmaKit_chan_init(DMA_CHANNEL_GIF);
     dmaKit_chan_init(DMA_CHANNEL_VIF1);
     ps2::vu1::Init();
-    g_gs = gsKit_init_global_custom(1024 * 1024, 64 * 1024);
+    g_gs = gsKit_init_global_custom(QueueSize, PersistentSize);
     g_gs->Mode = GS_MODE_NTSC;
     g_gs->Interlace = GS_INTERLACED;
     g_gs->Field = GS_FIELD;
@@ -1035,7 +1040,6 @@ void Present() {
     using namespace SimsSDL::GL1;
     Send();
     gsKit_queue_exec(g_gs);
-    g_queued = 0;
     // gsKit_sync_flip polls for the blank, which would starve the threads below this one; sleep until it instead.
     // Every signal a slow frame missed is taken first (the kernel counts past max_count), or the wait would return at
     // once and this thread would never let go of the processor.
@@ -1141,7 +1145,6 @@ void ShowBusy() {
     Send();
     gsKit_queue_exec(g_gs);  // gsKit_setactive takes effect at once, so this has to be drawn before switching back
     dmaKit_wait_fast();
-    g_queued = 0;
     g_gs->ActiveBuffer ^= 1;
     gsKit_setactive(g_gs);
     g_busyShown = SDL_GetTicks();

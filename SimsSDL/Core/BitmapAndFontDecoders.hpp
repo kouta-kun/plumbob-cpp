@@ -2,6 +2,7 @@
 
 // BitmapAndFontDecoders.cs. SimsBitmapFont has only the bitmap path: sharp (TrueType) text is not ported.
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -58,6 +59,7 @@ public:
 
     struct Glyph {
         int Width = 0, Height = 0, X = 0, Y = 0, OffsetX = 0, OffsetY = 0, Advance = 0;
+        bool operator==(const Glyph&) const = default;
     };
 
     // The colour is in every pixel a glyph rectangle covers; alpha is the coverage. Not premultiplied.
@@ -82,8 +84,8 @@ public:
     int Width() const { return width_; }
     int Height() const { return height_; }
     // The atlas, one byte of coverage per pixel.
-    const Base::Bytes& Coverage() const { return coverage_; }
-    const std::unordered_map<std::uint16_t, Glyph>& Glyphs() const { return glyphs_; }
+    const Base::Bytes& Coverage() const { return atlas_->Coverage; }
+    const std::unordered_map<std::uint16_t, Glyph>& Glyphs() const { return atlas_->Glyphs; }
     int LineHeight() const { return lineHeight_; }
     int SpaceAdvance() const { return spaceAdvance_; }
     float CapInkSpanPx() const { return capInkSpanPx_; }
@@ -108,13 +110,20 @@ public:
     }
 
 private:
+    // The pictures of the glyphs. Several screens load the same font: fonts that are alike share one.
+    struct Atlas {
+        Base::Bytes Coverage;
+        std::unordered_map<std::uint16_t, Glyph> Glyphs;
+        bool operator==(const Atlas&) const = default;
+    };
+    static std::shared_ptr<const Atlas> Shared(Atlas&& atlas);
+
     const Glyph* TryResolveGlyph(std::uint16_t character, std::uint16_t& resolvedCode) const;
     Raster RasterizeBitmap1x(std::string_view text, Color color, int margin) const;
 
     int width_ = 0;
     int height_ = 0;
-    Base::Bytes coverage_;
-    std::unordered_map<std::uint16_t, Glyph> glyphs_;
+    std::shared_ptr<const Atlas> atlas_;
     int lineHeight_ = 0;
     int spaceAdvance_ = 0;
     float capInkSpanPx_ = 0;

@@ -90,9 +90,8 @@ bool SceneExporter::AppendDgrpGhostSprites(const Content::ObjectEntry& entry, st
         const std::string name = doubleAlpha && files.ContainsKey(baseName)
                                      ? "sprite-" + guidHex + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + "-a2.rgba"
                                      : baseName;
-        files.Set(name, bytes);
         tex = static_cast<int>(textures.size());
-        textures.push_back(Texture{name, width, height, "rgba"});
+        textures.push_back(StoreArt(files, name, width, height, "rgba", bytes));
         spriteTextures.Set(key, tex);
         return tex;
     };
@@ -105,9 +104,8 @@ bool SceneExporter::AppendDgrpGhostSprites(const Content::ObjectEntry& entry, st
         const ByteArray depthBytes = GetPartDepthBytes(*entry.File, part, *frame);
         const std::string depthName =
             "sprite-depth-" + guidHex + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + ".depth8";
-        files.Set(depthName, depthBytes);
         depthIndex = static_cast<int>(textures.size());
-        textures.push_back(Texture{depthName, width, height, "depth8"});
+        textures.push_back(StoreArt(files, depthName, width, height, "depth8", depthBytes));
         spriteDepthTextures.Set(key, depthIndex);
         return depthIndex;
     };

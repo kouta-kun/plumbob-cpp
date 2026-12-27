@@ -92,7 +92,7 @@ SceneAnimation ToAnimation(const Exported::DirectAnimationFrame& frame) {
     animation.TextureStart = frame.TextureStart;
     if (frame.Lighting) animation.Lighting = ToLighting(*frame.Lighting);
     for (const auto& t : frame.Textures) {
-        LotScene::Texture texture{t.File, t.Width, t.Height, std::nullopt};
+        LotScene::Texture texture{t.File, t.StoredWidth(), t.StoredHeight(), std::nullopt};
         if (!t.Encoding.empty()) texture.Encoding = t.Encoding;
         animation.Textures.push_back(std::move(texture));
     }

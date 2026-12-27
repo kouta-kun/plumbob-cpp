@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Base/HalfImage.hpp"
+#include "Base/PaletteImage.hpp"
 #include "Base/BinaryPrimitives.hpp"
 #include "Base/Exceptions.hpp"
 #include "Base/File.hpp"
@@ -315,6 +317,37 @@ SceneExporter::ByteArray SceneExporter::GetPartDepthBytes(const IffFile& file, c
     });
 }
 
+SceneExporter::Texture SceneExporter::StoreArt(FileMap& files, const std::string& name, int width, int height,
+                                               const std::string& encoding, ByteArray bytes, bool palettize) {
+    Texture texture{name, width, height, encoding};
+    // Films a few pixels across have nothing to give.
+    if (HalfArt && width >= 8 && height >= 8) {
+        texture.Half = true;
+        bytes = std::make_shared<const std::vector<std::uint8_t>>(
+            Base::HalfImage::Halve(bytes->data(), width, height, encoding == "depth8" ? 1 : 4));
+    }
+    if (palettize) {
+        if (auto packed = Base::PaletteImage::Pack(bytes->data(), bytes->size() / 4)) {
+            bytes = std::make_shared<const std::vector<std::uint8_t>>(packed->begin(), packed->end());
+            texture.Encoding = "pal8";
+        }
+    }
+    files.Set(name, std::move(bytes));
+    return texture;
+}
+
+SceneExporter::ByteArray SceneExporter::FullArt(const Texture& texture, ByteArray stored) {
+    if (!texture.Half) return stored;
+    return std::make_shared<const std::vector<std::uint8_t>>(
+        Base::HalfImage::Double(stored->data(), texture.Width, texture.Height, texture.Encoding == "depth8" ? 1 : 4));
+}
+
+bool SceneExporter::TryGetFullArt(const FileMap& files, const Texture& texture, ByteArray& bytes) {
+    if (!files.TryGetValue(texture.File, bytes)) return false;
+    bytes = FullArt(texture, std::move(bytes));
+    return true;
+}
+
 SceneExporter::ByteArray SceneExporter::ReadGeneratedOrStoredTextureBytes(const FileMap& files, const std::string& directory,
                                                                           const std::string& fileName) {
     ByteArray bytes;
@@ -341,8 +374,8 @@ int SceneExporter::SplitVerticalWallTexture(int leftTexture, int rightTexture, s
     const int width = left.Width;
     const int height = left.Height;
     const int half = width / 2;
-    const auto leftBytes = ReadGeneratedOrStoredTextureBytes(files, directory, left.File);
-    const auto rightBytes = ReadGeneratedOrStoredTextureBytes(files, directory, right.File);
+    const auto leftBytes = FullArt(left, ReadGeneratedOrStoredTextureBytes(files, directory, left.File));
+    const auto rightBytes = FullArt(right, ReadGeneratedOrStoredTextureBytes(files, directory, right.File));
     std::vector<std::uint8_t> combined(static_cast<std::size_t>(width) * height * 4);
     const std::size_t leftRowBytes = static_cast<std::size_t>(half) * 4;
     const std::size_t rightRowBytes = static_cast<std::size_t>(width - half) * 4;
@@ -354,9 +387,8 @@ int SceneExporter::SplitVerticalWallTexture(int leftTexture, int rightTexture, s
     }
     const std::string name = "wall-split-" + Base::Path::GetFileNameWithoutExtension(left.File) + "-" +
                              Base::Path::GetFileNameWithoutExtension(right.File) + ".rgba";
-    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(combined)));
     const int result = static_cast<int>(textures.size());
-    textures.push_back(Texture{name, width, height, "rgba"});
+    textures.push_back(StoreArt(files, name, width, height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(combined))));
     splitTextures.Set(key, result);
     return result;
 }
@@ -521,9 +553,8 @@ int SceneExporter::ResolveWallTexture(const IffFile* wallArtwork, const std::str
     const std::string sealSuffix = effectiveSealTop ? "-s" : "";
     const std::string name = "wall-" + std::to_string(pattern) + "-" + styleName + "-" + std::to_string(frame) + "-" +
                              (down ? "down" : "up") + "-" + std::to_string(zoom) + sealSuffix + ".rgba";
-    files.Set(name, ByteArray(rendered, &rendered->Bytes));
     const int result = static_cast<int>(textures.size());
-    textures.push_back(Texture{name, rendered->Width, rendered->Height, "rgba"});
+    textures.push_back(StoreArt(files, name, rendered->Width, rendered->Height, "rgba", ByteArray(rendered, &rendered->Bytes)));
     wallTextures.Set(key, result);
     return result;
 }

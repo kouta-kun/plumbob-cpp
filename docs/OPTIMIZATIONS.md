@@ -65,6 +65,7 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 
 | Cut | Measured | Upstream |
 |---|---|---|
+| Object, wall and floor art and its depths stored at half width and height (`SceneExporter::HalfArt`, `Base/HalfImage.hpp`), drawn scaled up; interface, fonts, speech icons and Sims stay full size. Halved as each picture is made; full-size pictures, wall and depth caches dropped after each scene, decoded sprite caches held to 512 KB each | in use 29.3 to 24.4 MB at scene ready and 31.6 to 26.5 MB after play began, highest address used 45.8 to 41.4 MB; textures 1.1 to 0.8 MB and depth maps 0.3 to 0.1 MB of that (the rest, from the caches and scene files, not split). Picture softer, thin railings coarser; placement and Sim depth order as before (PCSX2) | no |
 | Near-zoom art not exported; the medium art is scaled up | part of 117 to 45 MB | no |
 | Far-zoom art not exported; the medium art is scaled down | 45.1 to 43.7 MB with the next | no |
 | Decorative plants around the lot | see above | no |
@@ -83,6 +84,8 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 
 | What | Effect (PCSX2, house 5 loaded) | Upstream? |
 |---|---|---|
+| PS2 built with `-Os`, keeping `-O2` for the 13 files in `ps2/build.sh`'s `FAST` list | program 11.07 to 7.52 MB (plain `-Os` 7.30); frame rate playing and draw time paused as at `-O2`, lot load 40.1 to 42.1 s. Plain `-Os`: about 30% fewer frames, load 43.9 s | no |
+| gsKit queue 2 x 256 KB, not 2 x 1 MB, and its unused persistent queue 4 KB, not 64; drawn at 192 KB read off the queue itself (texture uploads count) | 1.55 MB (1.3 MB by scene ready); one more queue drawn a frame, no difference in frame time or picture | no |
 | Interface pictures of up to 256 colours held as palette indices until their one upload (lossless) | about 2.7 MB | maybe: helps any client that loads the panels early |
 | Sim mesh binding tables in 2-byte numbers, face list not stored twice | small (under 0.3 MB; the tables were never large) | no |
 | Vertex buffers keep only what the PS2 draws with: ground 48 to 12 bytes a vertex, meshes 48 to 32 (VU1 reads the new layout) | vertex buffers 4.0 to 1.5 MB, picture unchanged | no: the PC shaders read the rest |
@@ -91,8 +94,16 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 | Only the scene last read is kept, not the one before (PS2) | not seen at load; a scene a change | no |
 | Scene builder's ground colours in bytes, not integers | measured with the above | no |
 | Object sprites kept as indices and a palette (lossless), and their RGBA not cached (PS2) | about 0.4 MB; data in use 31.8 to 31.4 MB, picture unchanged | maybe: any client that uploads palettized textures |
+| Disc file table (`ps2/vfs.cpp`) as one sorted array with shared directory names, not a `std::map` of shared nodes | about 1.1 MB (23,700 allocations to 2) | no |
+| Interface pictures waiting to be drawn are also deflated (level 1), on top of the palette indices | 0.86 MB (1.08 to 0.22 MB); the deflate code adds about 50 KB to the program | maybe: with the row on palette indices |
+| Fonts alike share one glyph atlas (several screens load the same files) | about 0.45 MB (19 atlases to 7) | yes: the C# decodes a font per screen if it does the same |
+| A pthread mutex is its 32-bit handle (`ps2/mutex.cpp`), not a heap block | 17,300 allocations, about 0.4 MB | no |
 
 The first two: allocated memory 39.9 to 36.9 MB.
+The last four: data in use 31.4 to 28.3 MB, at scene ready 29.1 to 26.2 MB, RAM used up to 45.6 to 42.5 MB (program 11.56 to 11.62 MB), paused picture unchanged.
+
+| What | Effect (PCSX2) | Upstream? |
+|---|---|---|
 | Cache of decoded object art 1 MB, not 4 (PS2): it is only read to make a texture that does not exist yet | data after loading about 2.7 MB less; no clear change in pauses over a 10-minute session | no |
 | Code of the neighbourhood screens and buy and build mode (1.6 MB) unloaded while a house is played; its memory holds disc cache blocks, and it is read back from `OVL.BIN` when something calls into it (`ps2/overlay_gen.py` makes the stubs) | data while playing about 1.5 MB less; a disc read on entering those screens | no: a PC has the memory |
 
@@ -108,3 +119,13 @@ From the loading profile (PCSX2, after the fixes above: lot load 42 s, of which 
 
 Also: posing on VU1; a cached background for the unchanging part of the view; a resumable simulation tick; sprites
 converted to the GS's format when the disc is built; 16-bit vertex data.
+
+### Choosing the `-O2` files
+
+PC samples at 1 kHz in an all-`-O2` and an all-`-Os` build, mapped to objects with the link map. Drawing: `ps2/gs.cpp`
+is 33% of the busy time playing and 59% paused. `ps2/gpu.cpp` (0.2%) and `ps2/vu1.cpp` (0.6%) are not worth keeping
+at `-O2`. Also kept: the three `LotRenderer` files, picking, the client bridge, posing, route search; for loading,
+sprite decoding, `FarArchive` and `CharacterSearchPath` (at `-Os` each character of a `find_first_of` is a `memchr`
+call) and `UITexture` (a `memcpy` call a pixel). The simulation tick hardly shows in the samples. PCSX2 does not model
+the caches, so on hardware `-Os` may do better than measured here. About 2 s of the load is still `-Os` code spread
+thinly over many files.

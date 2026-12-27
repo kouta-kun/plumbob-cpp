@@ -422,6 +422,7 @@ int main(int argc, char** argv) {
     SimsSimulation::SceneExporter::FarArt = false;
     SimsSimulation::SceneExporter::OverheadMaps = false;
     SimsSimulation::SceneExporter::PaletteArt = true;
+    SimsSimulation::SceneExporter::HalfArt = true;
     SimsSimulation::SceneExporter::SurroundingPlants = false;
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();

@@ -245,6 +245,11 @@ SceneExporter::BuildResult SceneExporter::Build(
     AnimationState* retain, bool animating, std::int64_t sequence, std::int64_t updates,
     const std::vector<std::uint16_t>* cutawayRooms, std::optional<std::pair<int, int>> cutawaySim, int cutawayZoom,
     const BuildOptions& options) {
+    const struct Release {
+        ~Release() {
+            if (HalfArt) ReleaseFullSizeArt();
+        }
+    } release;
     const IffFile& lot = *lotShared;
     const bool showLoweredPortals = options.ShowLoweredPortals;
     const float subTickAlpha = options.SubTickAlpha;
@@ -590,9 +595,8 @@ SceneExporter::BuildResult SceneExporter::Build(
         }
         const std::string attenuationTag = attenuation < 0 ? "m" + std::to_string(-attenuation) : std::to_string(attenuation);
         const std::string name = "floor-shadow-" + std::to_string(shadowId) + "-" + attenuationTag + "-" + std::to_string(zoom) + ".rgba";
-        files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(*cachedPixels->Bytes));
         const int texture = static_cast<int>(textures.size());
-        textures.push_back(Texture{name, cachedPixels->Width, cachedPixels->Height, "rgba"});
+        textures.push_back(StoreArt(files, name, cachedPixels->Width, cachedPixels->Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(*cachedPixels->Bytes)));
         floorShadowTextures.Set(key, texture);
         return texture;
     };
@@ -736,16 +740,15 @@ SceneExporter::BuildResult SceneExporter::Build(
             width = std::min(width, source.Width);
             const int channels = source.Encoding == "depth8" ? 1 : 4;
             std::vector<std::uint8_t> bytes(static_cast<std::size_t>(width) * static_cast<std::size_t>(source.Height) * static_cast<std::size_t>(channels));
-            const ByteArray sourceBytes = ReadGeneratedOrStoredTextureBytes(files, directory, source.File);
+            const ByteArray sourceBytes = FullArt(source, ReadGeneratedOrStoredTextureBytes(files, directory, source.File));
             const int sourceX = right ? source.Width - width : 0;
             for (int row = 0; row < source.Height; row++)
                 std::copy_n(sourceBytes->begin() + (row * source.Width + sourceX) * channels, width * channels,
                             bytes.begin() + row * width * channels);
             const std::string name = "cap-" + Base::Path::GetFileNameWithoutExtension(source.File) + "-" + (right ? "right" : "left") + "-" +
                                      std::to_string(width) + "." + source.Encoding;
-            files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
             const int result = static_cast<int>(textures.size());
-            textures.push_back(Texture{name, width, source.Height, source.Encoding});
+            textures.push_back(StoreArt(files, name, width, source.Height, source.Encoding, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))));
             wallStripTextures.Set(key, result);
             return result;
         };
@@ -813,9 +816,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                 bytes[at + 3] = 255;
             }
             const std::string name = std::string("wall-junction-") + (loweredSheet ? "down-" : "") + std::to_string(zoom) + "-" + std::to_string(frame) + ".rgba";
-            files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
             const int result = static_cast<int>(textures.size());
-            textures.push_back(Texture{name, art.Width, art.Height, "rgba"});
+            textures.push_back(StoreArt(files, name, art.Width, art.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))));
             wallJunctionTextures.Set(key, result);
             return result;
         };
@@ -857,9 +859,8 @@ SceneExporter::BuildResult SceneExporter::Build(
             const ByteArray depths = ResolveLoweredJunctionDepthBytes(*wallArtwork, zoom, frame, loweredSheet,
                                                                       artSprite->Frames()[static_cast<std::size_t>(frame)], maskFrame);
             const std::string name = std::string("wall-junction-depth-") + (loweredSheet ? "down-" : "") + std::to_string(zoom) + "-" + std::to_string(frame) + ".depth8";
-            files.Set(name, depths);
             const int result = static_cast<int>(textures.size());
-            textures.push_back(Texture{name, colorDimensions.Width, colorDimensions.Height, "depth8"});
+            textures.push_back(StoreArt(files, name, colorDimensions.Width, colorDimensions.Height, "depth8", depths));
             wallJunctionDepthTextures.Set(key, result);
             return result;
         };
@@ -1110,9 +1111,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                                     bytes.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(py) * rowBytes));
                 const std::string name = zoom == 1 ? "floor-" + std::to_string(pattern) + ".rgba"
                                                    : "floor-" + std::to_string(pattern) + "-z" + std::to_string(zoom) + ".rgba";
-                files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
                 const int result = static_cast<int>(textures.size());
-                textures.push_back(Texture{name, frame.Width, frame.Height, "rgba"});
+                textures.push_back(StoreArt(files, name, frame.Width, frame.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))));
                 floorTextures.Add(key, result);
                 return result;
             };
@@ -1329,9 +1329,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                 const std::string suffix = cornerMask == 0 ? "" : std::string("-c") + maskHex;
                 const std::string waterName = zoom == 1 ? std::string("water-") + hex + suffix + ".rgba"
                                                         : std::string("water-") + hex + suffix + "-z" + std::to_string(zoom) + ".rgba";
-                files.Set(waterName, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)));
                 const int waterResult = static_cast<int>(textures.size());
-                textures.push_back(Texture{waterName, loaded.Width, loaded.Height, "rgba"});
+                textures.push_back(StoreArt(files, waterName, loaded.Width, loaded.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))));
                 waterTextures.Add(key, waterResult);
                 return waterResult;
             };
@@ -1483,14 +1482,13 @@ SceneExporter::BuildResult SceneExporter::Build(
                         const int art = ResolveWallTexture(wallArtwork.get(), gameRoot, lotWallMap, dynamicWallFiles, pattern, WallStyleArt::Base(1),
                                                            attempt & 1, false, 2, textures, files, wallTextures, &missingResources);
                         ByteArray rgba;
-                        if (art < 0 || !files.TryGetValue(textures[static_cast<std::size_t>(art)].File, rgba)) continue;
+                        if (art < 0 || !TryGetFullArt(files, textures[static_cast<std::size_t>(art)], rgba)) continue;
                         const auto flat = FlattenWallFace(*rgba, textures[static_cast<std::size_t>(art)].Width, textures[static_cast<std::size_t>(art)].Height,
                                                           attempt < 2 ? std::optional<bool>(descending) : std::nullopt);
                         if (!flat) continue;
                         const std::string name = "foundation-side-" + std::to_string(pattern) + "-" + std::to_string(descending ? 1 : 0) + ".rgba";
-                        files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(flat->Bytes));
                         result = FoundationSide{static_cast<int>(textures.size()), EntityTransform::StoryHeight * flat->StoryFraction};
-                        textures.push_back(Texture{name, flat->Width, flat->Height, "rgba"});
+                        textures.push_back(StoreArt(files, name, flat->Width, flat->Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(flat->Bytes)));
                     }
                     foundationSides.Set({pattern, descending}, result);
                     return result;
@@ -1523,9 +1521,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                 int soilTextures[2];
                 for (int face = 0; face < 2; face++) {
                     const std::string name = "stairwell-soil-" + std::to_string(face) + ".rgba";
-                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(StairwellSoil(face == 0 ? 1.f : 0.74f)));
                     soilTextures[face] = static_cast<int>(textures.size());
-                    textures.push_back(Texture{name, StairwellSoilSize, StairwellSoilSize, "rgba"});
+                    textures.push_back(StoreArt(files, name, StairwellSoilSize, StairwellSoilSize, "rgba", std::make_shared<const std::vector<std::uint8_t>>(StairwellSoil(face == 0 ? 1.f : 0.74f))));
                 }
                 const float shaftDepth = EntityTransform::StoryBase(LotGeometry::BasementLevel) * 40;
                 const auto Shaft = [&](float cornerX, float cornerY, float drop, float u, float v) {
@@ -2630,16 +2627,8 @@ SceneExporter::BuildResult SceneExporter::Build(
             const std::string name = doubleAlpha && files.ContainsKey(baseName)
                                          ? "sprite-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + "-a2.rgba"
                                          : baseName;
-            const char* encoding = "rgba";
-            if (PaletteArt && overrideRgba == nullptr) {
-                if (auto packed = Base::PaletteImage::Pack(bytes->data(), bytes->size() / 4)) {
-                    bytes = std::make_shared<const std::vector<std::uint8_t>>(packed->begin(), packed->end());
-                    encoding = "pal8";
-                }
-            }
-            files.Set(name, bytes);
             const int texture = static_cast<int>(textures.size());
-            textures.push_back(Texture{name, width, height, encoding});
+            textures.push_back(StoreArt(files, name, width, height, "rgba", bytes, PaletteArt && overrideRgba == nullptr));
             spriteTextures.Set(key, texture);
             return texture;
         };
@@ -2659,9 +2648,8 @@ SceneExporter::BuildResult SceneExporter::Build(
             const std::string stageSuffix = stageTag > 0 ? "-f" + std::to_string(stageTag) : "";
             const std::string depthName =
                 "sprite-depth-" + Hex8(guid) + "-" + std::to_string(part.SpriteId) + "-" + std::to_string(part.Frame) + stageSuffix + ".depth8";
-            files.Set(depthName, depthBytes);
             const int depthIndex = static_cast<int>(textures.size());
-            textures.push_back(Texture{depthName, width, height, "depth8"});
+            textures.push_back(StoreArt(files, depthName, width, height, "depth8", depthBytes));
             spriteDepthTextures.Set(key, depthIndex);
             return depthIndex;
         };
@@ -2884,9 +2872,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                         rgba[at + 3] = isWorldSprite ? ((color.Red | color.Green | color.Blue) == 0 ? 255 : 120) : 255;
                     }
                     const std::string name = "runtime-slot-" + std::to_string(resourceId) + "-" + std::to_string(targetFrameIndex) + ".rgba";
-                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(rgba)));
                     const int uploaded = static_cast<int>(textures.size());
-                    textures.push_back(Texture{name, targetFrame.Width, targetFrame.Height, "rgba"});
+                    textures.push_back(StoreArt(files, name, targetFrame.Width, targetFrame.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(rgba))));
                     spriteTextures.Set(key, uploaded);
                     return uploaded;
                 };
@@ -2905,9 +2892,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                         }
                     }
                     const std::string depthName = "runtime-slot-depth-" + std::to_string(resourceId) + "-" + std::to_string(targetFrameIndex) + ".depth8";
-                    files.Set(depthName, std::make_shared<const std::vector<std::uint8_t>>(std::move(depthBytes)));
                     const int uploaded = static_cast<int>(textures.size());
-                    textures.push_back(Texture{depthName, targetFrame.Width, targetFrame.Height, "depth8"});
+                    textures.push_back(StoreArt(files, depthName, targetFrame.Width, targetFrame.Height, "depth8", std::make_shared<const std::vector<std::uint8_t>>(std::move(depthBytes))));
                     spriteDepthTextures.Set(key, uploaded);
                     return uploaded;
                 };
@@ -3604,16 +3590,15 @@ SceneExporter::BuildResult SceneExporter::Build(
                     const int art = ResolveWallTexture(gableWallArtwork.get(), gameRoot, *gableWallMap, DynamicWallEntries(gameRoot), pattern, WallStyleArt::Base(1), face,
                                                        false, 2, textures, files, gableWallTextures, &missingResources);
                     ByteArray rgba;
-                    if (art < 0 || !files.TryGetValue(textures[static_cast<std::size_t>(art)].File, rgba)) continue;
+                    if (art < 0 || !TryGetFullArt(files, textures[static_cast<std::size_t>(art)], rgba)) continue;
                     const Texture& artTexture = textures[static_cast<std::size_t>(art)];
                     const auto flat = FlattenWallFace(*rgba, artTexture.Width, artTexture.Height, attempt < 2 ? std::optional<bool>(descending) : std::nullopt);
                     if (!flat) continue;
                     const std::string name = "gable-" + std::to_string(pattern) + "-" + (descending ? "1" : "0") + ".rgba";
                     auto siding = SeamlessSiding(flat->Bytes, flat->Width, flat->Height);
                     const int sidingRows = static_cast<int>(siding.size()) / (flat->Width * 4);
-                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(siding)));
                     result = static_cast<int>(textures.size());
-                    textures.push_back(Texture{name, flat->Width, sidingRows, "rgba"});
+                    textures.push_back(StoreArt(files, name, flat->Width, sidingRows, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(siding))));
                     if (attempt < 2) gableFeet[result] = flat->Feet;
                     gableWallHeights[result] = static_cast<float>(sidingRows) / (EntityTransform::StoryHeight * NearPixelsPerHeight * static_cast<float>(flat->Width) / 64.f);
                 }
@@ -3629,14 +3614,13 @@ SceneExporter::BuildResult SceneExporter::Build(
                 int result = siding;
                 const auto feet = gableFeet.find(siding);
                 ByteArray sidingBytes;
-                if (flat.Width == 64 && feet != gableFeet.end() && files.TryGetValue(flat.File, sidingBytes)) {
+                if (flat.Width == 64 && feet != gableFeet.end() && TryGetFullArt(files, flat, sidingBytes)) {
                     auto [across, slanted] = SlantSiding(*sidingBytes, flat.Width, flat.Height, feet->second, descending);
                     std::string name = flat.File;
                     const std::size_t at = name.find("gable-");
                     if (at != std::string::npos) name.replace(at, 6, "gable-slant-");
-                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(slanted)));
                     result = static_cast<int>(textures.size());
-                    textures.push_back(Texture{name, across, flat.Height, "rgba"});
+                    textures.push_back(StoreArt(files, name, across, flat.Height, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(slanted))));
                 }
                 slantedSidings[siding] = result;
                 return result;
@@ -3673,7 +3657,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                 const int art = ResolveWallTexture(gableWallArtwork.get(), gameRoot, *gableWallMap, DynamicWallEntries(gameRoot), RoofBoardPattern, WallStyleArt::Base(1), 0,
                                                    false, 2, textures, files, gableWallTextures, &missingResources);
                 ByteArray rgba;
-                if (art >= 0 && files.TryGetValue(textures[static_cast<std::size_t>(art)].File, rgba)) {
+                if (art >= 0 && TryGetFullArt(files, textures[static_cast<std::size_t>(art)], rgba)) {
                     const Texture artTexture = textures[static_cast<std::size_t>(art)];
                     auto band = RoofBoardBand(*rgba, artTexture.Width, artTexture.Height);
                     if (band) {
@@ -3682,9 +3666,8 @@ SceneExporter::BuildResult SceneExporter::Build(
                             if (const auto roofColor = AverageBmpColor(roofBytes)) TintRoofBoard(*band, *roofColor);
                         }
                         const std::string name = matching ? "roof-board-" + std::to_string(styleIndex) + ".rgba" : std::string("roof-board-white.rgba");
-                        files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(*band)));
                         boardTextures[slot].second = static_cast<int>(textures.size());
-                        textures.push_back(Texture{name, artTexture.Width, RoofBoardRows, "rgba"});
+                        textures.push_back(StoreArt(files, name, artTexture.Width, RoofBoardRows, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(*band))));
                     }
                 }
                 return boardTextures[slot].second;
@@ -3709,16 +3692,15 @@ SceneExporter::BuildResult SceneExporter::Build(
                 }
                 int result = siding;
                 ByteArray sidingBytes;
-                if (art->second && files.TryGetValue(textures[static_cast<std::size_t>(siding)].File, sidingBytes)) {
+                if (art->second && TryGetFullArt(files, textures[static_cast<std::size_t>(siding)], sidingBytes)) {
                     const int width = textures[static_cast<std::size_t>(siding)].Width;
                     const int height = textures[static_cast<std::size_t>(siding)].Height;
                     const float pixelsPerUnit = static_cast<float>(height) / (EntityTransform::StoryHeight * gableWallHeights[siding]);
                     auto [composed, composedHeight] = ComposeDormerFront(*sidingBytes, width, height, *art->second,
                                                                          static_cast<int>(std::nearbyint(RoofShapeMesh::WindowSill * pixelsPerUnit)));
                     const std::string name = "dormer-" + std::to_string(siding) + "-" + Hex8(window) + ".rgba";
-                    files.Set(name, std::make_shared<const std::vector<std::uint8_t>>(std::move(composed)));
                     result = static_cast<int>(textures.size());
-                    textures.push_back(Texture{name, width, composedHeight, "rgba"});
+                    textures.push_back(StoreArt(files, name, width, composedHeight, "rgba", std::make_shared<const std::vector<std::uint8_t>>(std::move(composed))));
                     gableWallHeights[result] = gableWallHeights[siding] * static_cast<float>(composedHeight) / static_cast<float>(height);
                 }
                 dormerTextures[{siding, window}] = result;

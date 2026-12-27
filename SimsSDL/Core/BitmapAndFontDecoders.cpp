@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -475,6 +476,18 @@ std::uint16_t AsciiFallback(std::uint16_t code) {
 
 }  // namespace
 
+std::shared_ptr<const SimsBitmapFont::Atlas> SimsBitmapFont::Shared(Atlas&& atlas) {
+    static std::mutex lock;
+    static std::vector<std::weak_ptr<const Atlas>> made;
+    const std::lock_guard guard(lock);
+    std::erase_if(made, [](const auto& other) { return other.expired(); });
+    for (const auto& other : made)
+        if (auto found = other.lock(); found && *found == atlas) return found;
+    auto shared = std::make_shared<const Atlas>(std::move(atlas));
+    made.push_back(shared);
+    return shared;
+}
+
 SimsBitmapFont::SimsBitmapFont(Base::ByteSpan data) {
     const auto Value = [&](std::int64_t offset, int count) -> std::int64_t {
         if (offset < 0 || count <= 0 || count > 4 || offset > static_cast<std::int64_t>(data.size()) - count)
@@ -534,19 +547,22 @@ SimsBitmapFont::SimsBitmapFont(Base::ByteSpan data) {
     lineHeight_ = maximumBottom - minimumY;
     spaceAdvance_ = static_cast<int>(std::floor(0.5 * static_cast<double>(totalWidth) / measured + 0.5));
     for (auto& [code, g] : records) g.OffsetY -= minimumY;
-    glyphs_ = std::move(records);
+    Atlas made;
+    made.Glyphs = std::move(records);
 
-    coverage_.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-    for (std::size_t index = 0; index < coverage_.size(); index++) {
+    Base::Bytes& coverage = made.Coverage;
+    coverage.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    for (std::size_t index = 0; index < coverage.size(); index++) {
         const std::uint8_t packed = data[static_cast<std::size_t>(atlas) + 16 + index / 2];
         const int nibble = (index & 1) == 0 ? packed >> 4 : packed & 15;
-        coverage_[index] = static_cast<std::uint8_t>(nibble * 17);
+        coverage[index] = static_cast<std::uint8_t>(nibble * 17);
     }
+    atlas_ = Shared(std::move(made));
     width_ = width;
     height_ = height;
 
     const auto Cover = [&](int x, int y) {
-        return static_cast<float>(coverage_[static_cast<std::size_t>(y * width + x)]) * (1.0f / 255.0f);
+        return static_cast<float>(atlas_->Coverage[static_cast<std::size_t>(y * width + x)]) * (1.0f / 255.0f);
     };
     const auto TryMeasureVerticalInk = [&](const Glyph& g, float& span, float& bottom) {
         std::vector<float> rowMax(static_cast<std::size_t>(g.Height));
@@ -587,9 +603,9 @@ SimsBitmapFont::SimsBitmapFont(Base::ByteSpan data) {
     int capCount = 0;
     const auto MeasureCaps = [&](std::string_view letters) {
         for (const char ch : letters) {
-            const auto found = glyphs_.find(static_cast<std::uint16_t>(ch));
+            const auto found = atlas_->Glyphs.find(static_cast<std::uint16_t>(ch));
             float span = 0, bottom = 0;
-            if (found != glyphs_.end() && TryMeasureVerticalInk(found->second, span, bottom)) {
+            if (found != atlas_->Glyphs.end() && TryMeasureVerticalInk(found->second, span, bottom)) {
                 capSpanSum += span;
                 capBottomSum += bottom;
                 capCount++;
@@ -612,8 +628,8 @@ SimsBitmapFont::SimsBitmapFont(Base::ByteSpan data) {
 const SimsBitmapFont::Glyph* SimsBitmapFont::TryResolveGlyph(std::uint16_t character,
                                                              std::uint16_t& resolvedCode) const {
     const auto TryGet = [&](std::uint16_t code) -> const Glyph* {
-        const auto found = glyphs_.find(code);
-        if (found == glyphs_.end()) return nullptr;
+        const auto found = atlas_->Glyphs.find(code);
+        if (found == atlas_->Glyphs.end()) return nullptr;
         resolvedCode = code;
         return &found->second;
     };
@@ -728,7 +744,7 @@ SimsBitmapFont::Raster SimsBitmapFont::RasterizeBitmap1x(std::string_view text, 
                     output[off] = color.R;
                     output[off + 1] = color.G;
                     output[off + 2] = color.B;
-                    output[off + 3] = coverage_[static_cast<std::size_t>((glyph->Y + y) * width_ + glyph->X + x)];
+                    output[off + 3] = atlas_->Coverage[static_cast<std::size_t>((glyph->Y + y) * width_ + glyph->X + x)];
                 }
             }
         }
