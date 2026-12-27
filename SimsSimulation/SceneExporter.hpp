@@ -146,6 +146,7 @@ struct SceneExporter {
         std::uint8_t R = 0, G = 0, B = 0, Dr = 0, Dg = 0, Db = 0, Grass = 0;
         Base::Json ToJson() const;
     };
+    using TerrainList = std::deque<TerrainVertex>;  // in pieces, as MeshList
     struct WallStyleArt {
         std::shared_ptr<const SimsEngine::Formats::IffFile> File;
         std::uint16_t SpriteBase = 0;
@@ -578,7 +579,7 @@ struct SceneExporter {
         std::vector<Texture> Textures;
         std::vector<SceneSprite> Sprites;
         std::vector<SoundSourceRecord> SoundSources;
-        std::vector<TerrainVertex> Terrain;
+        TerrainList Terrain;
         float PlacementLift = 0;
         MeshList Meshes;
         std::vector<CensorRect> CensorRects;
@@ -770,10 +771,7 @@ struct SceneExporter {
         Base::Dictionary<std::tuple<int, int, int>, int, TupleHash> WallDepthTextureIds;
         Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash> WallStripTextures;
         Base::Dictionary<std::tuple<int, int>, int, TupleHash> WallSplitTextureIds;
-        std::optional<std::vector<TerrainVertex>> UnshiftedTerrain;
-        std::optional<std::vector<TerrainVertex>> ShiftedTerrainArray;
-        std::optional<MeshList> UnshiftedStaticMeshes;
-        std::optional<MeshList> ShiftedStaticMeshes;
+        std::optional<std::size_t> StaticMeshCount;  // of Exported->Meshes: those of no object, which come first
         std::optional<std::vector<std::tuple<Vertex, int, int>>> StaticMeshVertices;
         float StaticMinX = 0, StaticMaxX = 0, StaticMinY = 0, StaticMaxY = 0;
         bool HasStaticBounds = false;

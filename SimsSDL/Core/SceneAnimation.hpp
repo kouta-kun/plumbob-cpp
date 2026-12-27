@@ -14,7 +14,7 @@ struct SceneAnimation {
     int TextureStart = 0;  // Textures replaces everything from here on
     std::vector<LotScene::Texture> Textures;
     std::vector<LotScene::Sprite> Sprites;
-    std::vector<LotScene::Mesh> Meshes;
+    LotScene::MeshList Meshes;
     std::vector<LotScene::CensorRect> CensorRects;
     std::optional<SceneLighting> Lighting;
     std::optional<std::vector<int>> NonInteractiveObjectIds;

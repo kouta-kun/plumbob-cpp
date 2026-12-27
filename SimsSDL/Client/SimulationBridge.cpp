@@ -98,7 +98,6 @@ SceneAnimation ToAnimation(const Exported::DirectAnimationFrame& frame) {
     }
     animation.Sprites.reserve(frame.Sprites.size());
     for (const auto& sprite : frame.Sprites) animation.Sprites.push_back(ToSprite(sprite));
-    animation.Meshes.reserve(frame.Meshes.size());
     for (const auto& m : frame.Meshes) {
         LotScene::Mesh mesh;
         mesh.Texture = m.Texture;

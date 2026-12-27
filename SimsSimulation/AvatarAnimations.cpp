@@ -84,17 +84,8 @@ CharacterSearchPath::Pointer AvatarAnimations::SharedCharacterIndex::Textures(co
 
 namespace {
 
-using CurveKey = std::tuple<std::string, std::string, int, int>;
-
-// The C# ConcurrentDictionary of decoded curve files, shared by every clip of one catalog.
-struct DecodedCurves {
-    std::mutex Lock;
-    std::map<CurveKey, std::shared_ptr<const Formats::AnimationCurves>> Items;
-};
-
 RootMotion ReadStandardRootMotionSamples(int rootFrameCount, int rootFirstFrame, int translationCount, int rotationCount,
-                                         const std::string& curveName, const AvatarAnimations::CurveFiles& curveFiles,
-                                         DecodedCurves& decodedCurves) {
+                                         const std::string& curveName, const AvatarAnimations::CurveFiles& curveFiles) {
     // CFP/BCF root translations are Y-up (X lateral, Y vertical, Z forward).
     constexpr float LotUnitsPerSkillUnit = 16.0f / 3.0f;
     RootMotion result;
@@ -104,18 +95,9 @@ RootMotion ReadStandardRootMotionSamples(int rootFrameCount, int rootFirstFrame,
     if (!curveFiles.TryGetValue(curveName + ".cfp", candidates)) return result;
     for (const auto* candidate : candidates) {
         try {
-            const CurveKey key{candidate->Source(), candidate->Name(), translationCount, rotationCount};
-            std::shared_ptr<const Formats::AnimationCurves> curves;
-            {
-                std::lock_guard guard(decodedCurves.Lock);
-                auto found = decodedCurves.Items.find(key);
-                if (found == decodedCurves.Items.end()) {
-                    auto decoded = std::make_shared<const Formats::AnimationCurves>(Formats::AnimationCurveFile::Read(
-                        candidate->Read(), candidate->Source() + ":" + candidate->Name(), translationCount, rotationCount));
-                    found = decodedCurves.Items.emplace(key, std::move(decoded)).first;
-                }
-                curves = found->second;
-            }
+            // Read for this clip only: the clip keeps its samples, and the whole curves are far larger.
+            const auto curves = std::make_shared<const Formats::AnimationCurves>(Formats::AnimationCurveFile::Read(
+                candidate->Read(), candidate->Source() + ":" + candidate->Name(), translationCount, rotationCount));
             const long long first = static_cast<long long>(rootFirstFrame) * 3;
             const long long end = first + static_cast<long long>(rootFrameCount) * 3;
             if (first < 0 || end > static_cast<long long>(curves->Translations.size())) {
@@ -188,13 +170,12 @@ ClipParts DescribeClip(const Animation& animation) {
     return parts;
 }
 
-AvatarAnimations::ClipPointer MakeClip(ClipParts parts, const std::shared_ptr<const AvatarAnimations::CurveFiles>& curveFiles,
-                                      const std::shared_ptr<DecodedCurves>& decodedCurves) {
+AvatarAnimations::ClipPointer MakeClip(ClipParts parts, const std::shared_ptr<const AvatarAnimations::CurveFiles>& curveFiles) {
     std::shared_ptr<LazyRootMotion> lazy;
     if (parts.Motion && curveFiles->ContainsKey(parts.Motion->CurveName + ".cfp")) {
-        lazy = std::make_shared<LazyRootMotion>([root = std::move(*parts.Motion), curveFiles, decodedCurves] {
+        lazy = std::make_shared<LazyRootMotion>([root = std::move(*parts.Motion), curveFiles] {
             return ReadStandardRootMotionSamples(root.Frames, root.First, root.Translations, root.Rotations, root.CurveName,
-                                                 *curveFiles, *decodedCurves);
+                                                 *curveFiles);
         });
     }
     RootMotionSamples samples = lazy ? nullptr : std::make_shared<const std::vector<Base::Vector3>>();
@@ -269,12 +250,11 @@ ClipParts ReadClipParts(Base::IndexReader& in) {
 }
 
 // The record at `record - 1` of the index's clip records, or null if it cannot be read.
-AvatarAnimations::ClipPointer ReadClip(const AvatarAnimations::SharedCharacterIndex& index, std::uint32_t record,
-                                      const std::shared_ptr<DecodedCurves>& decodedCurves) {
+AvatarAnimations::ClipPointer ReadClip(const AvatarAnimations::SharedCharacterIndex& index, std::uint32_t record) {
     if (record == 0 || !index.IndexFile) return nullptr;
     try {
         Base::IndexReader in(*index.IndexFile, index.IndexRecords + record - 1, 256);
-        return MakeClip(ReadClipParts(in), index.Curves, decodedCurves);
+        return MakeClip(ReadClipParts(in), index.Curves);
     } catch (const Base::Exception&) {
         return nullptr;
     }
@@ -454,10 +434,10 @@ public:
         const auto* refs = index_->AnimationsByName.Find(name);
         if (!refs) return nullptr;
         for (const auto& ref : *refs) {
-            if ((clip = ReadClip(*index_, ref.Record, decodedCurves_))) break;
+            if ((clip = ReadClip(*index_, ref.Record))) break;
             const auto data = Load(ref.File);
             if (!data || ref.Index >= data->Animations.size()) continue;
-            clip = MakeClip(DescribeClip(data->Animations[ref.Index]), index_->Curves, decodedCurves_);
+            clip = MakeClip(DescribeClip(data->Animations[ref.Index]), index_->Curves);
             break;
         }
         clips_.Set(name, clip);
@@ -482,7 +462,6 @@ private:
 
     static constexpr std::size_t KeptFiles = 4;
     AvatarAnimations::IndexPointer index_;
-    std::shared_ptr<DecodedCurves> decodedCurves_ = std::make_shared<DecodedCurves>();
     std::mutex lock_;
     AvatarAnimations::Catalog clips_;
     std::vector<std::pair<std::size_t, std::shared_ptr<const CharacterData>>> recent_;
@@ -637,7 +616,6 @@ AvatarAnimations::CatalogPointer AvatarAnimations::ReadCatalog(const std::string
         const auto found = CachedCatalogsByKey.find(cacheKey);
         if (found != CachedCatalogsByKey.end()) return found->second;
     }
-    const auto decodedCurves = std::make_shared<DecodedCurves>();
     const auto curveFiles = shared->Curves;
     auto result = std::make_shared<Catalog>();
     Base::HashSet<std::string, Base::OrdinalIgnoreCaseHash, Base::OrdinalIgnoreCaseEqual> seenNames;
@@ -648,7 +626,7 @@ AvatarAnimations::CatalogPointer AvatarAnimations::ReadCatalog(const std::string
       if (!data) continue;
       for (const Animation& animationValue : data->Animations) {
         if (!seenNames.Add(animationValue.Name)) continue;
-        result->Set(animationValue.Name, MakeClip(DescribeClip(animationValue), curveFiles, decodedCurves));
+        result->Set(animationValue.Name, MakeClip(DescribeClip(animationValue), curveFiles));
       }
     }
     Base::MemMark("animations: clip catalog built");

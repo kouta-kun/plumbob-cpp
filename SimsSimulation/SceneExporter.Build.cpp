@@ -371,13 +371,32 @@ SceneExporter::BuildResult SceneExporter::Build(
                 !candidateStatic->RoofsVisible && candidateStatic->StoriesOverride == storiesOverride &&
                 candidateStatic->FanGroundKey == fanGroundKey && candidateStatic->StairwellKey == stairwellKey &&
                 candidateStatic->SpriteVariant == modifierVariant && candidateStatic->SpriteModifier == spriteModifier &&
-                candidateStatic->Textures.size() < 8192 && candidateStatic->UnshiftedTerrain && candidateStatic->UnshiftedStaticMeshes &&
+                candidateStatic->Textures.size() < 8192 && candidateStatic->Exported && candidateStatic->StaticMeshCount &&
                 candidateStatic->StaticMeshVertices
             ? candidateStatic
             : nullptr;
     if (cutawayDeltaOnly && (prevStatic == nullptr || prevStatic != retain->KeptState.get() || !prevStatic->Exported ||
                              prevStatic->WallMode != wallMode))
         return std::monostate{};
+    // The last scene is taken over, not copied: what is kept of it is moved out, and the arrays built anew fill the
+    // memory of the old ones. Only a scene nothing else holds can be; on the PS2 the client has read it and dropped it.
+    std::shared_ptr<ExportedLotScene> last;
+    if (!animating && !cutawayDeltaOnly && candidateStatic != nullptr) {
+#ifdef _EE
+        InMemorySessionAssets::PruneOldScenes(directory, revision);
+#endif
+        if (candidateStatic->Exported && candidateStatic->Exported.use_count() == 1)
+            last = std::const_pointer_cast<ExportedLotScene>(std::move(candidateStatic->Exported));
+        if (prevStatic == nullptr) {
+            // Nothing of it is wanted but its memory.
+            candidateStatic->Exported.reset();
+            candidateStatic->StaticMeshVertices.reset();
+            if (last) {
+                last->Meshes = MeshList();
+                last->Textures = {};
+            }
+        }
+    }
     const std::shared_ptr<Kept> keptOwner = animating || cutawayDeltaOnly ? retain->KeptState : std::make_shared<Kept>();
     Kept& kept = *keptOwner;
     self->heights = animating ? kept.Heights : prevStatic != nullptr ? prevStatic->Heights : ReadHeights(lot);
@@ -487,25 +506,41 @@ SceneExporter::BuildResult SceneExporter::Build(
     const auto& WallMountExtra = self->WallMountExtra;
     Base::HashSet<int>& nonInteractiveIds = self->nonInteractiveIds;
 
-    std::vector<TerrainVertex> terrain;                       // animating: unused (the C# null)
+    TerrainList terrain;                                     // animating: unused (the C# null)
     std::vector<std::tuple<Vertex, int, int>> meshVertices;   // animating: unused
+    if (prevStatic == nullptr && last) {
+        terrain = std::move(last->Terrain);  // for its memory
+        terrain.clear();
+    }
     if (!animating && prevStatic != nullptr) {
-        terrain = *prevStatic->UnshiftedTerrain;
-        meshVertices = *prevStatic->StaticMeshVertices;
+        // The scene as last exported has the static geometry, moved by the kept shift: no second copy of it is kept.
+        terrain = last ? std::move(last->Terrain) : prevStatic->Exported->Terrain;
+        for (auto& vertex : terrain) {
+            vertex.X -= prevStatic->ShiftX;
+            vertex.Y -= prevStatic->ShiftY;
+        }
+        meshVertices = std::move(*prevStatic->StaticMeshVertices);
     }
     std::vector<Texture> ownTextures;
-    if (!animating && prevStatic != nullptr) ownTextures = prevStatic->Textures;
+    if (!animating && prevStatic != nullptr) ownTextures = std::move(prevStatic->Textures);
     std::vector<Texture>& textures = animating ? kept.Textures : ownTextures;
     const int animationStart = animating ? static_cast<int>(textures.size()) : 0;
     FileMap files;
     MeshList meshes;
     std::vector<SceneSprite> sprites;
+    if (last) {
+        sprites = std::move(last->Sprites);
+        sprites.clear();
+    }
+    // At once, at the size the last whole scene needed and a little over: doubling asks for much more in one piece.
+    static std::size_t wholeSceneSprites = 0;
+    if (!animating) sprites.reserve(wholeSceneSprites + wholeSceneSprites / 16);
     Base::HashSet<std::string>& missingResources = self->missingResources;
     std::shared_ptr<const IffFile> floorArtwork;
     if (animating && kept.HasFloorArtwork) {
         floorArtwork = kept.FloorArtwork;
     } else if (prevStatic != nullptr && prevStatic->HasFloorArtwork) {
-        floorArtwork = prevStatic->FloorArtwork;
+        floorArtwork = std::move(prevStatic->FloorArtwork);
         kept.FloorArtwork = floorArtwork;
         kept.HasFloorArtwork = true;
     } else {
@@ -517,20 +552,20 @@ SceneExporter::BuildResult SceneExporter::Build(
     using SpriteTextureDict = decltype(Kept::SpriteTextures);
     using SpeechTextureDict = decltype(Kept::SpeechImageTextures);
     FloorShadowTextureMap ownFloorShadowTextures;
-    if (!animating && prevStatic != nullptr) ownFloorShadowTextures = prevStatic->FloorShadowTextures;
+    if (!animating && prevStatic != nullptr) ownFloorShadowTextures = std::move(prevStatic->FloorShadowTextures);
     FloorShadowTextureMap& floorShadowTextures = animating ? kept.FloorShadowTextures : ownFloorShadowTextures;
     SpriteTextureDict ownSpriteTextures;
-    if (!animating && prevStatic != nullptr) ownSpriteTextures = prevStatic->SpriteTextures;
+    if (!animating && prevStatic != nullptr) ownSpriteTextures = std::move(prevStatic->SpriteTextures);
     SpriteTextureDict& spriteTextures = animating ? kept.SpriteTextures : ownSpriteTextures;
     SpeechTextureDict ownSpeechImageTextures;
-    if (!animating && prevStatic != nullptr) ownSpeechImageTextures = prevStatic->SpeechImageTextures;
+    if (!animating && prevStatic != nullptr) ownSpeechImageTextures = std::move(prevStatic->SpeechImageTextures);
     SpeechTextureDict& speechImageTextures = animating ? kept.SpeechImageTextures : ownSpeechImageTextures;
     SpriteTextureDict ownSpriteDepthTextures;
-    if (!animating && prevStatic != nullptr) ownSpriteDepthTextures = prevStatic->SpriteDepthTextures;
+    if (!animating && prevStatic != nullptr) ownSpriteDepthTextures = std::move(prevStatic->SpriteDepthTextures);
     SpriteTextureDict& spriteDepthTextures = animating ? kept.SpriteDepthTextures : ownSpriteDepthTextures;
     if (prevStatic != nullptr) {
-        kept.ObjectSprites = prevStatic->ObjectSprites;
-        kept.AvatarTextures = prevStatic->AvatarTextures;
+        kept.ObjectSprites = std::move(prevStatic->ObjectSprites);
+        kept.AvatarTextures = std::move(prevStatic->AvatarTextures);
     }
 
     const auto FloorShadowTexture = [&](int shadowId, int attenuation, int zoom) -> std::optional<int> {
@@ -707,7 +742,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     std::optional<decltype(Kept::WallDepthTextureIds)> exportedWallDepthTextures;
     std::optional<decltype(Kept::WallStripTextures)> exportedWallStripTextures;
     std::optional<decltype(Kept::WallSplitTextureIds)> exportedWallSplitTextures;
-    std::optional<MeshList> exportedStaticMeshes;
+    std::optional<std::size_t> exportedStaticMeshCount;  // the meshes of no object, which come first
     int wallSpriteStart = 0;
     int wallSpriteEnd = 0;
 
@@ -717,12 +752,12 @@ SceneExporter::BuildResult SceneExporter::Build(
         const auto lotWallMap = ReadLotMaterialMap(lot, WalmType);
         std::map<std::uint16_t, std::shared_ptr<const Sprite>> wallSprites;
         std::map<std::pair<const IffFile*, int>, std::vector<PaletteColor>> wallPalettes;
-        exportedWallTextures.emplace(prevStatic != nullptr ? prevStatic->WallTextureIds : WallTextures{});
-        exportedWallJunctionTextures.emplace(prevStatic != nullptr ? prevStatic->WallJunctionTextures : decltype(Kept::WallJunctionTextures){});
-        exportedWallJunctionDepthTextures.emplace(prevStatic != nullptr ? prevStatic->WallJunctionDepthTextures : decltype(Kept::WallJunctionDepthTextures){});
-        exportedWallDepthTextures.emplace(prevStatic != nullptr ? prevStatic->WallDepthTextureIds : decltype(Kept::WallDepthTextureIds){});
-        exportedWallStripTextures.emplace(prevStatic != nullptr ? prevStatic->WallStripTextures : decltype(Kept::WallStripTextures){});
-        exportedWallSplitTextures.emplace(prevStatic != nullptr ? prevStatic->WallSplitTextureIds : decltype(Kept::WallSplitTextureIds){});
+        exportedWallTextures.emplace(prevStatic != nullptr ? std::move(prevStatic->WallTextureIds) : WallTextures{});
+        exportedWallJunctionTextures.emplace(prevStatic != nullptr ? std::move(prevStatic->WallJunctionTextures) : decltype(Kept::WallJunctionTextures){});
+        exportedWallJunctionDepthTextures.emplace(prevStatic != nullptr ? std::move(prevStatic->WallJunctionDepthTextures) : decltype(Kept::WallJunctionDepthTextures){});
+        exportedWallDepthTextures.emplace(prevStatic != nullptr ? std::move(prevStatic->WallDepthTextureIds) : decltype(Kept::WallDepthTextureIds){});
+        exportedWallStripTextures.emplace(prevStatic != nullptr ? std::move(prevStatic->WallStripTextures) : decltype(Kept::WallStripTextures){});
+        exportedWallSplitTextures.emplace(prevStatic != nullptr ? std::move(prevStatic->WallSplitTextureIds) : decltype(Kept::WallSplitTextureIds){});
         auto& wallTextures = *exportedWallTextures;
         auto& wallJunctionTextures = *exportedWallJunctionTextures;
         auto& wallJunctionDepthTextures = *exportedWallJunctionDepthTextures;
@@ -865,8 +900,33 @@ SceneExporter::BuildResult SceneExporter::Build(
             return result;
         };
         if (prevStatic != nullptr) {
-            meshes.insert(meshes.end(), prevStatic->UnshiftedStaticMeshes->begin(), prevStatic->UnshiftedStaticMeshes->end());
-            exportedStaticMeshes = prevStatic->UnshiftedStaticMeshes;
+            exportedStaticMeshCount = *prevStatic->StaticMeshCount;
+            const float x = prevStatic->ShiftX, y = prevStatic->ShiftY;
+            const std::size_t first = meshes.size();
+            const auto count = static_cast<std::ptrdiff_t>(*exportedStaticMeshCount);
+            if (last) {
+                if (meshes.empty()) {
+                    meshes = std::move(last->Meshes);
+                    meshes.erase(meshes.begin() + count, meshes.end());
+                } else {
+                    meshes.insert(meshes.end(), std::make_move_iterator(last->Meshes.begin()),
+                                  std::make_move_iterator(last->Meshes.begin() + count));
+                }
+            } else {
+                const auto& stored = prevStatic->Exported->Meshes;
+                meshes.insert(meshes.end(), stored.begin(), stored.begin() + count);
+            }
+            for (std::size_t i = first; i < meshes.size(); i++) {
+                for (auto& vertex : meshes[i].Vertices) {
+                    vertex.X -= x;
+                    vertex.Y -= y;
+                }
+                for (auto* shadow : {&meshes[i].FloorShadow, &meshes[i].FloorShadowNear, &meshes[i].FloorShadowFar})
+                    if (*shadow) {
+                        (*shadow)->X -= x;
+                        (*shadow)->Y -= y;
+                    }
+            }
         } else {
             const auto grass = ReadGrass(lot);
             const auto& dynamicFloorFiles = DynamicFloorEntries(gameRoot);
@@ -956,6 +1016,7 @@ SceneExporter::BuildResult SceneExporter::Build(
             Lap("terrain");
             // Studio Town lots (except 86 on the green park) sit over unpainted grey/pink slabs on the base map.
             const bool keepAllThumbnailTerrain = (house >= 81 && house <= 89 && house != 86) || house == 99;
+            // At once: doubling it asked for one and a half times its final size.
             for (int y = 0; y < lotSize; y++)
                 for (int x = 0; x < lotSize; x++) {
                     if (!IsInThumbnailLot(x, y)) continue;
@@ -1562,7 +1623,7 @@ SceneExporter::BuildResult SceneExporter::Build(
                     }
                 }
             }
-            exportedStaticMeshes = meshes;
+            exportedStaticMeshCount = meshes.size();
         }
 
         const ObjectTypeTable typeTable = ObjectTypeTable::Read(lot, *lot.OfType(ResourceType::Parse("objt")).front());
@@ -4321,8 +4382,8 @@ SceneExporter::BuildResult SceneExporter::Build(
     std::optional<std::vector<SceneryType>> sceneryTypes;
     if (!lotThumbnail && SurroundingPlants) {
         if (prevStatic != nullptr && prevStatic->HasCachedScenery) {
-            scenery = prevStatic->CachedScenery;
-            sceneryTypes = prevStatic->CachedSceneryTypes;
+            scenery = std::move(prevStatic->CachedScenery);
+            sceneryTypes = std::move(prevStatic->CachedSceneryTypes);
         } else {
             auto built = BuildSceneryPrototypes(world, registry, camera, house, TerrainType(house), 255, *shadowParts, spriteModifier.get(), spriteVariant, textures, files,
                                                 spriteTextures, spriteDepthTextures, FloorShadowAtFn);
@@ -4334,8 +4395,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     const float placementLift = EntityTransform::StoryBase(viewLevel) * 40;
     const auto IsOnLotBoundsItem = [&](int objectId) { return objectId < OffLotTransitManager::SyntheticIdBase && !nonInteractiveIds.Contains(static_cast<int>(objectId)); };
 
-    const std::vector<TerrainVertex>& unshiftedTerrain = terrain;
-    const std::size_t staticMeshCount = exportedStaticMeshes ? exportedStaticMeshes->size() : 0;
+    const std::size_t staticMeshCount = exportedStaticMeshCount.value_or(0);
     float staticMinX, staticMaxX, staticMinY, staticMaxY;
     if (prevStatic != nullptr && prevStatic->HasStaticBounds) {
         staticMinX = prevStatic->StaticMinX;
@@ -4347,7 +4407,7 @@ SceneExporter::BuildResult SceneExporter::Build(
         staticMaxX = std::numeric_limits<float>::lowest();
         staticMinY = std::numeric_limits<float>::max();
         staticMaxY = std::numeric_limits<float>::lowest();
-        for (const auto& v : unshiftedTerrain) {
+        for (const auto& v : terrain) {
             if (v.X < staticMinX) staticMinX = v.X;
             if (v.X > staticMaxX) staticMaxX = v.X;
             const float liftedY = v.Y - placementLift;
@@ -4421,17 +4481,11 @@ SceneExporter::BuildResult SceneExporter::Build(
     const float shiftY = 2 - minY;
     const float sceneWidth = maxX - minX + 4;
     const float sceneHeight = maxY - minY + 4;
-    std::vector<TerrainVertex> shiftedTerrainArray;
-    if (prevStatic != nullptr && prevStatic->ShiftedTerrainArray && shiftX == prevStatic->ShiftX && shiftY == prevStatic->ShiftY) {
-        shiftedTerrainArray = *prevStatic->ShiftedTerrainArray;
-    } else {
-        shiftedTerrainArray.reserve(unshiftedTerrain.size());
-        for (const auto& v : unshiftedTerrain) {
-            TerrainVertex shifted = v;
-            shifted.X = v.X + shiftX;
-            shifted.Y = v.Y + shiftY;
-            shiftedTerrainArray.push_back(shifted);
-        }
+    // The terrain and the meshes are moved into place where they are and handed to the scene: a moved copy beside each
+    // was too much for the PS2.
+    for (auto& v : terrain) {
+        v.X = v.X + shiftX;
+        v.Y = v.Y + shiftY;
     }
     const auto& viewWalls = viewLevelWalls;
     std::vector<int> floorDiagonals(static_cast<std::size_t>(lotSize) * static_cast<std::size_t>(lotSize));
@@ -4502,35 +4556,18 @@ SceneExporter::BuildResult SceneExporter::Build(
         shifted.Y = shadow->Y + shiftY;
         return shifted;
     };
-    const auto ShiftedMesh = [&](const Mesh& mesh) {
-        Mesh shifted = mesh;
-        for (auto& vertex : shifted.Vertices) {
+    for (auto& mesh : meshes) {
+        for (auto& vertex : mesh.Vertices) {
             vertex.X = vertex.X + shiftX;
             vertex.Y = vertex.Y + shiftY;
         }
-        shifted.FloorShadow = ShiftShadow(mesh.FloorShadow);
-        shifted.FloorShadowNear = ShiftShadow(mesh.FloorShadowNear);
-        shifted.FloorShadowFar = ShiftShadow(mesh.FloorShadowFar);
-        return shifted;
-    };
-    MeshList shiftedMeshesArray;
-    std::optional<MeshList> shiftedStaticMeshesArray;
-    if (staticMeshCount > 0 && prevStatic != nullptr && prevStatic->ShiftedStaticMeshes && prevStatic->ShiftedStaticMeshes->size() == staticMeshCount &&
-        shiftX == prevStatic->ShiftX && shiftY == prevStatic->ShiftY) {
-        shiftedMeshesArray.insert(shiftedMeshesArray.end(), prevStatic->ShiftedStaticMeshes->begin(), prevStatic->ShiftedStaticMeshes->end());
-        shiftedStaticMeshesArray = prevStatic->ShiftedStaticMeshes;
-    } else {
-        for (std::size_t i = 0; i < staticMeshCount; i++) shiftedMeshesArray.push_back(ShiftedMesh(meshes[i]));
-        if (staticMeshCount > 0) shiftedStaticMeshesArray.emplace(shiftedMeshesArray.begin(), shiftedMeshesArray.begin() + static_cast<std::ptrdiff_t>(staticMeshCount));
+        mesh.FloorShadow = ShiftShadow(mesh.FloorShadow);
+        mesh.FloorShadowNear = ShiftShadow(mesh.FloorShadowNear);
+        mesh.FloorShadowFar = ShiftShadow(mesh.FloorShadowFar);
     }
-    for (std::size_t i = staticMeshCount; i < meshes.size(); i++) shiftedMeshesArray.push_back(ShiftedMesh(meshes[i]));
-    std::vector<SceneSprite> shiftedSpritesArray;
-    shiftedSpritesArray.reserve(sprites.size());
-    for (const auto& sprite : sprites) {
-        SceneSprite shifted = sprite;
-        shifted.X = sprite.X + shiftX;
-        shifted.Y = sprite.Y + shiftY;
-        shiftedSpritesArray.push_back(std::move(shifted));
+    for (auto& sprite : sprites) {
+        sprite.X = sprite.X + shiftX;
+        sprite.Y = sprite.Y + shiftY;
     }
     std::vector<CensorRect> shiftedCensorsArray;
     for (const auto& rect : censorRects) {
@@ -4855,7 +4892,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     exported->Width = sceneWidth;
     exported->Height = sceneHeight;
     exported->LotSize = lotSize;
-    exported->FloorDiagonals = floorDiagonals;
+    exported->FloorDiagonals = std::move(floorDiagonals);
     exported->TerrainHeights = TerrainHeights(lot, lotSize);
     exported->CameraOrientation = camera.Orientation();
     exported->OriginX = -shiftX;
@@ -4865,14 +4902,15 @@ SceneExporter::BuildResult SceneExporter::Build(
     exported->ViewLevel = viewLevel;
     exported->Stories = std::clamp(std::max(storiesOverride ? *storiesOverride : Stories(lot, &world), LotGeometry::IsBasement(viewLevel) ? 1 : viewLevel), 1,
                                    LotGeometry::MaxAboveGroundStories);
-    exported->Lighting = lighting;
+    exported->Lighting = std::move(lighting);
     exported->Textures = textures;
-    exported->Sprites = shiftedSpritesArray;
-    exported->SoundSources = soundSources;
-    exported->Terrain = shiftedTerrainArray;
+    if (!animating) wholeSceneSprites = sprites.size();
+    exported->Sprites = std::move(sprites);
+    exported->SoundSources = std::move(soundSources);
+    exported->Terrain = std::move(terrain);
     exported->PlacementLift = placementLift;
-    exported->Meshes = shiftedMeshesArray;
-    exported->CensorRects = shiftedCensorsArray;
+    exported->Meshes = std::move(meshes);
+    exported->CensorRects = std::move(shiftedCensorsArray);
     exported->Limitations = {"native engine scene"};
     {
         std::vector<std::string> sortedMissing;
@@ -4880,10 +4918,10 @@ SceneExporter::BuildResult SceneExporter::Build(
         std::stable_sort(sortedMissing.begin(), sortedMissing.end(), [](const std::string& a, const std::string& b) { return Base::CompareCulture(a, b) < 0; });
         exported->MissingResources = std::move(sortedMissing);
     }
-    exported->OverheadMap = overheadMap;
-    exported->OverheadFeedback = shiftedOverhead;
-    exported->SkillMeters = shiftedSkillMeters;
-    exported->VoxelMap = voxelMap;
+    exported->OverheadMap = std::move(overheadMap);
+    exported->OverheadFeedback = std::move(shiftedOverhead);
+    exported->SkillMeters = std::move(shiftedSkillMeters);
+    exported->VoxelMap = std::move(voxelMap);
     exported->Scenery = scenery;
     if (nonInteractiveIds.Count() != 0) {
         exported->NonInteractiveObjectIds.emplace();
@@ -4898,16 +4936,16 @@ SceneExporter::BuildResult SceneExporter::Build(
     }
     if (!lotThumbnail) exported->RoofStories = RoofStories(lot, lotSize, Stories(lot, &world));
     exported->OverhangLift = overhangLift;
-    exported->FloorRooms = viewFloorRooms;
-    exported->FloorLifts = floorLifts;
+    exported->FloorRooms = std::move(viewFloorRooms);
+    exported->FloorLifts = std::move(floorLifts);
     Lap("write");
     if (retain != nullptr) {
-        kept.Textures = textures;
         kept.BaseTextureCount = static_cast<int>(textures.size());
-        kept.SpriteTextures = spriteTextures;
-        kept.SpeechImageTextures = speechImageTextures;
-        kept.SpriteDepthTextures = spriteDepthTextures;
-        kept.FloorShadowTextures = floorShadowTextures;
+        kept.Textures = std::move(textures);
+        kept.SpriteTextures = std::move(spriteTextures);
+        kept.SpeechImageTextures = std::move(speechImageTextures);
+        kept.SpriteDepthTextures = std::move(spriteDepthTextures);
+        kept.FloorShadowTextures = std::move(floorShadowTextures);
         Base::HashSet<std::string> mergedWritten;
         if (previousWritten != nullptr && !prunedOldRevisionFiles) mergedWritten = *previousWritten;
         for (const auto& [key, unused] : files) {
@@ -4958,11 +4996,8 @@ SceneExporter::BuildResult SceneExporter::Build(
         kept.WallDepthTextureIds = exportedWallDepthTextures ? *exportedWallDepthTextures : decltype(Kept::WallDepthTextureIds){};
         kept.WallStripTextures = exportedWallStripTextures ? *exportedWallStripTextures : decltype(Kept::WallStripTextures){};
         kept.WallSplitTextureIds = exportedWallSplitTextures ? *exportedWallSplitTextures : decltype(Kept::WallSplitTextureIds){};
-        kept.UnshiftedTerrain = unshiftedTerrain;
-        kept.ShiftedTerrainArray = shiftedTerrainArray;
-        kept.UnshiftedStaticMeshes = exportedStaticMeshes;
-        kept.ShiftedStaticMeshes = shiftedStaticMeshesArray;
-        kept.StaticMeshVertices = meshVertices;
+        kept.StaticMeshCount = exportedStaticMeshCount;
+        kept.StaticMeshVertices = std::move(meshVertices);
         kept.StaticMinX = staticMinX;
         kept.StaticMaxX = staticMaxX;
         kept.StaticMinY = staticMinY;
@@ -5026,7 +5061,7 @@ SceneExporter::BuildResult SceneExporter::Build(
     (void)IsObjectTileInThumbnailLot; (void)Lap; (void)terrain; (void)meshVertices; (void)missingResources; (void)sprites; (void)meshes;
     (void)TileSpriteLightByte; (void)HeightAt; (void)TileTop; (void)EdgeLift; (void)RoofLift; (void)RoofCellLift; (void)AvatarElevation;
     (void)WallMountExtra; (void)nonInteractiveIds; (void)speechImageTextures; (void)spriteTextures; (void)spriteDepthTextures;
-    (void)FloorShadowAtFn; (void)IsWallObjectLowered; (void)directory; (void)lapText; (void)subTickAlpha; (void)wallSpriteStart; (void)wallSpriteEnd; (void)exportedStaticMeshes;
+    (void)FloorShadowAtFn; (void)IsWallObjectLowered; (void)directory; (void)lapText; (void)subTickAlpha; (void)wallSpriteStart; (void)wallSpriteEnd; (void)exportedStaticMeshCount;
     (void)thumbFootprintMinX; (void)thumbFootprintMaxX; (void)thumbFootprintMinY; (void)thumbFootprintMaxY; (void)exportedWallTextures;
     (void)exportedWallJunctionTextures; (void)exportedWallJunctionDepthTextures; (void)exportedWallDepthTextures; (void)exportedWallStripTextures;
     (void)exportedWallSplitTextures; (void)prebuiltRoofGrids; (void)prebuiltRoofCoverage; (void)totalLotStories; (void)cutawayWallPairs;

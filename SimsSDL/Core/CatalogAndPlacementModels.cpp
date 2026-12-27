@@ -323,7 +323,7 @@ PlacementPreview::GhostData PlacementPreview::GhostData::FromJson(const Base::Js
 
 void PlacementPreview::GhostData::Validate(bool wallSurface) const {
     if (!std::isfinite(X) || !std::isfinite(Y) || std::fabs(X) > 65536.0f || std::fabs(Y) > 65536.0f ||
-        Scene.Sprites.size() > 2048 || Scene.Textures.size() > 4096 || Scene.Meshes || Scene.TerrainVertices)
+        Scene.Sprites.size() > 2048 || Scene.Textures.size() > 4096 || Scene.Meshes || Scene.HasTerrain())
         throw ContentError("Invalid placement ghost");
 
     if (wallSurface)
@@ -379,18 +379,15 @@ std::vector<PlacementPreview::TileDiamond> PlacementPreview::TileDiamonds(const 
         throw ContentError("Invalid placement preview");
     const int width = *scene.LotWidth, height = *scene.LotHeight;
     const auto expected = static_cast<long long>(width) * height * 6;
-    const auto fits = [&](const std::vector<LotScene::TerrainVertex>* terrain) {
+    const auto fits = [&](const LotScene::TerrainList* terrain) {
         return terrain != nullptr && static_cast<long long>(terrain->size()) == expected;
     };
 
-    const std::vector<LotScene::TerrainVertex>* baseTerrain =
-        scene.TerrainVertices ? &*scene.TerrainVertices : nullptr;
-    int baseLevel = 1;
-    if (!fits(baseTerrain)) {
-        baseTerrain = scene.ConstructionVertices();
-        baseLevel = scene.SelectedLevel();
-    }
-    if (!fits(baseTerrain)) throw ContentError("Invalid placement preview");
+    // The ground if it covers the lot, else the floor being built on.
+    const bool onGround = static_cast<long long>(scene.TerrainCount()) == expected;
+    const LotScene::TerrainList* construction = onGround ? nullptr : scene.ConstructionVertices();
+    const int baseLevel = onGround ? 1 : scene.SelectedLevel();
+    if (!onGround && !fits(construction)) throw ContentError("Invalid placement preview");
 
     if (Ghost) Ghost->Validate();
 
@@ -406,7 +403,7 @@ std::vector<PlacementPreview::TileDiamond> PlacementPreview::TileDiamonds(const 
                 static_cast<float>(LotScene::Elevation(tile.Level) - LotScene::Elevation(baseLevel)) *
                 StoryLiftPerLevel;
             const auto corner = [&](std::size_t i) {
-                const auto& vertex = (*baseTerrain)[start + i];
+                const auto vertex = onGround ? scene.TerrainAt(start + i) : (*construction)[start + i];
                 return Base::Vector2{vertex.X, vertex.Y - lift};
             };
             const TileDiamond diamond{corner(0), corner(1), corner(2), corner(4), tile.Level};

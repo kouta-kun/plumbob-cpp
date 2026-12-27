@@ -2,6 +2,7 @@
 
 // LotScene.cs: the lot scene model, its validation and loading it from scene.json. The conversion from the
 // server's in-memory scene (FromExported and the To* helpers) and MeshVertexPool come with the live lot.
+#include <deque>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -163,6 +164,9 @@ struct LotScene {
         std::optional<std::uint8_t> DR, DG, DB, Grass;
     };
 
+    // In pieces: one array for a whole lot is larger than a fragmented 32 MB heap can give.
+    using TerrainList = std::deque<TerrainVertex>;
+
     struct SceneryType {
         std::uint32_t Guid = 0;
         std::string Name;
@@ -207,16 +211,30 @@ struct LotScene {
     std::optional<float> OriginX, OriginY;
     std::optional<std::vector<SoundSource>> SoundSources;
     std::optional<int> Stories;
-    std::optional<std::vector<TerrainVertex>> PlacementVertices;
+    std::optional<TerrainList> PlacementVertices;
     std::optional<std::vector<float>> OverhangLift;
     std::vector<Texture> Textures;
     std::vector<Sprite> Sprites;
-    std::optional<std::vector<TerrainVertex>> TerrainVertices;
+    // The ground as drawn. FromExported leaves it out and it is worked out from PlacementVertices a vertex at a time
+    // (HasTerrain, TerrainCount, TerrainAt): a second array of them was large and made again with every scene.
+    std::optional<TerrainList> TerrainVertices;
+    // How far PlacementVertices lie above the ground: a lift, and more for tiles under an overhang. Set by FromExported.
+    std::optional<float> PlacementLift;
+    std::vector<float> PlacementOverhang;
+    bool HasTerrain() const { return TerrainVertices || (PlacementLift && PlacementVertices); }
+    std::size_t TerrainCount() const {
+        if (TerrainVertices) return TerrainVertices->size();
+        return PlacementLift && PlacementVertices ? PlacementVertices->size() : 0;
+    }
+    TerrainVertex TerrainAt(std::size_t index) const;
+    void RestoreTerrain();  // fills in TerrainVertices, for comparing with a scene read from JSON
     std::optional<std::vector<bool>> TerrainEditable;
     std::optional<std::vector<std::vector<Sprite>>> Scenery;
     std::optional<std::vector<SceneryType>> SceneryTypes;
     std::optional<std::vector<std::int16_t>> TerrainHeights;
-    std::optional<std::vector<Mesh>> Meshes;
+    // A deque: a lot's meshes are over 200 KB in one piece as an array, which the PS2's heap may not have.
+    using MeshList = std::deque<Mesh>;
+    std::optional<MeshList> Meshes;
     std::vector<std::string> Limitations;
     bool LotThumbnail = false;
     std::optional<float> ThumbnailFootprintMinX, ThumbnailFootprintMaxX, ThumbnailFootprintMaxY;
@@ -233,7 +251,7 @@ struct LotScene {
                    ? static_cast<LotCamera>(*CameraOrientation)
                    : LotCamera::TopLeft;
     }
-    const std::vector<TerrainVertex>* ConstructionVertices() const {
+    const TerrainList* ConstructionVertices() const {
         if (PlacementVertices) return &*PlacementVertices;
         return TerrainVertices ? &*TerrainVertices : nullptr;
     }

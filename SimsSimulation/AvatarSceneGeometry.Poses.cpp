@@ -137,7 +137,7 @@ PoseList AvatarSceneGeometry::AnimationPose(XPerson* person, const Skeleton& ske
             }
         }
         const float weight = playback.EvaluatePracticeWeight(person->AnimatorMilliseconds, subTickAlpha);
-        pose = Pose::Sample(skeleton, *source->Animation, source->Curves, sampleFrame, pose, weight, playback.Loop, playback.InterpolatePose,
+        pose = Pose::Sample(skeleton, *source->Animation, *source->Curves.Decode(), sampleFrame, pose, weight, playback.Loop, playback.InterpolatePose,
                             playback.AllowUnblendedOverride, PoseScratch(static_cast<int>(skeleton.Bones.size())));
     }
     return pose;
@@ -209,7 +209,7 @@ std::optional<Vector3> AvatarSceneGeometry::ResolveAnchorBoneAvatarPositionCore(
             const auto animSource = ResolveAnimation(practice->Clip->Name);
             if (!animSource) continue;
             const float weight = practice->EvaluatePracticeWeight(person->AnimatorMilliseconds);
-            pose = Pose::Sample(skeleton, *animSource->Animation, animSource->Curves, practice->Frame, pose, weight, practice->Loop,
+            pose = Pose::Sample(skeleton, *animSource->Animation, *animSource->Curves.Decode(), practice->Frame, pose, weight, practice->Loop,
                                 practice->InterpolatePose, practice->AllowUnblendedOverride);
         }
         return pose->at(static_cast<std::size_t>(*boneIndex)).WorldTranslation;
@@ -271,7 +271,7 @@ std::optional<std::pair<float, float>> AvatarSceneGeometry::LocomotionStridesCor
         if (!markerOne || markerOne->Bone.empty() || !markerTwo || markerTwo->Bone.empty()) return std::nullopt;
         const int frameCount = animationSource->Animation->PlaybackFrameCount();
         if (frameCount <= 0) return std::nullopt;
-        const auto strides = Pose::LocomotionStrides(skeleton, *animationSource->Animation, animationSource->Curves,
+        const auto strides = Pose::LocomotionStrides(skeleton, *animationSource->Animation, *animationSource->Curves.Decode(),
                                                      markerOne->NormalizedTime * static_cast<float>(frameCount), markerOne->Bone,
                                                      markerTwo->NormalizedTime * static_cast<float>(frameCount), markerTwo->Bone);
         return std::make_pair(strides.MarkerOneStride, strides.MarkerTwoStride);

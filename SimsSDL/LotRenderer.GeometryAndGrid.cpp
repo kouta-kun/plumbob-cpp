@@ -132,9 +132,9 @@ void AppendUnplaceableSymbol(std::vector<TerrainVertex>& vertices, const Diamond
 
 // The depth of each terrain vertex, from the tile corner it sits on.
 std::optional<std::vector<float>> TerrainDepth(const LotScene& scene) {
-    if (!scene.LotWidth || !scene.LotHeight || !scene.TerrainVertices) return std::nullopt;
+    if (!scene.LotWidth || !scene.LotHeight || !scene.HasTerrain()) return std::nullopt;
     const int width = *scene.LotWidth, height = *scene.LotHeight;
-    const auto count = scene.TerrainVertices->size();
+    const auto count = scene.TerrainCount();
     if (count != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 6) return std::nullopt;
 
     const int orientation = (scene.CameraOrientation.value_or(0) % 4 + 4) % 4;
@@ -159,15 +159,33 @@ std::optional<std::vector<float>> TerrainDepth(const LotScene& scene) {
 
 // Every mesh shares one buffer; an empty slot stands for a mesh with no vertices.
 std::vector<std::optional<LotRenderer::MeshSlice>> LotRenderer::MakeCombinedMeshes(
-    const std::vector<LotScene::Mesh>& meshes, std::optional<FloorDepthSlice>* floorDepth) {
+    const LotScene::MeshList& meshes, std::optional<FloorDepthSlice>* floorDepth) {
     if (floorDepth) floorDepth->reset();
     std::vector<std::optional<MeshSlice>> slices(meshes.size());
+    // The meshes share vertex buffers of a bounded size (a larger mesh has one to itself): one for all of them is larger
+    // than a fragmented 32 MB heap can give.
+    constexpr std::size_t Shared = 2048;
     std::vector<Stored<AvatarVertex>::Type> combined, floors;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges(meshes.size());
+    combined.reserve(Shared);
+    std::size_t floorCount = 0, begin = 0;
+    for (const auto& mesh : meshes)
+        if (IsBiasedFloor(mesh)) floorCount += mesh.Vertices.size();
+    floors.reserve(floorCount);
     int floorTexture = 0;
+    const auto flush = [&](std::size_t end) {
+        const auto buffer = GPU.MakeStorageBuffer(combined);
+        std::uint32_t first = 0;
+        for (; buffer && begin < end; begin++) {
+            const auto size = static_cast<std::uint32_t>(meshes[begin].Vertices.size());
+            if (size != 0) slices[begin] = MeshSlice{buffer, first, size};
+            first += size;
+        }
+        begin = end;
+        combined.clear();
+    };
     for (std::size_t i = 0; i < meshes.size(); i++) {
         const auto& vertices = meshes[i].Vertices;
-        ranges[i] = {static_cast<std::uint32_t>(combined.size()), static_cast<std::uint32_t>(vertices.size())};
+        if (!combined.empty() && combined.size() + vertices.size() > Shared) flush(i);
         const bool biased = IsBiasedFloor(meshes[i]);
         for (const auto& v : vertices) {
             auto vertex = ToAvatarVertex(v);
@@ -179,49 +197,73 @@ std::vector<std::optional<LotRenderer::MeshSlice>> LotRenderer::MakeCombinedMesh
         }
         if (biased && !vertices.empty()) floorTexture = meshes[i].Texture;
     }
-    const auto total = static_cast<std::uint32_t>(combined.size());
-    combined.insert(combined.end(), floors.begin(), floors.end());
-    const auto buffer = GPU.MakeStorageBuffer(combined);
-    if (!buffer) return slices;
-    if (floorDepth && !floors.empty())
-        *floorDepth = FloorDepthSlice{{buffer, total, static_cast<std::uint32_t>(floors.size())}, floorTexture};
-    for (std::size_t i = 0; i < meshes.size(); i++)
-        if (ranges[i].second != 0) slices[i] = MeshSlice{buffer, ranges[i].first, ranges[i].second};
+    flush(meshes.size());
+    if (floorDepth && !floors.empty()) {
+        const auto count = static_cast<std::uint32_t>(floors.size());
+        if (const auto buffer = GPU.MakeStorageBuffer(floors)) *floorDepth = FloorDepthSlice{{buffer, 0, count}, floorTexture};
+    }
     return slices;
 }
 
-GPUBufferPtr LotRenderer::MakeTerrain(const std::vector<LotScene::TerrainVertex>& vertices,
+GPUBufferPtr LotRenderer::MakeLotTerrain(bool skipOuterSkirtRing, GPUBufferPtr reuse) {
+    return MakeTerrain(scene_->TerrainCount(), [this](std::size_t i) { return scene_->TerrainAt(i); }, TerrainDepth(*scene_),
+                       skipOuterSkirtRing, nullptr, std::move(reuse));
+}
+
+GPUBufferPtr LotRenderer::MakeTerrain(std::size_t count, const std::function<LotScene::TerrainVertex(std::size_t)>& vertexAt,
                                       const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing,
-                                      const std::vector<std::uint32_t>* indices) {
-    if (vertices.empty()) return nullptr;
+                                      const std::vector<std::uint32_t>* indices, GPUBufferPtr reuse) {
+    if (count == 0) return nullptr;
     const auto unit = [](std::uint8_t component) { return component / 255.0f; };
     const int lotW = scene_->LotWidth.value_or(0), lotH = scene_->LotHeight.value_or(0);
     const bool canSkipRing = skipOuterSkirtRing && lotW > 2 && lotH > 2 &&
-                             vertices.size() == static_cast<std::size_t>(lotW) * static_cast<std::size_t>(lotH) * 6;
+                             count == static_cast<std::size_t>(lotW) * static_cast<std::size_t>(lotH) * 6;
     std::vector<Stored<TerrainVertex>::Type> buffer;
     // The PS2 keeps each point once and draws by index; elsewhere the corners are written out.
 #ifdef _EE
-    const bool byIndex = indices && vertices.size() <= 0x10000;
+    const bool byIndex = indices && count <= 0x10000;
 #else
     const bool byIndex = false;
 #endif
-    const std::size_t corners = indices && !byIndex ? indices->size() : vertices.size();
-    buffer.reserve(corners);
+    const std::size_t corners = indices && !byIndex ? indices->size() : count;
+    // PS2: a lot's ground is the same size at every rebuild, so it is written over the last one where it is; the
+    // tiles the surroundings draw stay in as empty triangles to keep it so.
+    Stored<TerrainVertex>::Type* into = nullptr;
+#ifdef _EE
+    if (!indices) {
+        const std::size_t bytes = corners * sizeof(Stored<TerrainVertex>::Type);
+        if (!reuse || reuse->ByteSize != bytes || reuse.use_count() != 1) {
+            reuse = nullptr;
+            reuse = GPU.MakeTerrainInPlace(static_cast<int>(corners));
+        }
+        reuse->Bounds.clear();
+        into = reinterpret_cast<Stored<TerrainVertex>::Type*>(reuse->Cpu.data());
+    }
+#endif
+    if (!into) buffer.reserve(corners);
     for (std::size_t corner = 0; corner < corners; corner++) {
         const std::size_t index = indices && !byIndex ? (*indices)[corner] : corner;
         if (canSkipRing) {
             const int tile = static_cast<int>(index / 6);
             const int tx = tile % lotW, ty = tile / lotW;
-            if (tx == 0 || ty == 0 || tx == lotW - 1 || ty == lotH - 1) continue;
+            if (tx == 0 || ty == 0 || tx == lotW - 1 || ty == lotH - 1) {
+                if (into) into[corner] = {};
+                continue;
+            }
         }
-        const auto& vertex = vertices[index];
+        const auto vertex = vertexAt(index);
         const Base::Vector4 light{unit(vertex.R), unit(vertex.G), unit(vertex.B), 1.0f};
         const Base::Vector4 dark =
             vertex.DR ? Base::Vector4{unit(*vertex.DR), unit(vertex.DG.value_or(0)), unit(vertex.DB.value_or(0)), 1.0f}
                       : Base::Vector4{light.X * 0.2f, light.Y * 0.45f, light.Z * 0.15f, 1.0f};
         const float depth = depths && index < depths->size() ? (*depths)[index] : 1.0f;
-        buffer.push_back(GPUContext::Kept(TerrainVertex{{vertex.X, vertex.Y}, {unit(vertex.Grass.value_or(0)), depth}, light, dark}));
+        const auto kept = GPUContext::Kept(TerrainVertex{{vertex.X, vertex.Y}, {unit(vertex.Grass.value_or(0)), depth}, light, dark});
+        if (into)
+            into[corner] = kept;
+        else
+            buffer.push_back(kept);
     }
+    if (into) return reuse;
     if (!byIndex) return GPU.MakeStorageBuffer(buffer);
     return GPU.MakeIndexedTerrain(buffer, *indices);
 }
@@ -238,8 +280,10 @@ void LotRenderer::UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer*
         [&] {
             // The surroundings draw the lot's outermost ring themselves.
             if (first && !surroundings.Terrain.empty())
-                terrainBuffer_ = MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_), true);
-            surroundingsTerrain_ = MakeTerrain(surroundings.Terrain, surroundings.Depths, false, &surroundings.Indices);
+                terrainBuffer_ = MakeLotTerrain(true, std::move(terrainBuffer_));
+            surroundingsTerrain_ = MakeTerrain(
+                surroundings.Terrain.size(), [&](std::size_t i) { return surroundings.Terrain[i]; }, surroundings.Depths, false,
+                &surroundings.Indices);
             const auto slices = MakeCombinedMeshes(surroundings.Roads);
             surroundingsRoads_.clear();
             for (std::size_t i = 0; i < slices.size(); i++)
@@ -316,7 +360,7 @@ void LotRenderer::ClearAppearancePreview(std::optional<int> key) {
         previews_.clear();
 }
 
-std::vector<GPUBufferPtr> LotRenderer::MakeMeshes(const std::vector<LotScene::Mesh>& meshes, float previewScale,
+std::vector<GPUBufferPtr> LotRenderer::MakeMeshes(const LotScene::MeshList& meshes, float previewScale,
                                                   float maxProjectedY, float centerV, float& maxTurntableSpan) {
     const bool hasTurntableBasis = previewScale > 0.0f && std::isfinite(previewScale) && std::isfinite(maxProjectedY) &&
                                    std::isfinite(centerV);
@@ -522,11 +566,10 @@ void LotRenderer::RebuildBuildGridBuffers(SDL_GPUCommandBuffer* command) {
     buildGridLevel1_ = nullptr;
     buildGridLevel2_ = nullptr;
     buildGridFoundation_ = nullptr;
-    if (!scene_ || !scene_->LotWidth || !scene_->LotHeight || !scene_->TerrainVertices) return;
+    if (!scene_ || !scene_->LotWidth || !scene_->LotHeight || !scene_->HasTerrain()) return;
     const LotScene& scene = *scene_;
     const int width = *scene.LotWidth, height = *scene.LotHeight;
-    const auto& terrain = *scene.TerrainVertices;
-    if (terrain.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 6) return;
+    if (scene.TerrainCount() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 6) return;
 
     const int heightStride = width + 1;
     const auto* heights =
@@ -537,7 +580,8 @@ void LotRenderer::RebuildBuildGridBuffers(SDL_GPUCommandBuffer* command) {
     const auto corners = [&](int x, int y, float raised) {
         const auto start = static_cast<std::size_t>(y * width + x) * 6;
         const auto at = [&](std::size_t i) {
-            return Base::Vector2{terrain[start + i].X, terrain[start + i].Y - raised};
+            const auto vertex = scene.TerrainAt(start + i);
+            return Base::Vector2{vertex.X, vertex.Y - raised};
         };
         return Diamond{at(0), at(1), at(2), at(4)};
     };

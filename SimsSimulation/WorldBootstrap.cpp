@@ -103,7 +103,12 @@ std::shared_ptr<const IffFile> ReadGlobalSprites(const std::string& gameRoot) {
     for (const auto& folder : folders) {
         for (const auto& file : Base::Directory::EnumerateFiles(folder)) {
             if (Base::EqualsOrdinalIgnoreCase(Base::Path::GetFileName(file), "Sprites.iff"))
+#ifdef _EE
+                // Speech and thought balloons' art: read a picture at a time, when one is first drawn.
+                return std::make_shared<const IffFile>(IffFile::OpenLazyReadOnly(file));
+#else
                 return std::make_shared<const IffFile>(IffFile::Open(file));
+#endif
         }
     }
     return nullptr;
@@ -239,7 +244,13 @@ WorldBootstrap WorldBootstrap::Load(const std::string& gameRoot, const std::stri
         std::exit(0);  // heap profiling of the registry scan alone (exit, not _Exit: the profiler flushes at exit)
     }
     mark("global library open");
-    FilePointer lot = options.PreloadedLot ? options.PreloadedLot : std::make_shared<const IffFile>(IffFile::Open(fullLotPath));
+#ifdef _EE
+    // A saved lot is mostly its two thumbnails, which only a save wants (copying them).
+    const auto openLot = [&] { return IffFile::OpenDeferring(fullLotPath, ResourceType::Bmp); };
+#else
+    const auto openLot = [&] { return IffFile::Open(fullLotPath); };
+#endif
+    FilePointer lot = options.PreloadedLot ? options.PreloadedLot : std::make_shared<const IffFile>(openLot());
     SimulationWorld::ByShort<SimulationWorld::GuidRemap> remappedByTypeIndex;
     if (options.ObjectMigrations != nullptr && options.ObjectMigrations->Count() > 0) {
         const auto tables = lot->OfType(ResourceType::Parse("objt"));

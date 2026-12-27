@@ -31,7 +31,7 @@ struct SceneViewport {
 };
 
 // Screen bounds as (minX, minY, maxX, maxY); a mesh with no vertices gets an empty box.
-std::vector<Base::Vector4> ComputeMeshBounds(const std::vector<LotScene::Mesh>& meshes);
+std::vector<Base::Vector4> ComputeMeshBounds(const LotScene::MeshList& meshes);
 
 // The alpha of each pixel of a texture, or the depth bytes of a depth texture.
 using PickMask = std::vector<std::uint8_t>;

@@ -78,6 +78,26 @@ Figures are for house 5. "PCSX2" means the emulator, not hardware. Memory detail
 |---|---|
 | Spilling scene textures to disk (saved 17 MB) | the PS2 cannot write temporary files |
 
+## Dropped until needed again
+
+House 5 played for a few minutes (PCSX2). Reload times are CPU time in the emulator; disc times assume a 4x DVD drive
+(5.4 MB/s at best, a seek about 100 ms), which PCSX2 does not model.
+
+| What | Effect | Cost when wanted again | Upstream |
+|---|---|---|---|
+| Animation curves kept as the files have them (a seventh of the size) and decoded when sampled: those of the last 2 s stay, older ones only within 256 KB (`PackedCurves`) | 82 clips in 4 min of play: 2.4 MB of floats before, about 0.6 MB now, and it grows a seventh as fast | 2 ms for a 30 KB clip, 8 ms at most; no disc; about 0.2 a second beyond first uses | no |
+| Curve files read for a clip's root motion are not kept | 0.33 MB after the same 4 min | the file read again if two clips share it | maybe: check the C# dictionary |
+| The exporter keeps no copy of the static terrain and meshes beside the scene it exported; a rebuild takes them from that. Terrain and meshes are moved into place where they are, and the terrain arrays (exporter and renderer scene) are kept in pieces | Exporter allocations 2.48 MB to 1.59 MB while playing, and no second copy during a re-export | none (arithmetic only) | maybe |
+| The renderer's scene keeps no array of the ground as drawn: it is worked out from the placement vertices a vertex at a time (`LotScene::TerrainAt`) | 0.31 MB, and one large allocation fewer at every re-export | none | no |
+| Large pictures in the loaded lot file (its thumbnails) stay on the disc (`IffFile::OpenDeferring`) | 0.3 MB of 0.38 | a read when the lot is rebuilt (a build mode edit, which also holds them again) | no |
+| `GameData/Sprites.iff` (speech balloons, icons) read a picture at a time | about 0.34 MB | one small read, up to about 0.12 s if not cached; 8 in 6 min of play | maybe |
+
+## Large allocations split
+
+| What | Effect | Upstream |
+|---|---|---|
+| Lot meshes share vertex buffers of 2048 vertices (64 KB) instead of one for all of them; the last scene's buffers are freed before the new ones are made | the re-export asked for 512 KB in one piece | no |
+
 ## Under consideration
 
 ## Memory
@@ -119,6 +139,12 @@ after trimming). The heap there is fragmented, so what matters is large contiguo
 | Disc cache of 13 blocks, not 24 (PS2): as many as the unloaded overlay's memory holds, so none of the heap while playing | about 0.7 MB while playing; lot load about 2 s longer | no |
 | Route search's cells, links and neighbours in deques (512-byte pieces), not arrays of up to 450 KB; a search that runs out of memory gives up the walk | with a stock 32 MB, no failed searches in a short run, where there were many | no: a PC has the memory |
 | The scene exporter's mesh lists are deques, not arrays (one re-export asked for 336 KB in one piece) | that request no longer fails, but a stock 32 MB run still runs out, about as early | no: a PC has the memory |
+| A rebuild takes the last scene over: its data is moved, not copied, the terrain and sprite arrays are refilled where they are, and a cutaway change edits the scene it had (PS2, where nothing else holds the scene by then) | with the next four, stock 32 MB runs last 6 to 12 game minutes or more instead of 3.5; most still run out | maybe: a PC client would have to say when it is done with a scene |
+| A scene that reuses nothing lets the last one go before it is built | see above | maybe |
+| The renderer's mesh lists are deques, with the lot's ground written into the buffer of the last one, its outer ring kept as empty triangles | see above | the deques no; the buffer maybe |
+| The renderer's sprite and texture lists have spare room for animation frames | see above | maybe |
+| The exporter's sprite list is reserved at the last whole scene's size | see above | yes |
+| zlib compresses with a 4 KB window and small tables on the PS2: its default state is 64 KB pieces | removes one of the requests that failed | no |
 
 ## Buy and build mode
 

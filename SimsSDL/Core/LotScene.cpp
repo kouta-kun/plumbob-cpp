@@ -101,12 +101,25 @@ void Get(const Json& json, OverheadFeedbackDescriptor& out);
 void Get(const Json& json, SkillMeterDescriptor& out);
 template <class T>
 void Get(const Json& json, std::vector<T>& out);
+template <class T>
+void Get(const Json& json, std::deque<T>& out);
 
 template <class T>
 void Get(const Json& json, std::vector<T>& out) {
     if (!json.IsArray()) Bad("expected an array");
     out.clear();
     out.reserve(json.Items().size());
+    for (const auto& item : json.Items()) {
+        T value{};
+        Get(item, value);
+        out.push_back(std::move(value));
+    }
+}
+
+template <class T>
+void Get(const Json& json, std::deque<T>& out) {
+    if (!json.IsArray()) Bad("expected an array");
+    out.clear();
     for (const auto& item : json.Items()) {
         T value{};
         Get(item, value);
@@ -413,9 +426,9 @@ bool Finite(T value) {
 using Exporter = SimsSimulation::SceneExporter;
 
 template <class Out, class List, class Convert>
-std::vector<Out> Each(const List& source, Convert convert) {
+std::vector<Out> Each(const List& source, Convert convert, std::size_t room = 0) {
     std::vector<Out> result;
-    result.reserve(source.size());
+    result.reserve(source.size() + room);
     for (const auto& item : source) result.push_back(convert(item));
     return result;
 }
@@ -560,36 +573,31 @@ LotScene FromExported(const Exporter::ExportedLotScene& payload) {
     if (payload.Lighting) s.Lighting = ToLighting(*payload.Lighting);
     s.Textures = Each<LotScene::Texture>(payload.Textures, [](const Exporter::Texture& t) {
         return LotScene::Texture{t.File, t.StoredWidth(), t.StoredHeight(), t.Encoding};
-    });
-    s.Sprites = Each<LotScene::Sprite>(payload.Sprites, ToSprite);
+    }, 128);
+    s.Sprites = Each<LotScene::Sprite>(payload.Sprites, ToSprite, 256);  // room for animation frames
     s.SoundSources = Each<LotScene::SoundSource>(payload.SoundSources, [](const Exporter::SoundSourceRecord& r) {
         return LotScene::SoundSource{r.ObjectID, r.Level, r.X, r.Y, r.Z};
     });
 
     const std::size_t terrainCount = payload.Terrain.size();
-    const auto lotSize = static_cast<std::size_t>(payload.LotSize);
     if (!payload.LotThumbnail) {
         auto& placement = s.PlacementVertices.emplace();
-        placement.reserve(terrainCount);
         for (std::size_t i = 0; i < terrainCount; i++) {
             const auto& vertex = payload.Terrain[i];
             const float overhang = payload.OverhangLift && i / 6 < payload.OverhangLift->size() ? (*payload.OverhangLift)[i / 6] : 0.f;
             placement.push_back(ToTerrainVertex(vertex, vertex.Y - payload.PlacementLift - overhang));
         }
     }
-    // The outer ring of tiles is flattened to one colour per tile.
-    const bool collapseOuterRing = !payload.LotThumbnail && terrainCount == lotSize * lotSize * 6;
-    auto& terrain = s.TerrainVertices.emplace();
-    terrain.reserve(terrainCount);
-    for (std::size_t i = 0; i < terrainCount; i++) {
-        const std::size_t tile = i / 6;
-        const bool edge = collapseOuterRing && (tile % lotSize == 0 || tile % lotSize == lotSize - 1 || tile / lotSize == 0 ||
-                                                tile / lotSize == lotSize - 1);
-        const auto& vertex = payload.Terrain[edge ? tile * 6 : i];
-        terrain.push_back(ToTerrainVertex(vertex, vertex.Y));
+    if (payload.LotThumbnail) {  // no placement vertices: the ground is stored as drawn
+        auto& terrain = s.TerrainVertices.emplace();
+        for (const auto& vertex : payload.Terrain) terrain.push_back(ToTerrainVertex(vertex, vertex.Y));
+    } else {
+        s.PlacementLift = payload.PlacementLift;
+        if (payload.OverhangLift) s.PlacementOverhang = *payload.OverhangLift;
     }
 
-    s.Meshes = Each<LotScene::Mesh>(payload.Meshes, ToMesh);
+    s.Meshes.emplace();
+    for (const auto& mesh : payload.Meshes) s.Meshes->push_back(ToMesh(mesh));
     s.CensorRects = Each<LotScene::CensorRect>(payload.CensorRects, [](const Exporter::CensorRect& r) {
         return LotScene::CensorRect{r.X, r.Y, r.Width, r.Height, r.Depth};
     });
@@ -642,6 +650,25 @@ void LotScene::WaterSurface::Validate(std::uint16_t pattern) const {
     const auto expectedSprite = static_cast<std::uint16_t>((pattern == 65535 ? 0x410 : 0x800) + variant);
     if (Sprite != expectedSprite || Corners != expected)
         throw ContentError("Water surface sprites do not match adjacent tiles");
+}
+
+LotScene::TerrainVertex LotScene::TerrainAt(std::size_t index) const {
+    if (TerrainVertices) return (*TerrainVertices)[index];
+    // The outer ring of tiles is flattened to one point and colour per tile.
+    const auto& placement = *PlacementVertices;
+    const std::size_t size = LotWidth ? static_cast<std::size_t>(*LotWidth) : 0, tile = index / 6;
+    const bool edge = size > 0 && placement.size() == size * size * 6 &&
+                      (tile % size == 0 || tile % size == size - 1 || tile / size == 0 || tile / size == size - 1);
+    TerrainVertex vertex = placement[edge ? tile * 6 : index];
+    vertex.Y += *PlacementLift + (tile < PlacementOverhang.size() ? PlacementOverhang[tile] : 0.f);
+    return vertex;
+}
+
+void LotScene::RestoreTerrain() {
+    if (TerrainVertices || !HasTerrain()) return;
+    TerrainList terrain;
+    for (std::size_t i = 0; i < TerrainCount(); i++) terrain.push_back(TerrainAt(i));
+    TerrainVertices = std::move(terrain);
 }
 
 std::optional<int> LotScene::FloorRoom(int x, int y, int half) const {
@@ -933,7 +960,7 @@ void LotScene::Validate(const ValidatedState& validated, bool wallSurface, bool 
     }
 
     if (!wallSurface && (LotWidth || LotHeight)) {
-        const auto count = TerrainVertices ? static_cast<long long>(TerrainVertices->size()) : -1;
+        const auto count = HasTerrain() ? static_cast<long long>(TerrainCount()) : -1;
         const bool validCount = lotTiles >= 0 && count >= 0 &&
                                 (LotThumbnail ? count <= lotTiles * 6 && count % 6 == 0 : count == lotTiles * 6);
         if (!LotWidth || !LotHeight || *LotWidth < 1 || *LotWidth > 128 || *LotHeight < 1 || *LotHeight > 128 ||

@@ -1,6 +1,7 @@
 #pragma once
 
 // LotRenderer.cs: a lot, its surroundings, and the placement grid and ghosts over it. Not ported yet: the sprite atlas, floor brushes, upscaling and plugin passes.
+#include <functional>
 #include <array>
 #include <map>
 #include <memory>
@@ -198,7 +199,7 @@ private:
                         const GPUBufferPtr& overlayBatch);
     void EncodePreview(const PreviewMeshes& preview, int key, Base::Vector4 rect, SDL_GPURenderPass* pass,
                        SDL_GPUCommandBuffer* command, Base::Vector2 canvas, SDL_GPUSampleCount sampleCount);
-    std::vector<GPUBufferPtr> MakeMeshes(const std::vector<LotScene::Mesh>& meshes, float previewScale,
+    std::vector<GPUBufferPtr> MakeMeshes(const LotScene::MeshList& meshes, float previewScale,
                                          float maxProjectedY, float centerV, float& maxTurntableSpan);
     void EncodeOverlayRuns(int phase, const GPUBufferPtr& batch, SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* command,
                            Base::Vector2 canvas, SDL_GPUSampleCount sampleCount);
@@ -212,12 +213,13 @@ private:
     float SpriteFringeModeFlag() const { return AntiAliasedSprites ? 2.0f + SpriteQualityBits() : -1.0f; }
 
     // LotRenderer.GeometryAndGrid.cs
-    std::vector<std::optional<MeshSlice>> MakeCombinedMeshes(const std::vector<LotScene::Mesh>& meshes,
+    std::vector<std::optional<MeshSlice>> MakeCombinedMeshes(const LotScene::MeshList& meshes,
                                                              std::optional<FloorDepthSlice>* floorDepth = nullptr);
     // Depths come with the vertices of the surroundings; without them they follow from the lot's tiles.
-    GPUBufferPtr MakeTerrain(const std::vector<LotScene::TerrainVertex>& vertices,
+    GPUBufferPtr MakeLotTerrain(bool skipOuterSkirtRing = false, GPUBufferPtr reuse = {});
+    GPUBufferPtr MakeTerrain(std::size_t count, const std::function<LotScene::TerrainVertex(std::size_t)>& vertexAt,
                              const std::optional<std::vector<float>>& depths, bool skipOuterSkirtRing = false,
-                             const std::vector<std::uint32_t>* indices = nullptr);
+                             const std::vector<std::uint32_t>* indices = nullptr, GPUBufferPtr reuse = {});
     // Grows the ground, roads and trees around the lot to cover the canvas.
     void UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer* command);
     std::pair<GPUBufferPtr, GPUTexturePtr> DepthResetQuad();

@@ -139,8 +139,13 @@ public:
     };
     struct AnimationSource {
         const SimsEngine::Formats::Animation* Animation = nullptr;
-        SimsEngine::Formats::AnimationCurves Curves;
+        SimsEngine::Formats::PackedCurves Curves;  // decoded when sampled
         std::shared_ptr<const SimsEngine::Formats::CharacterData> Owner;  // keeps Animation alive
+        AnimationSource(const SimsEngine::Formats::Animation* animation, std::shared_ptr<const SimsEngine::Formats::CharacterData> owner,
+                        Base::ReadOnlyMemory data, std::string source)
+            : Animation(animation),
+              Curves(std::move(data), std::move(source), animation->TranslationCount, animation->RotationCount),
+              Owner(std::move(owner)) {}
     };
     struct SkateMesh {
         std::vector<Base::Vector3> Positions;

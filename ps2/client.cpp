@@ -24,6 +24,7 @@
 #include <memory>
 #include <string>
 
+#include "SimsEngine/Formats/AnimationCurves.hpp"
 #include "SimsSDL/Core/Packs.hpp"
 #include "SimsSDL/Core/BitmapAndFontDecoders.hpp"
 #include "SimsSDL/GL1.hpp"
@@ -432,11 +433,13 @@ int main(int argc, char** argv) {
     SimsSimulation::SceneExporter::PaletteArt = true;
     SimsSimulation::SceneExporter::HalfArt = true;
     SimsSimulation::SceneExporter::SurroundingPlants = false;
+    SimsEngine::Formats::PackedCurves::Budget = 256 * 1024;  // of decoded animations not in use just now
     ChangeThreadPriority(GetThreadId(), ThreadPriority);
     ps2::InitScreen();
     ps2::oom::Init();
     // Cheapest to get back first.
     ps2::oom::Add("disc cache", ps2::DropCacheBlocks);
+    ps2::oom::Add("decoded animations", SimsEngine::Formats::PackedCurves::ReleaseDecoded);
     ps2::oom::Add("decoded art", SimsSimulation::SceneExporter::ReleaseDecodedArt);
     Report("start");
 

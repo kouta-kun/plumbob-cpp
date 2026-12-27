@@ -1,5 +1,9 @@
 #include "SimsEngine/Formats/AnimationCurves.hpp"
 
+#include <array>
+#include <chrono>
+#include <mutex>
+
 #include "Base/BinaryPrimitives.hpp"
 
 namespace SimsEngine::Formats {
@@ -19,6 +23,81 @@ AnimationCurves AnimationCurveFile::Read(const Base::ReadOnlyMemory& data, const
                            std::to_string(translationFrames) + " translation and " + std::to_string(rotationFrames) +
                            " rotation frames");
     return AnimationCurves{std::move(translations), std::move(rotations)};
+}
+
+namespace {
+
+// A fixed table, so that nothing about it allocates.
+struct Decoded {
+    const PackedCurves* Of = nullptr;
+    std::shared_ptr<const AnimationCurves> Curves;
+    std::size_t Bytes = 0;
+    std::uint32_t Used = 0;  // Now() then
+};
+// Never destroyed: a PackedCurves may be, at exit, after this file's statics would have been.
+union Table {
+    std::array<Decoded, 64> entries;
+    Table() : entries() {}
+    ~Table() {}
+} table;
+auto& decoded = table.entries;
+std::mutex decodedLock;
+
+std::uint32_t Now() {
+    return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+}  // namespace
+
+std::size_t PackedCurves::Budget = 8 * 1024 * 1024;
+
+PackedCurves::~PackedCurves() {
+    const std::lock_guard guard(decodedLock);
+    for (auto& entry : decoded)
+        if (entry.Of == this) entry = Decoded{};
+}
+
+std::shared_ptr<const AnimationCurves> PackedCurves::Decode() const {
+    {
+        const std::lock_guard guard(decodedLock);
+        for (auto& entry : decoded)
+            if (entry.Of == this) {
+                entry.Used = Now();
+                return entry.Curves;
+            }
+    }
+    // Not under the lock: allocating may call ReleaseDecoded.
+    auto made = std::make_shared<const AnimationCurves>(
+        AnimationCurveFile::Read(Data, Source, TranslationFrames, RotationFrames));
+    const std::size_t bytes = (made->Translations.size() + made->Rotations.size()) * sizeof(float);
+    const std::lock_guard guard(decodedLock);
+    // Room for it.
+    const std::uint32_t now = Now();
+    for (;;) {
+        std::size_t total = 0;
+        Decoded *oldest = nullptr, *free = nullptr;
+        for (auto& entry : decoded) {
+            if (!entry.Of) {
+                free = &entry;
+                continue;
+            }
+            total += entry.Bytes;
+            if (!oldest || now - entry.Used > now - oldest->Used) oldest = &entry;
+        }
+        const bool fits = total + bytes <= Budget || !oldest || now - oldest->Used < RecentMilliseconds;
+        if (free && fits) {
+            *free = Decoded{this, made, bytes, now};
+            return made;
+        }
+        *oldest = Decoded{};
+    }
+}
+
+void PackedCurves::ReleaseDecoded() {
+    const std::unique_lock guard(decodedLock, std::try_to_lock);
+    if (!guard) return;
+    for (auto& entry : decoded) entry = Decoded{};
 }
 
 std::vector<float> AnimationCurveFile::BuildDeltaTable() {

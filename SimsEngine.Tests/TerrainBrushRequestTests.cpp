@@ -38,7 +38,7 @@ LotScene HeightScene(int width, int height, std::int16_t base = 5) {
 // A flat lot drawn as a diamond grid, so that picking has something to hit.
 LotScene FlatScene(int size) {
     LotScene scene = HeightScene(size, size);
-    std::vector<LotScene::TerrainVertex> vertices;
+    LotScene::TerrainList vertices;
     const auto ground = [](int vx, int vy) { return Vector2{320.0f + (vx - vy) * 32.0f, 100.0f + (vx + vy) * 16.0f}; };
     for (int y = 0; y < size; y++) {
         for (int x = 0; x < size; x++) {

@@ -79,7 +79,7 @@ Base::Vector2 SceneViewport::ClampedPan(Base::Vector2 pan, const LotScene& scene
     return {std::min(std::max(pan.X, -limit.X), limit.X), std::min(std::max(pan.Y, -limit.Y), limit.Y)};
 }
 
-std::vector<Base::Vector4> ComputeMeshBounds(const std::vector<LotScene::Mesh>& meshes) {
+std::vector<Base::Vector4> ComputeMeshBounds(const LotScene::MeshList& meshes) {
     constexpr float most = std::numeric_limits<float>::max();
     std::vector<Base::Vector4> bounds;
     bounds.reserve(meshes.size());

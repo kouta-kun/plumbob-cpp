@@ -219,7 +219,7 @@ HouseholdAppearancePreview HouseholdAppearancePreview::FromJson(const Base::Json
                 texture.Encoding = encoding->GetString();
             textures.push_back(std::move(texture));
         }
-    std::vector<LotScene::Mesh> meshes;
+    LotScene::MeshList meshes;
     if (meshList != nullptr)
         for (const auto& item : meshList->Items()) {
             LotScene::Mesh mesh;
@@ -249,8 +249,7 @@ std::pair<HouseholdAppearancePreview, std::vector<Base::Bytes>> HouseholdAppeara
         textures.reserve(direct->Textures.size());
         for (const auto& t : direct->Textures) textures.push_back({t.File, t.Width, t.Height, t.Encoding});
 
-        std::vector<LotScene::Mesh> meshes;
-        meshes.reserve(direct->Meshes.size());
+        LotScene::MeshList meshes;
         for (const auto& m : direct->Meshes) {
             LotScene::Mesh mesh;
             mesh.Texture = m.Texture;

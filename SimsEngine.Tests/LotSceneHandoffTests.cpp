@@ -160,7 +160,9 @@ TEST_SUITE("LotSceneHandoffTests") {
             // Reading the bytes would mean the client went through JSON.
             return SimsSimulation::InMemorySessionAssets::Bytes{};
         });
-        const auto [direct, root] = LotScene::LoadMetadataWithRoot(path);
+        auto [direct, root] = LotScene::LoadMetadataWithRoot(path);
+        CHECK_FALSE(direct.TerrainVertices);  // worked out from the placement vertices when wanted
+        direct.RestoreTerrain();
         auto parsed = LotScene::FromJson(Exporter::BuildJsonScene(*payload).ToString());
         // The one difference, as in the C#: a sprite of no object has no ID rather than 0.
         for (auto* sprites : {&parsed.Sprites, &parsed.Scenery->front()})

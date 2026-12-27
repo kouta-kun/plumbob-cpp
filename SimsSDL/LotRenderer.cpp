@@ -223,14 +223,17 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
             std::stable_partition(scene_->Meshes->begin(), scene_->Meshes->end(),
                                   [](const LotScene::Mesh& mesh) { return mesh.ObjectID == 0; });
 
-        terrainBuffer_ = scene_->TerrainVertices ? MakeTerrain(*scene_->TerrainVertices, TerrainDepth(*scene_)) : nullptr;
+        // The last scene's buffers go first, so that the new ones can take their places in the heap.
+        meshSlices_.clear();
+        floorDepth_.reset();
+        terrainBuffer_ = scene_->HasTerrain() ? MakeLotTerrain(false, std::move(terrainBuffer_)) : nullptr;
         if (!keepSurroundings) {
             surroundingsTerrain_ = nullptr;
             surroundingsRoads_.clear();
             surroundingsDecorations_.clear();
             surroundingsMargin_ = 0;
         }
-        static const std::vector<LotScene::Mesh> none;
+        static const LotScene::MeshList none;
         const auto& meshes = scene_->Meshes ? *scene_->Meshes : none;
         meshSlices_ = MakeCombinedMeshes(meshes, &floorDepth_);
         meshBounds_ = ComputeMeshBounds(meshes);
@@ -251,7 +254,7 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
         if (scene_->Scenery) for (const auto& v : *scene_->Scenery) scenerySprites += v.size();
         std::fprintf(stderr, "MEMMARK scenery sprites %zu (%.1f MB), terrain %zu, placement %zu, overhead %.1f MB, voxel %.1f MB, roofStories %zu, diagonals %zu, editable %zu\n",
                      scenerySprites, static_cast<double>(scenerySprites * sizeof(LotScene::Sprite)) / 1048576.0,
-                     scene_->TerrainVertices ? scene_->TerrainVertices->size() : 0, scene_->PlacementVertices ? scene_->PlacementVertices->size() : 0,
+                     scene_->TerrainCount(), scene_->PlacementVertices ? scene_->PlacementVertices->size() : 0,
                      scene_->OverheadMap ? static_cast<double>(scene_->OverheadMap->Pixels.size()) / 1048576.0 : 0.0,
                      scene_->VoxelMap ? static_cast<double>(scene_->VoxelMap->Pixels.size()) / 1048576.0 : 0.0,
                      scene_->RoofStories ? scene_->RoofStories->size() : 0, scene_->FloorDiagonals ? scene_->FloorDiagonals->size() : 0,

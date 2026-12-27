@@ -1,6 +1,7 @@
 #pragma once
 
 // Every field of a LotScene as text, to compare two ways of making one.
+#include <deque>
 #include <sstream>
 
 #include "SimsSDL/Core/LotScene.hpp"
@@ -23,6 +24,12 @@ struct SceneDump {
     }
     template <class T>
     void Put(const std::vector<T>& v) {
+        out << '[' << v.size() << ": ";
+        for (const auto& item : v) Put(static_cast<const T&>(item));
+        out << "] ";
+    }
+    template <class T>
+    void Put(const std::deque<T>& v) {
         out << '[' << v.size() << ": ";
         for (const auto& item : v) Put(static_cast<const T&>(item));
         out << "] ";

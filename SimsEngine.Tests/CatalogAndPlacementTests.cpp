@@ -109,12 +109,12 @@ TEST_SUITE("ClientCoreLayoutAndSceneTests") {
     }
 
     TEST_CASE("FloorBrushSelection_RoomFill_RejectsExteriorAndWaterWhilePreservingIndoorRooms") {
-        const auto createScene = [](int level = 1, std::vector<LotScene::Mesh> meshes = {},
+        const auto createScene = [](int level = 1, LotScene::MeshList meshes = {},
                                     std::optional<std::vector<int>> rooms = std::nullopt,
                                     std::optional<std::vector<std::uint8_t>> diagonals = std::nullopt,
                                     std::optional<std::vector<float>> lifts = std::nullopt) {
             constexpr int width = 8, height = 8;
-            std::vector<LotScene::TerrainVertex> verts(width * height * 6);
+            LotScene::TerrainList verts(width * height * 6);
             for (int y = 0; y < height; y++)
                 for (int x = 0; x < width; x++)
                     for (int c = 0; c < 6; c++) {

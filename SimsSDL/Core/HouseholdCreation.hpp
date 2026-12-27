@@ -90,12 +90,12 @@ public:
     int SchemaVersion = 0;
     float Width = 0, Height = 0;
     std::vector<LotScene::Texture> Textures;
-    std::vector<LotScene::Mesh> Meshes;
+    LotScene::MeshList Meshes;
     float PreviewScale = 0, MaxProjectedY = 0, CenterV = 0;
 
     HouseholdAppearancePreview() = default;
     HouseholdAppearancePreview(int schemaVersion, float width, float height, std::vector<LotScene::Texture> textures,
-                               std::vector<LotScene::Mesh> meshes, float previewScale = 0, float maxProjectedY = 0,
+                               LotScene::MeshList meshes, float previewScale = 0, float maxProjectedY = 0,
                                float centerV = 0)
         : SchemaVersion(schemaVersion), Width(width), Height(height), Textures(std::move(textures)),
           Meshes(std::move(meshes)), PreviewScale(previewScale), MaxProjectedY(maxProjectedY), CenterV(centerV) {}

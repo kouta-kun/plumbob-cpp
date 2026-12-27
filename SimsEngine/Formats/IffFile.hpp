@@ -166,6 +166,9 @@ public:
                                 const std::string& source, Base::IndexReader& in);
     static Base::Bytes ReadFileSliceBytes(const std::string& fullPath, int offset, int length);
     static IffFile Open(const std::string& path);
+    // The file whole, but for the large chunks of one type, which are read from it when asked for and not held
+    // (no C# counterpart). For pictures that are seldom wanted in a file that is otherwise used all the time.
+    static IffFile OpenDeferring(const std::string& path, ResourceType type);
 
     const std::string& Source() const { return source_; }
     Base::ReadOnlyMemory Bytes() const;

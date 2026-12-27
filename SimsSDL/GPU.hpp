@@ -224,6 +224,9 @@ public:
             return Stored<T>::Type::From(element);
     }
 
+    // A buffer to be written where it is: the PS2's, which is drawn from main memory.
+    GPUBufferPtr MakeTerrainInPlace(int count) { return MakeBuffer(count, static_cast<std::size_t>(count) * sizeof(Stored<TerrainVertex>::Type)); }
+
     // Ground that keeps each point once, for the PS2's renderer: Count counts the corners, not the points.
     GPUBufferPtr MakeIndexedTerrain(const std::vector<typename Stored<TerrainVertex>::Type>& points,
                                     const std::vector<std::uint32_t>& indices) {

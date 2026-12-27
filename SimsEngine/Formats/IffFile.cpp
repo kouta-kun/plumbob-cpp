@@ -376,6 +376,35 @@ bool IffFile::ShouldKeepLazy(ResourceType type, int bodyLength) {
 
 IffFile IffFile::Open(const std::string& path) { return IffFile(Base::ReadAllBytes(path), path); }
 
+IffFile IffFile::OpenDeferring(const std::string& path, ResourceType type) {
+    const auto fullPath = Base::GetFullPath(path);
+    IffFile whole(Base::ReadAllBytes(fullPath), path);
+    const auto deferred = [type](const IffChunk& chunk) {
+        return chunk.Type == type && chunk.BodyLength() > LazyChunkThresholdBytes;
+    };
+    std::size_t kept = 0, away = 0;
+    for (const auto& chunk : whole.chunks_) (deferred(chunk) ? away : kept) += static_cast<std::size_t>(chunk.BodyLength());
+    if (away == 0) return whole;
+    const auto buffer = std::make_shared<Base::Bytes>(kept);
+    const ChunkOrigin packed(buffer, nullptr), file(nullptr, Base::StringPool::Intern(fullPath));
+    std::vector<IffChunk> chunks;
+    chunks.reserve(whole.chunks_.size());
+    std::size_t used = 0;
+    for (const auto& chunk : whole.chunks_) {
+        const bool later = deferred(chunk);
+        const int length = chunk.BodyLength();
+        if (!later && length > 0) std::memcpy(buffer->data() + used, chunk.Data().Span().data(), static_cast<std::size_t>(length));
+        // Data() of a file's chunk finds the body after the header at Offset.
+        chunks.push_back(IffChunk(chunk.Type, chunk.Id, chunk.Flags, std::string(chunk.Label.str()), chunk.Offset,
+                                  later ? IffChunk::Source::File : IffChunk::Source::Memory, later ? file : packed,
+                                  later ? chunk.Offset + ChunkHeaderSize : static_cast<int>(used), length));
+        if (!later) used += static_cast<std::size_t>(length);
+    }
+    IffFile result(path, std::move(chunks));
+    result.lazyFilePath_ = fullPath;
+    return result;
+}
+
 std::vector<const IffChunk*> IffFile::OfType(ResourceType type) const {
     std::vector<const IffChunk*> result;
     for (const auto& chunk : chunks_)

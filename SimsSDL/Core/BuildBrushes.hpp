@@ -56,7 +56,7 @@ public:
     std::optional<FloorTileHit> Hit(Base::Vector2 point) const;
 
 private:
-    GroundTilePicker(const LotScene& scene, int width, const std::vector<LotScene::TerrainVertex>& vertices,
+    GroundTilePicker(const LotScene& scene, int width, const LotScene::TerrainList& vertices,
                      std::vector<std::uint8_t> diagonals)
         : scene_(&scene), width_(width), vertices_(&vertices), diagonals_(std::move(diagonals)) {}
 
@@ -67,7 +67,7 @@ private:
 
     const LotScene* scene_;
     int width_;
-    const std::vector<LotScene::TerrainVertex>* vertices_;
+    const LotScene::TerrainList* vertices_;
     std::vector<std::uint8_t> diagonals_;
 };
 

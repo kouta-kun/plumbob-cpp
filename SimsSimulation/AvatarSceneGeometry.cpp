@@ -281,9 +281,9 @@ std::shared_ptr<const AvatarSceneGeometry::AnimationSource> AvatarSceneGeometry:
             if (candidates == nullptr) continue;
             for (const CharacterFile* candidate : *candidates) {
                 try {
-                    auto curves = AnimationCurveFile::Read(candidate->Read(), candidate->Source() + ":" + candidate->Name(), animation->TranslationCount,
-                                                           animation->RotationCount);
-                    auto source = std::make_shared<const AnimationSource>(AnimationSource{animation, std::move(curves), owner});
+                    auto source = std::make_shared<const AnimationSource>(animation, owner, candidate->Read(),
+                                                                          candidate->Source() + ":" + candidate->Name());
+                    source->Curves.Decode();  // a file that cannot be decoded is passed over
                     animations_.Set(name, source);
                     return source;
                 } catch (const ResourceFormatException&) {

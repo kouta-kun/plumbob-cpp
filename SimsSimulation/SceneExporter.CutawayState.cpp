@@ -405,7 +405,7 @@ std::optional<std::string> SceneExporter::CommitCutawayDelta(
     const Base::Dictionary<std::tuple<int, int, bool>, int, TupleHash>& wallStripTextures,
     const Base::Dictionary<std::tuple<int, int>, int, TupleHash>& wallSplitTextures,
     const std::function<Base::Json(const ExportedLotScene&)>& jsonScene) {
-    const std::shared_ptr<const ExportedLotScene> previous = kept.Exported;
+    std::shared_ptr<const ExportedLotScene> previous = kept.Exported;
     if (wallSpriteStart != kept.WallSpriteStart ||
         kept.WallSpriteStart + kept.WallSpriteCount > static_cast<int>(previous->Sprites.size()))
         return std::nullopt;
@@ -428,17 +428,9 @@ std::optional<std::string> SceneExporter::CommitCutawayDelta(
         wallSprites[i].X = wallSprites[i].X + kept.ShiftX;
         wallSprites[i].Y = wallSprites[i].Y + kept.ShiftY;
     }
-    const auto& previousSprites = previous->Sprites;
-    const std::size_t tailStart = static_cast<std::size_t>(wallSpriteStart + kept.WallSpriteCount);
-    std::vector<SceneSprite> merged;
-    merged.reserve(previousSprites.size() - static_cast<std::size_t>(kept.WallSpriteCount) + wallSprites.size());
-    merged.insert(merged.end(), previousSprites.begin(), previousSprites.begin() + wallSpriteStart);
-    merged.insert(merged.end(), wallSprites.begin(), wallSprites.end());
-    merged.insert(merged.end(), previousSprites.begin() + static_cast<std::ptrdiff_t>(tailStart), previousSprites.end());
     int staticStart = 0;
     for (int i = 0; i < wallSpriteStart; i++)
-        if (previousSprites[static_cast<std::size_t>(i)].ObjectID == 0) staticStart++;
-
+        if (previous->Sprites[static_cast<std::size_t>(i)].ObjectID == 0) staticStart++;
     const int textureStart = kept.BaseTextureCount;
     CutawaySceneDelta delta;
     delta.BaseRevision = retain.Revision;
@@ -451,9 +443,17 @@ std::optional<std::string> SceneExporter::CommitCutawayDelta(
         const std::string target = Base::Path::Combine(directory, name);
         if (kept.Written.Add(name) || !InMemorySessionAssets::ContainsFile(target)) InMemorySessionAssets::StoreFile(target, bytes);
     }
-    auto payload = std::make_shared<ExportedLotScene>(*previous);
+    // The last scene is changed where it is when only this function and what is kept still hold it.
+#ifdef _EE
+    InMemorySessionAssets::PruneOldScenes(directory, revision);
+#endif
+    const auto payload = previous.use_count() == 2 ? std::const_pointer_cast<ExportedLotScene>(previous)
+                                                   : std::make_shared<ExportedLotScene>(*previous);
+    previous.reset();
     payload->Textures = textures;
-    payload->Sprites = std::move(merged);
+    const auto at = payload->Sprites.begin() + wallSpriteStart;
+    payload->Sprites.erase(at, at + kept.WallSpriteCount);
+    payload->Sprites.insert(payload->Sprites.begin() + wallSpriteStart, wallSprites.begin(), wallSprites.end());
     payload->Delta = std::move(delta);
     const std::string path = Base::Path::Combine(directory, "scene-" + std::to_string(revision) + ".json");
     const std::shared_ptr<const ExportedLotScene> stored = payload;

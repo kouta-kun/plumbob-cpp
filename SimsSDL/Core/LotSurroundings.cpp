@@ -198,14 +198,13 @@ float SampleArraySmooth(const std::vector<float>& arr, int minIdx, int maxIdx, i
 }  // namespace
 
 LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
-    const auto vertexCount = scene.TerrainVertices ? scene.TerrainVertices->size() : 0;
-    if (!scene.LotWidth || !scene.LotHeight || *scene.LotWidth <= 2 || *scene.LotHeight <= 2 || !scene.TerrainVertices ||
+    const auto vertexCount = scene.TerrainCount();
+    if (!scene.LotWidth || !scene.LotHeight || *scene.LotWidth <= 2 || *scene.LotHeight <= 2 || !scene.HasTerrain() ||
         vertexCount != static_cast<std::size_t>(*scene.LotWidth) * static_cast<std::size_t>(*scene.LotHeight) * 6 ||
         !scene.OriginX || !scene.OriginY)
         return;
 
     const int width = *scene.LotWidth, height = *scene.LotHeight;
-    const auto& vertices = *scene.TerrainVertices;
     const float originX = *scene.OriginX, originY = *scene.OriginY;
     const LotCamera camera = scene.Camera();
     const Vector2 size{static_cast<float>(width), static_cast<float>(height)};
@@ -216,13 +215,13 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
     const bool hasRealHeights =
         scene.TerrainHeights && scene.TerrainHeights->size() == static_cast<std::size_t>(width) * height;
 
-    const auto lotVertexAt = [&](int ix, int iy) -> const LotScene::TerrainVertex& {
+    const auto lotVertexAt = [&](int ix, int iy) -> LotScene::TerrainVertex {
         ix = std::clamp(ix, 1, width - 1);
         iy = std::clamp(iy, 1, height - 1);
         const int tx = std::min(width - 2, ix);
         const int ty = std::min(height - 2, iy);
         const int corner = iy > ty ? (ix > tx ? 2 : 4) : (ix > tx ? 1 : 0);
-        return vertices[static_cast<std::size_t>((ty * width + tx) * 6 + corner)];
+        return scene.TerrainAt(static_cast<std::size_t>((ty * width + tx) * 6 + corner));
     };
     const auto lotElevAt = [&](int ix, int iy) {
         ix = std::clamp(ix, 1, width - 1);
