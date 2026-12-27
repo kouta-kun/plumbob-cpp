@@ -61,6 +61,11 @@ public:
     // pass that reads it sets this to false before Load, so the first export does not build 18 MB for nothing.
     static inline bool DefaultVoxelMap = true;
 
+    // Whether a save also keeps the slot's own copies of the house and the neighbourhood beside the game's files, and
+    // the envelope that holds them once more. A console with a memory card to fill sets this to false; loading the slot
+    // then reads the game's files.
+    static inline bool SlotCopies = true;
+
     // Not in the C#. A client in the same thread that reads the running world between steps (SimsSDL::DirectState)
     // sets this: State() is then empty and no state is streamed.
     bool DirectClient = false;

@@ -135,6 +135,8 @@ void SweepStaleTempFiles(const std::string& profileRoot) {
 
 }  // namespace
 
+const AtomicSaveCommitter::Transaction* AtomicSaveCommitter::InPlace = nullptr;
+
 void AtomicSaveCommitter::Commit(const std::string& profileRoot, const std::vector<StagedWrite>& writes,
                                  const std::vector<std::string>& deletes) {
     if (Base::Trim(profileRoot).empty()) throw Base::ArgumentException("profileRoot");
@@ -165,6 +167,25 @@ void AtomicSaveCommitter::Commit(const std::string& profileRoot, const std::vect
         if (deleteSet.insert(key(full)).second) orderedPaths.push_back(full);
     }
     if (orderedPaths.empty()) return;
+
+    if (InPlace) {
+        InPlace->Begin();
+        try {
+            for (const auto& path : orderedPaths) {
+                if (const auto data = writeMap.find(key(path)); data != writeMap.end()) {
+                    Base::CreateDirectory(*Base::Path::GetDirectoryName(path));
+                    WriteFlushedFile(path, data->second);
+                } else if (FileExists(path)) {
+                    Base::DeleteFile(path);
+                }
+            }
+        } catch (...) {
+            InPlace->Rollback();
+            throw;
+        }
+        InPlace->Commit();
+        return;
+    }
 
     const std::string txId = Base::NewGuidN();
     std::vector<std::pair<std::string, std::string>> stagedTemps;

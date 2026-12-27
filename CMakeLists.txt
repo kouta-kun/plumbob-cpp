@@ -37,6 +37,7 @@ add_library(plumbob_base STATIC
   Base/Sha256.cpp
   Base/Base64.cpp
   Base/Zlib.cpp
+  Base/SaveDelta.cpp
   Base/Path.cpp
   Base/StringPool.cpp
   Base/Text.cpp

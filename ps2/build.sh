@@ -46,7 +46,7 @@ else
     # The desktop client, less its SDL_GPU device, OpenGL backend and window program.
     sources=$( common
         find SimsSDL -name '*.cpp' ! -name Program.cpp ! -name GPU.cpp ! -name GL1.cpp ! -name SpirvReflection.cpp
-        ls ps2/client.cpp ps2/gpu.cpp ps2/gs.cpp ps2/vfs.cpp ps2/vu1.cpp ps2/overlay.cpp ps2/oom.cpp ps2/pool_malloc.cpp )
+        ls ps2/client.cpp ps2/gpu.cpp ps2/gs.cpp ps2/vfs.cpp ps2/savestore.cpp ps2/memcard.cpp ps2/keyboard.cpp ps2/vu1.cpp ps2/overlay.cpp ps2/oom.cpp ps2/pool_malloc.cpp )
 fi
 # The client's code for the neighbourhood screens and for buy and build mode can leave memory (ps2/overlay.hpp).
 export OVERLAY='^-'
@@ -87,7 +87,7 @@ if [ "$1" != load ]; then
     objects="$objects $OUT/obj/ovl_stubs.o @$OUT/ovl.rsp"
 fi
 $CXX -G0 -T"$linkfile" -Wl,--gc-sections -Wl,--wrap=stat -Wl,--wrap=lstat $extra -o "$OUT/$name.elf" \
-    $objects -L"$PS2SDK/ee/lib" -L"$PS2SDK/ports/lib" -L"$PS2DEV/gsKit/lib" -lgskit -ldmakit -lpad -lmouse -ldebug -lz -latomic
+    $objects -L"$PS2SDK/ee/lib" -L"$PS2SDK/ports/lib" -L"$PS2DEV/gsKit/lib" -lgskit -ldmakit -lpad -lmouse -lkbd -lmc -ldebug -lz -latomic
 "$PS2DEV/ee/bin/mips64r5900el-ps2-elf-size" "$OUT/$name.elf"
 if [ "$1" != load ]; then  # make_iso.py puts this beside the program on the disc
     "$PS2DEV/ee/bin/mips64r5900el-ps2-elf-objcopy" -O binary --only-section=.ovl "$OUT/$name.elf" "$OUT/$name.elf.ovl"

@@ -103,6 +103,12 @@ public:
     // For scripts: the map is up and nothing is over it; a dialog waits for an answer.
     bool OnNeighborhoodScreen() const { return neighborhood_ && !localDialog_ && !neighborhoodExport_.valid(); }
     bool DialogUp() const { return localDialog_ || (dialogOverlay_ && !dialogOverlay_->Submitting); }
+    // Tells the player something the program around the client has to say; false while another dialog is up.
+    bool Notify(const std::string& title, const std::string& message) {
+        if (localDialog_ || dialogOverlay_) return false;
+        PresentLocalFeedback(title, message);
+        return true;
+    }
     // Typed text, for a dialog that asks for some.
     bool AcceptsText() const { return (creation_ && !TextDialog()) || (TextDialog() && TextDialog()->AcceptsTextInput()); }
     void TextInput(std::string_view text) {

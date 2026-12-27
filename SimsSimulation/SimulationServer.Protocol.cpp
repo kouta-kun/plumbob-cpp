@@ -1444,7 +1444,14 @@ Json SimulationServer::LoadSlot(const Json& request) {
     const auto slot = Slot(request);
     const auto storageSlot = Neighborhoods::StorageSlot(slot, Neighborhoods::Current());
     const auto envelopePath = SaveEnvelopePath(slot);
-    const auto path = SavePath(slot);
+    auto path = SavePath(slot);
+    // Without slot copies the slot is the house as the game last saved it.
+    const bool fromHouse = !SlotCopies && house > 0 && !Base::FileExists(envelopePath) && !Base::FileExists(path);
+    if (fromHouse) {
+        char name[32];
+        std::snprintf(name, sizeof name, "House%02d.iff", house);
+        path = Path::Combine(Path::Combine(Neighborhoods::UserData(profile), "Houses"), name);
+    }
     if (!Base::FileExists(envelopePath) && !Base::FileExists(path))
         throw Base::InvalidOperationException("No native save '" + slot + "' exists.");
     EnsureRegistry();
@@ -1481,7 +1488,9 @@ Json SimulationServer::LoadSlot(const Json& request) {
     const auto lotBytes =
         envelope && !envelope->State.empty() ? Base::FromBase64(envelope->State) : Base::ReadAllBytes(path);
     const auto runtime = envelope && envelope->Runtime ? *envelope->Runtime
-                                                       : ReadSavedRuntimeMetadata(SaveRuntimePath(slot), lotBytes);
+                                                       : ReadSavedRuntimeMetadata(fromHouse ? CanonicalRuntimePath(path)
+                                                                                            : SaveRuntimePath(slot),
+                                                                                  lotBytes);
     char houseName[32];
     std::snprintf(houseName, sizeof houseName, "House%02d.iff", house);
     const auto lotSourcePath =
