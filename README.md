@@ -55,7 +55,9 @@ Face buttons are listed by position because A, B, X and Y labels differ between 
 # Credits
 
 Original code: [testinglol](https://github.com/testinglol/plumbob-engine)
+
 C++ port: Claude Sonnet 5.6
+
 Testing: kouta-kun
 
 Just like Plumbob, Plumbob-cpp is free software under the [GNU General Public License v3](LICENSE).
