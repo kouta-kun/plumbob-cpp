@@ -4,10 +4,16 @@
 
 `ps2/build.sh` builds `ps2/build/sims_ps2.elf` (needs `PS2DEV`/`PS2SDK` with gsKit), and
 
-    python3 ps2/make_iso.py ps2/build/sims_ps2.elf <game> <workspace> ps2/build/sims_ps2.iso
+    python3 ps2/make_iso.py ps2/build/sims_ps2.elf <game> ps2/build/sims_ps2.iso
 
-makes a self-booting disc (needs `xorriso`; the workspace needs an imported profile). It holds the game's data, so do
+makes a self-booting disc (needs `xorriso` and Pillow). It holds the game's data, so do
 not share it. It starts in house 5.
+
+The player profile the disc starts with is imported from the game as it is built (`sims_index --profile`). A
+workspace folder can be named before the image to take a profile from it instead.
+
+`ps2/package.sh` makes a folder to give to others: the compiled program, the host tool and `make_iso.py`, which asks
+for the game folder. It holds no game data and needs no PS2 toolchain.
 
 The disc also gets indexes of the game files, so that start-up need not read them all: `<archive>.far.idx` beside each
 object archive and `animations.idx`, made by `tools/index` (`make_iso.py` builds it in `ps2/build/host`, or uses

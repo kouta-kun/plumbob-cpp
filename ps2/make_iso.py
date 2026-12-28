@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""make_iso.py <elf> <game> <workspace> <out.iso>: a self-booting disc with the client and the game's files.
+"""make_iso.py <elf> <game> [workspace] <out.iso>: a self-booting disc with the client and the game's files.
+In a folder made by ps2/package.sh, which has the program beside this script: make_iso.py [game [out.iso]].
 
 The files go into a few large archives (P0.PAK, ...) listed in FILES.IDX, which ps2/vfs.cpp serves as "pak:/game"
-and "pak:/work". Only the base game goes on it (see KEEP). Needs xorriso, Pillow, PS2DEV and PS2SDK.
+and "pak:/work". Only the base game goes on it (see KEEP). Needs xorriso and Pillow; outside a package also PS2DEV and
+PS2SDK. Without a workspace the player profile is imported from the game into a temporary one.
 The disc also carries indexes of the game's files (tools/index), which spare the console reading them all at start-up,
 and the catalog's pictures, made ahead by the same program. The Sims' textures go on it at half size, laid out as the
 PS2 draws them (Base/GsImage.hpp).
@@ -20,6 +22,8 @@ import tempfile
 
 from PIL import Image
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+PACKAGED = os.path.exists(os.path.join(HERE, 'sims_ps2.elf'))  # ps2/package.sh's folder
 PAK_LIMIT = 1 << 30  # offsets are 32-bit and signed on the IOP
 # The base game only. A disc above CD size is read as a DVD, which the console's driver does not read without a UDF
 # file system, and xorriso writes none. So the expansions, the other neighbourhoods, the downloaded content and the sound
@@ -35,6 +39,8 @@ SKIP_SUFFIX = ('.exe', '.dll')
 def index_tool():
     if 'SIMS_INDEX' in os.environ:
         return os.environ['SIMS_INDEX']
+    if PACKAGED:
+        return os.path.join(HERE, 'sims_index')
     source = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     build = os.path.join(source, 'ps2', 'build', 'host')
     configure = ['cmake', '-S', source, '-B', build, '-DPLUMBOB_WERROR=OFF']
@@ -284,15 +290,45 @@ def disc_rank(where):
     return len(DISC_ORDER)
 
 
+def arguments():
+    """(program, game, workspace or None, image), asking for what a packaged run was not given."""
+    given = sys.argv[1:]
+    if PACKAGED:
+        if len(given) > 2:
+            sys.exit('usage: make_iso.py [game folder [out.iso]]')
+        game = given[0] if given else input('Folder where The Sims is installed: ').strip().strip('\'"')
+        out = given[1] if len(given) > 1 else 'sims_ps2.iso'
+        return os.path.join(HERE, 'sims_ps2.elf'), os.path.expanduser(game), None, out
+    if len(given) == 3:
+        return given[0], given[1], None, given[2]
+    if len(given) == 4:
+        return tuple(given)
+    sys.exit('usage: make_iso.py <elf> <game> [workspace] <out.iso>')
+
+
+def check_game(game):
+    there = {name.lower() for name in os.listdir(game)} if os.path.isdir(game) else set()
+    missing = [name for name in ('GameData', 'UIGraphics', 'UserData') if name.lower() not in there]
+    if missing:
+        sys.exit(f"{game or '(nothing)'} is not an installation of The Sims: no {', '.join(missing)} folder in it")
+    if not shutil.which('xorriso'):
+        sys.exit('xorriso is needed and was not found')
+
+
 def main():
-    elf, game, workspace, out = sys.argv[1:]
+    elf, game, workspace, out = arguments()
+    check_game(game)
     out = os.path.abspath(out)
-    irx = os.path.join(os.environ['PS2SDK'], 'iop', 'irx')
+    irx = os.path.join(HERE, 'irx') if PACKAGED else os.path.join(os.environ['PS2SDK'], 'iop', 'irx')
     tool = index_tool()
     pictures = Pictures(tool)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as scratch:
         disc = os.path.join(scratch, 'disc')
         os.mkdir(disc)
+        if workspace is None:
+            workspace = os.path.join(scratch, 'workspace')
+            profile = os.path.join(workspace, 'runtime', 'profiles', 'player')
+            subprocess.run([tool, '--profile', os.path.abspath(game), profile], check=True)
         index, game_files, game_folders, wanted = [], [], [], []
         pak, offset, number = None, 0, -1
 
@@ -343,8 +379,11 @@ def main():
             listing.write('\n'.join(index) + '\n')
         with open(os.path.join(disc, 'SYSTEM.CNF'), 'w', newline='') as config:
             config.write('BOOT2 = cdrom0:\\SIMS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n')
-        strip = os.path.join(os.environ['PS2DEV'], 'ee', 'bin', 'mips64r5900el-ps2-elf-strip')
-        subprocess.run([strip, '-o', os.path.join(disc, 'SIMS_000.01'), elf], check=True)
+        if PACKAGED:  # stripped already
+            shutil.copy(elf, os.path.join(disc, 'SIMS_000.01'))
+        else:
+            strip = os.path.join(os.environ['PS2DEV'], 'ee', 'bin', 'mips64r5900el-ps2-elf-strip')
+            subprocess.run([strip, '-o', os.path.join(disc, 'SIMS_000.01'), elf], check=True)
         if os.path.exists(elf + '.ovl'):
             shutil.copy(elf + '.ovl', os.path.join(disc, 'OVL.BIN'))
         for name in ('usbd', 'ps2mouse', 'ps2kbd'):

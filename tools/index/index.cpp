@@ -11,14 +11,25 @@
 #include "SimsSimulation/ArtPictures.hpp"
 #include "SimsSimulation/AvatarAnimations.hpp"
 #include "SimsSimulation/CatalogPictures.hpp"
+#include "SimsSimulation/ProfileBootstrap.hpp"
 #include "tools/index/art.hpp"
 #include "tools/index/gsi.hpp"
 #include "tools/index/pictures.hpp"
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--gsi") return ConvertPictures();
+    // The player profile the disc starts with, as a PC client imports it on its first run. The console cannot.
+    if (argc == 4 && std::string_view(argv[1]) == "--profile") {
+        try {
+            SimsSimulation::ProfileBootstrap::EnsureNeighborhoodImported(Base::GetFullPath(argv[2]), Base::GetFullPath(argv[3]), 1);
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "sims_index: %s\n", error.what());
+            return 1;
+        }
+        return 0;
+    }
     if (argc != 3) {
-        std::fprintf(stderr, "usage: %s <game> <out>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <game> <out> | --profile <game> <profile> | --gsi\n", argv[0]);
         return 2;
     }
     try {
