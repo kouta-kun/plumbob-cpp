@@ -103,8 +103,16 @@ public:
 };
 
 // Textures and buffers hold the device, so it outlives them.
+// A corner of a depth sprite's depth mesh (GL1.cpp): where it is in the colour texture, and its depth map value.
+struct DepthVertex {
+    float S, T, Depth;
+};
+
 class GPUTexture {
 public:
+    // Built from this colour texture and a depth map the first time the pair is drawn.
+    mutable std::vector<DepthVertex> DepthMesh;
+    mutable const GPUTexture* DepthMeshSource = nullptr;
     GPUTexture(SDL_GPUTexture* handle, int width, int height, SDL_GPUTextureFormat format,
                std::shared_ptr<GPUDevice> device, std::uint32_t numLevels, SDL_GPUSampleCount sampleCount)
         : Handle(handle), Width(width), Height(height), Format(format), NumLevels(numLevels), SampleCount(sampleCount),

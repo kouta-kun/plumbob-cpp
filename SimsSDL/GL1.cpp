@@ -13,6 +13,7 @@ extern "C" void glClearDepthf(float depth);
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -190,6 +191,126 @@ std::vector<Deferred> g_deferred;
 std::vector<float> g_depthRows;
 
 void BindTexture(const GPUTexture* texture, const SamplerState* sampler);
+void ApplyPipeline(const PipelineState& state);
+
+// ES 1.1 cannot write a depth image, so there the depth map becomes triangles: a quadtree of cells, each given the
+// plane that fits its visible pixels, split until the plane is within a few depth map steps of all of them.
+constexpr int DepthMeshCell = 16, DepthMeshSmallestCell = 2;
+constexpr float DepthMeshTolerance = 4.0f;
+
+void BuildDepthCell(std::vector<DepthVertex>& mesh, const GPUTexture& color, const GPUTexture& depthMap, int x0, int y0,
+                    int size) {
+    const int x1 = std::min(x0 + size, color.Width), y1 = std::min(y0 + size, color.Height);
+    if (x1 <= x0 || y1 <= y0) return;
+    const auto visible = [&](int x, int y) {
+        return color.Mask[static_cast<std::size_t>(y) * static_cast<std::size_t>(color.Width) + static_cast<std::size_t>(x)] > 0;
+    };
+    const auto raw = [&](int x, int y) {
+        const int dx = (2 * x + 1) * depthMap.Width / (2 * color.Width), dy = (2 * y + 1) * depthMap.Height / (2 * color.Height);
+        return static_cast<float>(
+            depthMap.Mask[static_cast<std::size_t>(dy) * static_cast<std::size_t>(depthMap.Width) + static_cast<std::size_t>(dx)]);
+    };
+    float n = 0, sx = 0, sy = 0, sz = 0;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++)
+            if (visible(x, y)) {
+                n += 1;
+                sx += static_cast<float>(x) + 0.5f;
+                sy += static_cast<float>(y) + 0.5f;
+                sz += raw(x, y);
+            }
+    if (n == 0) return;
+    const float mx = sx / n, my = sy / n, mz = sz / n;
+    float xx = 0, xy = 0, yy = 0, xz = 0, yz = 0;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++)
+            if (visible(x, y)) {
+                const float dx = static_cast<float>(x) + 0.5f - mx, dy = static_cast<float>(y) + 0.5f - my;
+                const float dz = raw(x, y) - mz;
+                xx += dx * dx;
+                xy += dx * dy;
+                yy += dy * dy;
+                xz += dx * dz;
+                yz += dy * dz;
+            }
+    float bx = 0, by = 0;
+    if (const float det = xx * yy - xy * xy; det > 1e-3f) {
+        bx = (xz * yy - yz * xy) / det;
+        by = (yz * xx - xz * xy) / det;
+    } else {
+        if (xx > 0) bx = xz / xx;
+        if (yy > 0 && xx <= 0) by = yz / yy;
+    }
+    const auto plane = [&](float x, float y) { return mz + bx * (x - mx) + by * (y - my); };
+    if (size > DepthMeshSmallestCell) {
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+                if (visible(x, y) && std::abs(raw(x, y) - plane(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f)) >
+                                        DepthMeshTolerance) {
+                    const int half = size / 2;
+                    for (int k = 0; k < 4; k++)
+                        BuildDepthCell(mesh, color, depthMap, x0 + (k & 1) * half, y0 + (k >> 1) * half, half);
+                    return;
+                }
+    }
+    const auto corner = [&](int x, int y) {
+        const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+        return DepthVertex{fx / static_cast<float>(color.Width), fy / static_cast<float>(color.Height), plane(fx, fy) / 254.0f};
+    };
+    const DepthVertex c[4] = {corner(x0, y0), corner(x1, y0), corner(x0, y1), corner(x1, y1)};
+    for (const int i : {0, 1, 2, 2, 1, 3}) mesh.push_back(c[i]);
+}
+
+const std::vector<DepthVertex>& DepthMeshOf(const GPUTexture& color, const GPUTexture& depthMap) {
+    if (color.DepthMeshSource != &depthMap) {
+        color.DepthMesh.clear();
+        for (int y = 0; y < color.Height; y += DepthMeshCell)
+            for (int x = 0; x < color.Width; x += DepthMeshCell) BuildDepthCell(color.DepthMesh, color, depthMap, x, y, DepthMeshCell);
+        color.DepthMesh.shrink_to_fit();
+        color.DepthMeshSource = &depthMap;
+    }
+    return color.DepthMesh;
+}
+
+// A depth sprite drawn as its depth mesh, hidden where walls or other sprites are nearer. The opaque pixels write
+// depth, which also hides the avatars drawn afterwards; the soft edges are blended over without writing any.
+void DrawSpriteDepthMesh(const Quad& q, const GPUTexture& color, const GPUTexture& depthMap, float cw, float ch) {
+    if (!color.GLName || color.Mask.empty() || depthMap.Mask.empty()) return;
+    const auto& mesh = DepthMeshOf(color, depthMap);
+    if (mesh.empty()) return;
+    const bool flip = q.CanvasPadding.Z > 0.0f;
+    const float near = q.DepthInterval.X, far = q.DepthInterval.Y;
+    const Rgba tint = TintColor(q.Tint);
+    static std::vector<Vertex> vertices;
+    vertices.clear();
+    for (const auto& v : mesh) {
+        const float across = flip ? 1.0f - v.S : v.S;
+        const float z = std::clamp(near + (far - near) * v.Depth, 0.0f, 1.0f);
+        vertices.push_back({q.UvRect.X + v.S * q.UvRect.Z, q.UvRect.Y + v.T * q.UvRect.W, tint.R, tint.G, tint.B, tint.A,
+                            (q.Rect.X + across * q.Rect.Z) / cw * 2.0f - 1.0f,
+                            1.0f - (q.Rect.Y + v.T * q.Rect.W) / ch * 2.0f, z * 2.0f - 1.0f});
+    }
+    static constexpr SamplerState nearest{false, false};  // filtered alpha would thin out rails and leaf edges
+    BindTexture(&color, &nearest);
+    glEnable(GL_TEXTURE_2D);
+    glEnable(GL_ALPHA_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    VertexArrays(vertices.data());
+    const float opaque = 250.0f / 255.0f * static_cast<float>(tint.A) / 255.0f;
+    for (const bool core : {true, false}) {
+        glAlphaFunc(core ? GL_GEQUAL : GL_LESS, opaque);
+        glDepthMask(core ? GL_TRUE : GL_FALSE);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+        g_stats.DrawCalls++;
+        g_stats.Vertices += vertices.size();
+        g_stats.Triangles += vertices.size() / 3;
+    }
+    g_stats.DepthWrites++;
+    g_stats.ProgramDraws[static_cast<std::size_t>(Program::SpriteDepth)]++;
+    g_stats.ProgramVertices[static_cast<std::size_t>(Program::SpriteDepth)] += vertices.size() * 2;
+    ApplyPipeline(*g_pass.Pipeline);
+}
 
 #ifndef SIMS_GLES1
 // The shader writes each pixel of a depth sprite at mix(near, far, depth map). Here the depth buffer gets the same
@@ -583,11 +704,19 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
         g_deferred.push_back({g_vertices, g_pass.Texture, g_pass.Sampler, pipeline});
         return;
     }
-#ifndef SIMS_GLES1  // ES 1.1 cannot write a depth image
-    if (program == Program::SpriteDepth && g_pass.Texture && g_pass.Texture2)
+    if (program == Program::SpriteDepth && g_pass.Texture && g_pass.Texture2) {
+#ifdef SIMS_GLES1
+        DrawSpriteDepthMesh(q, *g_pass.Texture, *g_pass.Texture2, cw, ch);
+        return;
+#else
+        static const bool mesh = std::getenv("SIMS_GL1_DEPTH_MESH") != nullptr;  // to compare with the ES build
+        if (mesh) {
+            DrawSpriteDepthMesh(q, *g_pass.Texture, *g_pass.Texture2, cw, ch);
+            return;
+        }
         WriteSpriteDepth(q, *g_pass.Texture, *g_pass.Texture2, cw, ch);
 #endif
-
+    }
     if (textured) {
         if (!g_pass.Texture || !g_pass.Texture->GLName) return;  // a depth map or a missing texture
         BindTexture(g_pass.Texture, g_pass.Sampler);
