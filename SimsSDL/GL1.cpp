@@ -1,6 +1,9 @@
 #include "SimsSDL/GL1.hpp"
 
 #include <SDL3/SDL_opengl.h>
+#ifdef SIMS_GLES1
+extern "C" void glClearDepthf(float depth);
+#endif
 #include <malloc.h>
 
 #include <algorithm>
@@ -49,6 +52,20 @@ struct PassState {
     const GPUBuffer* Storage = nullptr;
     Quad Uniform;
 };
+#ifdef SIMS_GLES1
+constexpr GLint ClampMode = GL_CLAMP_TO_EDGE, InternalRgba = GL_RGBA;
+#else
+constexpr GLint ClampMode = GL_CLAMP, InternalRgba = GL_RGBA8;
+#endif
+
+void VertexArrays(const Vertex* v) {
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glVertexPointer(3, GL_FLOAT, sizeof(Vertex), &v->X);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(Vertex), &v->R);
+    glTexCoordPointer(2, GL_FLOAT, sizeof(Vertex), &v->U);
+}
 PassState g_pass;
 std::vector<Vertex> g_vertices;
 std::unordered_set<const GPUTexture*> g_frameTextures;
@@ -172,6 +189,7 @@ std::vector<float> g_depthRows;
 
 void BindTexture(const GPUTexture* texture, const SamplerState* sampler);
 
+#ifndef SIMS_GLES1
 // The shader writes each pixel of a depth sprite at mix(near, far, depth map). Here the depth buffer gets the same
 // values from the CPU, only where the sprite is opaque, so that avatars drawn afterwards are hidden by exactly the
 // parts of the furniture and walls that are in front of them.
@@ -219,6 +237,8 @@ void WriteSpriteDepth(const Quad& q, const GPUTexture& color, const GPUTexture& 
     ApplyPipeline(*g_pass.Pipeline);
 }
 
+#endif
+
 void BindTexture(const GPUTexture* texture, const SamplerState* sampler) {
     if (!texture || !texture->GLName) return;
     glBindTexture(GL_TEXTURE_2D, texture->GLName);
@@ -229,8 +249,8 @@ void BindTexture(const GPUTexture* texture, const SamplerState* sampler) {
         texture->GLParams = params;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : GL_CLAMP);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : ClampMode);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : ClampMode);
     }
     g_stats.TextureBinds++;
     if (g_frameTextures.insert(texture).second) {
@@ -297,7 +317,7 @@ std::uint32_t CreateTexture(int width, int height, const std::uint8_t* rgba) {
     glGenTextures(1, &name);
     glBindTexture(GL_TEXTURE_2D, name);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexImage2D(GL_TEXTURE_2D, 0, InternalRgba, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     const auto pixels = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
     g_stats.Textures++;
     g_stats.TextureBytes += pixels * 4;
@@ -360,7 +380,11 @@ SDL_GPURenderPass* BeginPass(const SDL_GPUColorTargetInfo* colors, Uint32 colorC
         clear |= GL_COLOR_BUFFER_BIT;
     }
     if (depth && depth->load_op == SDL_GPU_LOADOP_CLEAR) {
+        #ifdef SIMS_GLES1
+        glClearDepthf(1.0f);
+#else
         glClearDepth(1.0);
+#endif
         clear |= GL_DEPTH_BUFFER_BIT;
     }
     if (clear) glClear(clear);
@@ -394,7 +418,7 @@ void FlushDeferred() {
         ApplyPipeline(*item.Pipeline);
         glEnable(GL_TEXTURE_2D);
         BindTexture(item.Texture, item.Sampler);
-        glInterleavedArrays(GL_T2F_C4UB_V3F, sizeof(Vertex), item.Vertices.data());
+        VertexArrays(item.Vertices.data());
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(item.Vertices.size()));
         g_stats.DrawCalls++;
         g_stats.Vertices += item.Vertices.size();
@@ -557,8 +581,10 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
         g_deferred.push_back({g_vertices, g_pass.Texture, g_pass.Sampler, pipeline});
         return;
     }
+#ifndef SIMS_GLES1  // ES 1.1 cannot write a depth image
     if (program == Program::SpriteDepth && g_pass.Texture && g_pass.Texture2)
         WriteSpriteDepth(q, *g_pass.Texture, *g_pass.Texture2, cw, ch);
+#endif
 
     if (textured) {
         if (!g_pass.Texture || !g_pass.Texture->GLName) return;  // a depth map or a missing texture
@@ -567,7 +593,7 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
     } else {
         glDisable(GL_TEXTURE_2D);
     }
-    glInterleavedArrays(GL_T2F_C4UB_V3F, sizeof(Vertex), g_vertices.data());
+    VertexArrays(g_vertices.data());
     glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(g_vertices.size()));
 
     g_stats.DrawCalls++;
@@ -580,6 +606,28 @@ void Draw(SDL_GPURenderPass*, Uint32 vertexCount) {
     g_stats.ProgramFill[slot] += fill;
     g_stats.ProgramDraws[slot]++;
     g_stats.ProgramVertices[slot] += g_vertices.size();
+}
+
+void DrawCursor(float x, float y, int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    g_vertices.clear();
+    const auto arrow = [&](float dx, float dy, float size, Rgba color) {
+        const float w = static_cast<float>(width), h = static_cast<float>(height);
+        Emit(x + dx, y + dy, 0.0f, 0, 0, color, w, h);
+        Emit(x + dx, y + dy + size, 0.0f, 0, 0, color, w, h);
+        Emit(x + dx + size * 0.7f, y + dy + size * 0.7f, 0.0f, 0, 0, color, w, h);
+    };
+    arrow(-2.0f, -4.0f, 26.0f, {0, 0, 0, 255});
+    arrow(0.0f, 0.0f, 19.0f, {255, 255, 255, 255});
+    glViewport(0, 0, width, height);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_BLEND);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    VertexArrays(g_vertices.data());
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(g_vertices.size()));
 }
 
 void BeginFrame() {

@@ -94,7 +94,7 @@ GPUContext::Layout GPUContext::ProgramLayout(Program program) {
     throw Base::ArgumentOutOfRangeException("program");
 }
 
-GPUContext::GPUContext(const std::string& preferredDriver, bool gl1) : gl1_(gl1) {
+GPUContext::GPUContext(const std::string& preferredDriver, bool gl1, SDL_Window* window) : gl1_(gl1) {
     if (gl1_) {
         GL1::SetActive(true);
         Sampler = GL1::SamplerHandle(true, false);
@@ -109,6 +109,7 @@ GPUContext::GPUContext(const std::string& preferredDriver, bool gl1) : gl1_(gl1)
     auto* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, driver.empty() ? nullptr : driver.c_str());
     if (!device) throw SDLError("SDL_CreateGPUDevice");
     device_ = std::make_shared<GPUDevice>(device);
+    if (window && !SDL_ClaimWindowForGPUDevice(device, window)) throw SDLError("SDL_ClaimWindowForGPUDevice");
 
     for (const auto candidate : {SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_2}) {
         if (SDL_GPUTextureSupportsSampleCount(device, ColorFormat, candidate) &&

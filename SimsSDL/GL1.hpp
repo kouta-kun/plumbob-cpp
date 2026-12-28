@@ -67,6 +67,8 @@ struct Stats {
 };
 Stats& GetStats();
 void BeginFrame();
+// An arrow with its tip at x, y in framebuffer pixels, over the finished frame.
+void DrawCursor(float x, float y, int width, int height);
 void EndFrame();
 // Writes the figures; framebuffer size is for the PS2 budget.
 void PrintReport(std::FILE* out, int width, int height);

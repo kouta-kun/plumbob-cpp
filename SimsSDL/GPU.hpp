@@ -190,7 +190,8 @@ public:
     };
 
     // gl1: no SDL_GPU device; textures go to OpenGL 1.1 and the vertex buffers stay in memory (GL1.hpp).
-    explicit GPUContext(const std::string& preferredDriver = {}, bool gl1 = false);
+    // A window given here is claimed before any GPU resource is made, which some backends require.
+    explicit GPUContext(const std::string& preferredDriver = {}, bool gl1 = false, SDL_Window* window = nullptr);
     ~GPUContext();
     GPUContext(const GPUContext&) = delete;
     GPUContext& operator=(const GPUContext&) = delete;

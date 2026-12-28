@@ -1,3 +1,4 @@
+#include "Base/Format.hpp"
 #include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/RouteExecutor.hpp"
 #include "Base/Shortage.hpp"
@@ -6,7 +7,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <format>
 #include <limits>
 #include <map>
 #include <new>
@@ -479,7 +479,7 @@ void RouteExecutor::TraceCandidate(SimulationWorld& world, XPerson* person, XObj
     world.RouteCandidateTrace.push_back(SimulationRouteCandidateTrace{
         person->Id, anchor->Id, candidate, room, (*anchor)[ObjectData::Direction], accepted,
         world.LastPlacementFailureCode, (*person)[ObjectData::PrimitiveResultId], accepted,
-        std::format("{}; slotFlags=0x{:X}", world.LastRouteCandidateFailureReason, slotFlags)});
+        Base::format("{}; slotFlags=0x{:X}", world.LastRouteCandidateFailureReason, slotFlags)});
 }
 
 bool RouteExecutor::Walkable(SimulationWorld& world, XPerson* person, XObject* anchor, ObjectPosition position,
@@ -554,7 +554,7 @@ bool RouteExecutor::IsWalkableCandidate(SimulationWorld& world, XPerson* person,
                             RouteBlockDetails(world, map, currentTileX, currentTileY, direction, fromBlocked);
                         const std::string to = RouteBlockDetails(world, map, x, y, reverseDirection, toBlocked);
                         world.LastRouteCandidateFailureReason =
-                            std::format("same-room route edge blocked; from={}; to={}", from, to);
+                            Base::format("same-room route edge blocked; from={}; to={}", from, to);
                     } else {
                         world.LastRouteCandidateFailureReason = "same-room route edge blocked";
                     }
@@ -568,7 +568,7 @@ bool RouteExecutor::IsWalkableCandidate(SimulationWorld& world, XPerson* person,
                 anchorRoom != World::RoomMap::NoRoom && anchorRoom != static_cast<std::uint16_t>(-5) &&
                 room != anchorRoom) {
                 world.LastRouteCandidateFailureReason =
-                    std::format("candidate room {} does not match target room {}", room, anchorRoom);
+                    Base::format("candidate room {} does not match target room {}", room, anchorRoom);
                 return false;
             }
             if (room == anchorRoom && (x != anchorTileX || y != anchorTileY)) {
@@ -590,7 +590,7 @@ bool RouteExecutor::IsWalkableCandidate(SimulationWorld& world, XPerson* person,
                             RouteBlockDetails(world, map, anchorTileX, anchorTileY, direction, fromBlocked);
                         const std::string to = RouteBlockDetails(world, map, x, y, reverseDirection, toBlocked);
                         world.LastRouteCandidateFailureReason =
-                            std::format("same-room route edge blocked; from={}; to={}; diagonalCornerBlocked={}",
+                            Base::format("same-room route edge blocked; from={}; to={}; diagonalCornerBlocked={}",
                                         from, to, BoolText(diagonalCornerBlocked));
                     } else {
                         world.LastRouteCandidateFailureReason = "same-room route edge blocked";
@@ -612,7 +612,7 @@ bool RouteExecutor::IsWalkableCandidate(SimulationWorld& world, XPerson* person,
                 referenceSlot >= 0 && referenceSlot < static_cast<int>(anchor->FootprintSlots.size())
                     ? anchor->FootprintSlots[static_cast<std::size_t>(referenceSlot)]->HeightCode
                     : 0;
-            world.LastRouteCandidateFailureReason = std::format(
+            world.LastRouteCandidateFailureReason = Base::format(
                 "person placement callback rejected candidate (error=0x{:02X}; referenceSlot={}; heightCode={}; "
                 "allowedHeight=0x{:04X}; overlapObject={})",
                 static_cast<std::uint32_t>(world.LastPlacementFailureCode), referenceSlot, referencedHeightCode,
@@ -651,9 +651,9 @@ std::string RouteExecutor::RouteBlockDetails(SimulationWorld& world, const World
     try {
         for (XObject* item : world.ObjectsAtTile(x, y, map.Level)) objectMask |= RotatedWallMask(item);
     } catch (const Base::InvalidDataException&) {
-        return std::format("direction={},static=0x{:02X},objects=cycle", direction, map.RouteBlockingMaskAt(x, y));
+        return Base::format("direction={},static=0x{:02X},objects=cycle", direction, map.RouteBlockingMaskAt(x, y));
     }
-    return std::format("direction={},static=0x{:02X},objects=0x{:02X}", direction, map.RouteBlockingMaskAt(x, y),
+    return Base::format("direction={},static=0x{:02X},objects=0x{:02X}", direction, map.RouteBlockingMaskAt(x, y),
                        objectMask);
 }
 
@@ -1628,7 +1628,7 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
         std::string visitedRooms;
         for (const auto& [room, count] : roomCounts) {
             if (!visitedRooms.empty()) visitedRooms += ",";
-            visitedRooms += std::format("{}:{}", room, count);
+            visitedRooms += Base::format("{}:{}", room, count);
         }
         world.RouteSearchTrace.push_back(SimulationRouteSearchTrace{person->Id, destination, startTile, endTile,
                                                                     startRoom, endRoom, visitedCount,
@@ -1695,9 +1695,9 @@ bool RouteExecutor::TryPathWithPartition(FloorPartition& partition, ObjectPositi
         for (const RouteWaypoint& point : path) {
             const std::uint16_t room = map.RoomAt(point.TileX, point.TileY);
             if (crossings.empty())
-                crossings = std::format("{}@{},{}", room, point.TileX, point.TileY);
+                crossings = Base::format("{}@{},{}", room, point.TileX, point.TileY);
             else if (room != previousRoom)
-                crossings += std::format("->{}@{},{}", room, point.TileX, point.TileY);
+                crossings += Base::format("->{}@{},{}", room, point.TileX, point.TileY);
             previousRoom = room;
         }
         world.NativeRouteTrace.push_back(
@@ -1827,10 +1827,10 @@ RouteState RouteExecutor::TracePortalCallbackSnapshot(SimulationWorld& world, XP
     const std::uint16_t currentRoom = RoomKeyAt(world, person->Position);
     const std::uint16_t destinationRoom = RoomKeyAt(world, route.Destination);
     const std::string head =
-        std::format("portal={}; function={}; ", route.OpenedPortalId, route.OpenedPortalFunctionObjectId) +
-        std::format("position=({},{},{}); roomWord={}; ", person->Position.X, person->Position.Y,
+        Base::format("portal={}; function={}; ", route.OpenedPortalId, route.OpenedPortalFunctionObjectId) +
+        Base::format("position=({},{},{}); roomWord={}; ", person->Position.X, person->Position.Y,
                     person->Position.Height, person->RoomWord84()) +
-        std::format("tileRoom={}; destinationRoom={}; ", currentRoom, destinationRoom);
+        Base::format("tileRoom={}; destinationRoom={}; ", currentRoom, destinationRoom);
     Trace(world, person, route.AnchorObjectId, route.Destination, "portal-callback-world",
           head + RouteWorldSnapshot(world, person, person->Position, route.Destination));
     return route;
@@ -1844,7 +1844,7 @@ std::string RouteExecutor::RouteWorldSnapshot(SimulationWorld& world, XPerson* p
     const std::string sourceTile = TileRootDescription(world, source.X >> 4, source.Y >> 4, source.Height);
     const std::string destinationTile =
         TileRootDescription(world, destination.X >> 4, destination.Y >> 4, destination.Height);
-    return std::format("person={} parent={}; sourceTile={}; destinationTile={}", self, parentText, sourceTile,
+    return Base::format("person={} parent={}; sourceTile={}; destinationTile={}", self, parentText, sourceTile,
                        destinationTile);
 }
 
@@ -1853,7 +1853,7 @@ std::string RouteExecutor::TileRootDescription(SimulationWorld& world, int x, in
     XObject* root = rootKey > 0 && rootKey <= std::numeric_limits<std::int16_t>::max()
                         ? world.ObjectTableEntry(static_cast<std::int16_t>(rootKey))
                         : nullptr;
-    return std::format("({},{},{})={}:{}", x, y, level, rootKey, DescribeObject(root));
+    return Base::format("({},{},{})={}:{}", x, y, level, rootKey, DescribeObject(root));
 }
 
 std::string RouteExecutor::DescribeObject(const XObject* item) {
@@ -1863,8 +1863,8 @@ std::string RouteExecutor::DescribeObject(const XObject* item) {
         if (i != 0) slots += ",";
         slots += std::to_string(item->Slots[i]);
     }
-    return std::format("id={}/key={}/parent={}/", item->Id, item->ClockManagerIndex, (*item)[ObjectData::ParentId]) +
-           std::format("container={}/slot={}/slots=[{}]", (*item)[ObjectData::ContainerId],
+    return Base::format("id={}/key={}/parent={}/", item->Id, item->ClockManagerIndex, (*item)[ObjectData::ParentId]) +
+           Base::format("container={}/slot={}/slots=[{}]", (*item)[ObjectData::ContainerId],
                        (*item)[ObjectData::SlotHierNumber], slots);
 }
 
@@ -1886,12 +1886,12 @@ std::string RouteExecutor::RejectedEdgeDescription(SimulationWorld& world, const
     } else {
         const std::string horizontal = CardinalEdgeDescription(world, map, from, TilePoint{to.X, from.Y});
         const std::string vertical = CardinalEdgeDescription(world, map, from, TilePoint{from.X, to.Y});
-        reason = std::format("diagonal corner blocked; horizontal={}; vertical={}", horizontal, vertical);
+        reason = Base::format("diagonal corner blocked; horizontal={}; vertical={}", horizontal, vertical);
     }
     const std::string root = TileRootDescription(world, to.X, to.Y, map.Level);
-    return std::format("edge reason={}; direction={}; from=({},{}) room={} {} ", reason, direction, from.X, from.Y,
+    return Base::format("edge reason={}; direction={}; from=({},{}) room={} {} ", reason, direction, from.X, from.Y,
                        fromRoom, fromDetails) +
-           std::format("to=({},{}) room={} {}; root={}", to.X, to.Y, toRoom, toDetails, root);
+           Base::format("to=({},{}) room={} {}; root={}", to.X, to.Y, toRoom, toDetails, root);
 }
 
 std::string RouteExecutor::CardinalEdgeDescription(SimulationWorld& world, const World::RoomMap& map, TilePoint from,
@@ -1902,7 +1902,7 @@ std::string RouteExecutor::CardinalEdgeDescription(SimulationWorld& world, const
     const bool toBlocked = world.BlocksRouteDirectionAt(map, to.X, to.Y, reverse);
     const std::string fromDetails = RouteBlockDetails(world, map, from.X, from.Y, direction, fromBlocked);
     const std::string toDetails = RouteBlockDetails(world, map, to.X, to.Y, reverse, toBlocked);
-    return std::format("from=({},{}) {}; to=({},{}) {}", from.X, from.Y, fromDetails, to.X, to.Y, toDetails);
+    return Base::format("from=({},{}) {}; to=({},{}) {}", from.X, from.Y, fromDetails, to.X, to.Y, toDetails);
 }
 
 std::uint16_t RouteExecutor::RoomKeyAt(SimulationWorld& world, ObjectPosition position) {

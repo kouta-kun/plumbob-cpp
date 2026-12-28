@@ -1,3 +1,4 @@
+#include "Base/Format.hpp"
 #include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/RouteExecutor.hpp"
 
@@ -6,7 +7,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
-#include <format>
 #include <numbers>
 #include <set>
 
@@ -778,7 +778,7 @@ bool RouteExecutor::StartPortalFunction(SimulationWorld& world, XPerson* person,
     }
     const auto scope = portal->TypeRecord ? portal->TypeRecord->BehaviorScope : nullptr;
     if (!scope) {
-        failure = std::format("selected portal {} has no behavior scope", portal->Id);
+        failure = Base::format("selected portal {} has no behavior scope", portal->Id);
         return false;
     }
     // Taken before the push: the C# record is unaffected by anything the push does to the person.
@@ -787,7 +787,7 @@ bool RouteExecutor::StartPortalFunction(SimulationWorld& world, XPerson* person,
     const std::int16_t stackObjectKey = portal->StackObjectKey();
     const std::int16_t codeOwner = world.ResolveCodeOwner(portal, scope);
     if (!PersonInteractionStack::Push(person, portal, stack, scope, treeId, stackObjectKey, false, codeOwner)) {
-        failure = std::format("function tree {} on selected portal {} could not be pushed", treeId, portal->Id);
+        failure = Base::format("function tree {} on selected portal {} could not be pushed", treeId, portal->Id);
         return false;
     }
     failure.reset();
@@ -1040,12 +1040,12 @@ XObject* RouteExecutor::SelectPortalForDestination(SimulationWorld& world, XPers
             const std::string cost = CostText(portal->PortalRouteCostAt(routeId));
             const auto function = PortalFunction(world, portal);
             if (i != 0) details += ";";
-            details += std::format("{}:{}:room={}:cost={}:fn={}", portal->Id, name, room, cost,
+            details += Base::format("{}:{}:room={}:cost={}:fn={}", portal->Id, name, room, cost,
                                    function ? function->FunctionObject->Id : std::int16_t{0});
         }
         world.NativeRouteTrace.push_back(SimulationNativeRouteTrace{
             person->Id, destination->Id, destination->Position, "portal-ranking",
-            std::format("route={};source={};destination={};selected={};candidates={}", routeId, currentRoom,
+            Base::format("route={};source={};destination={};selected={};candidates={}", routeId, currentRoom,
                         destinationRoom, selected != nullptr ? selected->Id : std::int16_t{0}, details)});
     }
     return selected;

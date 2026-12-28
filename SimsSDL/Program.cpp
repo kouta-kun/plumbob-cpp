@@ -22,6 +22,7 @@
 #include "SimsSDL/InputScript.hpp"
 #include "SimsSDL/LiveController.hpp"
 #include "SimsSDL/GL1.hpp"
+#include "SimsSDL/Gamepad.hpp"
 #include "SimsSimulation/InMemorySessionAssets.hpp"
 #include "SimsSimulation/SceneExporter.hpp"
 #include "SimsSDL/LotRenderer.hpp"
@@ -45,7 +46,11 @@ struct Options {
     bool Lighting = true, Ambient = true;
     SimsSDL::LiveOptions Live;
     std::string Script;
+#ifdef SIMS_GLES1
+    bool GL1 = true;  // the only renderer of an ES 1.1 build
+#else
     bool GL1 = false;  // fixed-function OpenGL 1.1 renderer (GL1.hpp)
+#endif
     int DepthBits = 24;
     bool Report = false;  // print the GL1 figures on exit
 };
@@ -144,7 +149,13 @@ struct GLWindow {
     SDL_Window* Handle = nullptr;
     SDL_GLContext Context = nullptr;
     GLWindow(int width, int height, int depthBits, bool hidden) {
+#ifdef SIMS_GLES1
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 1);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#else
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+#endif
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, depthBits);
         SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
@@ -183,7 +194,9 @@ void RenderPng(const Options& options) {
         SimsSDL::GL1::BeginFrame();
         targets.Encode(renderer, nullptr);
         SimsSDL::GL1::EndFrame();
+#ifdef SIMS_HAS_GL1
         glFinish();
+#endif
         if (options.Report) SimsSDL::GL1::PrintReport(stderr, options.Width, options.Height);
     } else {
     auto* command = SDL_AcquireGPUCommandBuffer(gpu.Device());
@@ -210,18 +223,19 @@ bool IsToggleFullscreenShortcut(SDL_Keycode key, SDL_Keymod mods) {
     return leftAltOnly || rightAlt;
 }
 
+SDL_Window* CreateGameWindow(int width, int height) {
+    auto* window = SDL_CreateWindow("Plumbob Engine", width, height,
+                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window) throw SimsSDL::SDLError("SDL_CreateWindow");
+    return window;
+}
+
+// Owns a window that the GPUContext has already claimed.
 struct Window {
     SDL_Window* Handle;
     SDL_GPUDevice* Device;
 
-    Window(SDL_GPUDevice* device, int width, int height) : Device(device) {
-        Handle = SDL_CreateWindow("Plumbob Engine", width, height,
-                                  SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-        if (!Handle) throw SimsSDL::SDLError("SDL_CreateWindow");
-        if (!SDL_ClaimWindowForGPUDevice(Device, Handle)) {
-            SDL_DestroyWindow(Handle);
-            throw SimsSDL::SDLError("SDL_ClaimWindowForGPUDevice");
-        }
+    Window(SDL_GPUDevice* device, SDL_Window* handle) : Handle(handle), Device(device) {
         if (SDL_WindowSupportsGPUSwapchainComposition(Device, Handle, SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR))
             SDL_SetGPUSwapchainParameters(Device, Handle, SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR,
                                           SDL_GPU_PRESENTMODE_VSYNC);
@@ -247,7 +261,8 @@ void RunWindow(const Options& options) {
     std::unique_ptr<GLWindow> glWindow;
     if (options.GL1) glWindow = std::make_unique<GLWindow>(options.Width, options.Height, options.DepthBits, false);
     Base::MemMark("GL window created");
-    SimsSDL::GPUContext gpu({}, options.GL1);
+    SDL_Window* gameWindow = options.GL1 ? nullptr : CreateGameWindow(options.Width, options.Height);
+    SimsSDL::GPUContext gpu({}, options.GL1, gameWindow);
     Base::MemMark("GPU context created");
     // Made anew for each house or map.
     std::unique_ptr<SimsSDL::LotRenderer> lot;
@@ -261,7 +276,7 @@ void RunWindow(const Options& options) {
     if (options.Live.Game.empty()) lot->LoadScene(options.Scene);
 
     std::unique_ptr<Window> sdlWindow;
-    if (!options.GL1) sdlWindow = std::make_unique<Window>(gpu.Device(), options.Width, options.Height);
+    if (!options.GL1) sdlWindow = std::make_unique<Window>(gpu.Device(), gameWindow);
     struct WindowRef {
         SDL_Window* Handle;
     } const window{options.GL1 ? glWindow->Handle : sdlWindow->Handle};
@@ -272,9 +287,11 @@ void RunWindow(const Options& options) {
     std::unique_ptr<SimsSDL::InputScript> script;
     if (!options.Script.empty()) script = std::make_unique<SimsSDL::InputScript>(options.Script);
     std::unique_ptr<SimsSDL::LiveController> live;
+    SimsSDL::Gamepad pad;
     const auto startLive = [&](const SimsSDL::LiveOptions& with) {
         live = std::make_unique<SimsSDL::LiveController>(*lot, with);
-        live->WarpPointer = [&window](Base::Vector2 at) {
+        live->WarpPointer = [&window, &pad](Base::Vector2 at) {
+            pad.Pointer = at;
             const float density = std::max(SDL_GetWindowPixelDensity(window.Handle), 0.01f);
             SDL_WarpMouseInWindow(window.Handle, at.X / density, at.Y / density);
         };
@@ -354,6 +371,7 @@ void RunWindow(const Options& options) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (script && event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) continue;
+            pad.Handle(event, live.get());
             switch (event.type) {
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                     if (live) {
@@ -438,6 +456,14 @@ void RunWindow(const Options& options) {
             moveBy(arrows * (520.0f * std::max(1.0f, renderer.UIScale) * seconds));
         }
         renderer.StepSmoothZoom(dt);
+        if (pad.Pad && !script) {
+            int pixelWidth = 0, pixelHeight = 0;
+            SDL_GetWindowSizeInPixels(window.Handle, &pixelWidth, &pixelHeight);
+            const auto scroll = pad.Update(live.get(), static_cast<float>(std::min(dt, 0.05)),
+                                           static_cast<float>(pixelWidth), static_cast<float>(pixelHeight),
+                                           renderer.UIScale);
+            if (scroll.X != 0.0f || scroll.Y != 0.0f) moveBy(scroll);
+        }
 
         std::optional<std::string> shot;
         if (live) {
@@ -499,6 +525,7 @@ void RunWindow(const Options& options) {
             if (trace) Base::MemMark("frame: after Encode");
             SimsSDL::GL1::EndFrame();
             if (trace) Base::MemMark("frame: after EndFrame");
+            if (pad.Pad) SimsSDL::GL1::DrawCursor(pad.Pointer.X, pad.Pointer.Y, w, h);
             if (shot)
                 Base::WriteAllBytes(*shot, SimsSDL::PNGEncoder::Encode(gpu.ReadPixels(*targets->Color), w, h));
             SDL_GL_SwapWindow(window.Handle);
@@ -584,7 +611,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     try {
-        if (!SDL_Init(SDL_INIT_VIDEO)) throw SimsSDL::SDLError("SDL_Init");
+        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) throw SimsSDL::SDLError("SDL_Init");
         if (options.Png.empty())
             RunWindow(options);
         else

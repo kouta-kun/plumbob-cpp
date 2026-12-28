@@ -13,6 +13,8 @@ endif()
 
 option(PLUMBOB_WERROR "Treat warnings as errors" ON)
 option(PLUMBOB_ENGLISH_ONLY "Leave out the text tables of other languages" OFF)
+option(PLUMBOB_GL1 "Build the desktop OpenGL renderer (--gl1)" ON)
+option(PLUMBOB_GLES1 "Build the GL1 renderer for OpenGL ES 1.1 (GLESv1_CM_LIBRARY)" OFF)
 option(PLUMBOB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 # C# integer arithmetic wraps on overflow; the port relies on the same.
@@ -103,20 +105,36 @@ if(SDL3_FOUND)
   foreach(source ${SIMS_SDL_CONTENT_SOURCES})
     list(REMOVE_ITEM SIMS_SDL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${source})
   endforeach()
+  if(PLUMBOB_GL1 OR PLUMBOB_GLES1)
+    list(REMOVE_ITEM SIMS_SDL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SimsSDL/GL1Stub.cpp)
+  else()
+    list(REMOVE_ITEM SIMS_SDL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/SimsSDL/GL1.cpp)
+  endif()
+  target_link_libraries(sims_sdl_content PUBLIC SDL3::SDL3)
   add_library(sims_sdl STATIC ${SIMS_SDL_SOURCES})
-  find_package(OpenGL REQUIRED)
-  target_link_libraries(sims_sdl PUBLIC sims_sdl_content sims_simulation SDL3::SDL3 OpenGL::GL)
+  target_link_libraries(sims_sdl PUBLIC sims_sdl_content sims_simulation SDL3::SDL3)
+  if(PLUMBOB_GLES1)
+    target_link_libraries(sims_sdl PUBLIC ${GLESv1_CM_LIBRARY})
+    target_compile_definitions(sims_sdl PUBLIC SIMS_HAS_GL1 SIMS_GLES1)
+  elseif(PLUMBOB_GL1)
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(sims_sdl PUBLIC OpenGL::GL)
+    target_compile_definitions(sims_sdl PUBLIC SIMS_HAS_GL1)
+  endif()
   target_compile_definitions(sims_sdl PRIVATE
     SIMS_SDL_SOURCE_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders")
   add_executable(SimsSDL SimsSDL/Program.cpp)
   target_link_libraries(SimsSDL PRIVATE sims_sdl)
-  # The shaders go beside the program, so that the two can be copied to another machine together.
-  file(GLOB SIMS_SDL_SHADER_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders/*.spv)
-  add_custom_target(sims_sdl_shaders
-    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:SimsSDL>/Shaders
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SIMS_SDL_SHADER_FILES} $<TARGET_FILE_DIR:SimsSDL>/Shaders
-    VERBATIM)
-  add_dependencies(SimsSDL sims_sdl_shaders)
+  # The fixed-function ES build loads no shaders.
+  if(NOT PLUMBOB_GLES1)
+    # The shaders go beside the program, so that the two can be copied to another machine together.
+    file(GLOB SIMS_SDL_SHADER_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/plumbob-upstream/native/SimsSDL/Shaders/*.spv)
+    add_custom_target(sims_sdl_shaders
+      COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:SimsSDL>/Shaders
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SIMS_SDL_SHADER_FILES} $<TARGET_FILE_DIR:SimsSDL>/Shaders
+      VERBATIM)
+    add_dependencies(SimsSDL sims_sdl_shaders)
+  endif()
 endif()
 
 add_executable(SimsSimulation SimsSimulation/Program.cpp)

@@ -1,3 +1,4 @@
+#include "Base/Format.hpp"
 #include "Base/FloatClass.hpp"
 #include "SimsEngine/Simulation/RouteExecutor.hpp"
 
@@ -5,7 +6,6 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
-#include <format>
 #include <numbers>
 
 #include "Base/Exceptions.hpp"
@@ -28,12 +28,12 @@ constexpr float Pi = std::numbers::pi_v<float>;
 const char* BoolText(bool value) { return value ? "True" : "False"; }
 
 std::string FrameText(const std::shared_ptr<StackFrame>& frame) {
-    return frame ? std::format("{}:{}", frame->TreeId, frame->Instruction) : std::string(":");
+    return frame ? Base::format("{}:{}", frame->TreeId, frame->Instruction) : std::string(":");
 }
 
 std::string MarkerText(const std::optional<AvatarAnimationMarker>& marker) {
     if (!marker) return {};
-    return std::format("AvatarAnimationMarker {{ NormalizedTime = {}, Bone = {} }}", marker->NormalizedTime,
+    return Base::format("AvatarAnimationMarker {{ NormalizedTime = {}, Bone = {} }}", marker->NormalizedTime,
                        marker->Bone);
 }
 
@@ -201,7 +201,7 @@ PrimitiveResult RouteExecutor::StartDirectPosition(SimulationWorld& world, XPers
     if (((*person)[PersonData::IsGhost] & 1) != 0) slot->Flags = BypassWallsAndRoomsFlag;
     if (!Walkable(world, person, person, destination, slot.get(), true, stack)) {
         Trace(world, person, person->Id, destination, "destination-rejected",
-              std::format("direct target failed placement validation: {}", world.LastRouteCandidateFailureReason));
+              Base::format("direct target failed placement validation: {}", world.LastRouteCandidateFailureReason));
         (*person)[PersonData::RouteResult] = 1;
         return PrimitiveResult::False;
     }
@@ -442,7 +442,7 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
         if (stack == nullptr) failure = "active BHAV stack is missing";
         if (stack == nullptr || !StartPortalFunction(world, person, portal, *stack, frame, route, failure)) {
             Trace(world, person, anchor->Id, route.Destination, "portal-function-rejected",
-                  std::format("portal={}; {}", portal->Id, failure.value_or("")));
+                  Base::format("portal={}; {}", portal->Id, failure.value_or("")));
             return EndFollowAndClearRoute(world, person, route, frame, stack, 2);
         }
         Trace(world, person, anchor->Id, route.Destination, "portal-function-started", std::nullopt);
@@ -598,19 +598,19 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
 
     if (world.CaptureExecutionTrace) {
         const std::string nextTileDescription =
-            pathCount > 1 ? std::format("tile=({},{}) point=({},{})", path[1].TileX, path[1].TileY, path[1].X,
+            pathCount > 1 ? Base::format("tile=({},{}) point=({},{})", path[1].TileX, path[1].TileY, path[1].X,
                                         path[1].Y)
                           : std::string("none");
         const std::string owner = route.OwnerFrame ? FrameText(route.OwnerFrame) : std::string("none");
         const RouteWaypoint& first = LotSupport::At(path, 0);
         const RouteWaypoint& last = LotSupport::At(path, pathCount - 1);
         Trace(world, person, anchor->Id, route.Destination, "path-plan",
-              std::format("owner={}; slotSnap={}; slotFlags=0x{:X}; direct={}; ", owner, route.Slot->SnapTargetSlot,
+              Base::format("owner={}; slotSnap={}; slotFlags=0x{:X}; direct={}; ", owner, route.Slot->SnapTargetSlot,
                           route.Slot->Flags, BoolText(route.DirectPositionRequest)) +
-                  std::format("before=({},{},{}); ", person->Position.X, person->Position.Y, person->Position.Height) +
-                  std::format("start=({},{}); count={}; next={}; ", first.X, first.Y, pathCount,
+                  Base::format("before=({},{},{}); ", person->Position.X, person->Position.Y, person->Position.Height) +
+                  Base::format("start=({},{}); count={}; next={}; ", first.X, first.Y, pathCount,
                               nextTileDescription) +
-                  std::format("end=({},{})", last.X, last.Y));
+                  Base::format("end=({},{})", last.X, last.Y));
     }
 
     const bool hasPendingMotionTarget = route.MotionTargetX != INT_MIN;
@@ -717,7 +717,7 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
             if (stack == nullptr) failure = "active BHAV stack is missing";
             if (stack == nullptr || !StartPortalFunction(world, person, portal, *stack, frame, route, failure)) {
                 Trace(world, person, anchor->Id, route.Destination, "portal-function-rejected",
-                      std::format("portal={}; {}", portal->Id, failure.value_or("")));
+                      Base::format("portal={}; {}", portal->Id, failure.value_or("")));
                 return EndFollowAndClearRoute(world, person, route, frame, stack, 2);
             }
             if (!route.AwaitingBeginFollow && world.PlaySoundEvent)
@@ -756,7 +756,7 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
         if (!probeClip) probeClip = ResolveWalkAnimation(world, person, fallbackAdjustSkill);
         if (!HasRootMotion(probeClip)) {
             Trace(world, person, anchor->Id, route.Destination, "walk-skill-missing",
-                  std::format("standard animation {} has no root-motion samples", probeSkill));
+                  Base::format("standard animation {} has no root-motion samples", probeSkill));
             return EndFollowAndClearRoute(world, person, route, frame);
         }
         const auto probeSamples = probeClip->StandardRootMotionSamples();
@@ -808,7 +808,7 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
     const auto clip = ResolveWalkAnimation(world, person, route.MotionAnimationIndex);
     if (!HasRootMotion(clip)) {
         Trace(world, person, anchor->Id, route.Destination, "walk-skill-missing",
-              std::format("standard animation {} has no root-motion samples", route.MotionAnimationIndex));
+              Base::format("standard animation {} has no root-motion samples", route.MotionAnimationIndex));
         return EndFollowAndClearRoute(world, person, route, frame);
     }
     const auto samples = clip->StandardRootMotionSamples();
@@ -860,7 +860,7 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
     if (captureWaypointSnapshot) {
         route.DiagnosticSnapshotCount = route.DiagnosticSnapshotCount + 1;
         person->NativeRoute = route;
-        const std::string head = std::format("owner={}; next=({},{})@({},{}); ", FrameText(route.OwnerFrame),
+        const std::string head = Base::format("owner={}; next=({},{})@({},{}); ", FrameText(route.OwnerFrame),
                                              next.TileX, next.TileY, targetX, targetY);
         Trace(world, person, anchor->Id, route.Destination, "waypoint-world-before",
               head + RouteWorldSnapshot(world, person, positionBefore, movedPosition));
@@ -874,10 +874,10 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
         !activeFollowPlacement || CanPlaceArrival(world, person, anchor, *route.Slot, canPlacePosition, stack);
     if (!accepted && world.CaptureExecutionTrace)
         Trace(world, person, anchor->Id, route.Destination, "follow-placement-rejected",
-              std::format("follow={}; control={}; ", route.AnimatorFollowState, person->AnimatorControlState) +
-                  std::format("position=({},{},{}); ", canPlacePosition.X, canPlacePosition.Y,
+              Base::format("follow={}; control={}; ", route.AnimatorFollowState, person->AnimatorControlState) +
+                  Base::format("position=({},{},{}); ", canPlacePosition.X, canPlacePosition.Y,
                               canPlacePosition.Height) +
-                  std::format("failure={}; portalFailure={}", world.LastPlacementFailureCode,
+                  Base::format("failure={}; portalFailure={}", world.LastPlacementFailureCode,
                               world.LastPortalPlacementFailureCode));
     if (!accepted) {
         movedPosition = positionBefore;
@@ -891,16 +891,16 @@ PrimitiveResult RouteExecutor::Continue(SimulationWorld& world, XObject* me, Sta
     if (world.CaptureExecutionTrace)
         Trace(world, person, anchor->Id, route.Destination,
               activeFollowPlacement ? "waypoint-placement" : "follow-pending",
-              std::format("owner={}; next=({},{})@({},{}); ", FrameText(route.OwnerFrame), next.TileX, next.TileY,
+              Base::format("owner={}; next=({},{})@({},{}); ", FrameText(route.OwnerFrame), next.TileX, next.TileY,
                           targetX, targetY) +
-                  std::format("follow={}; control={}; skill={}; fade={}; ", route.AnimatorFollowState,
+                  Base::format("follow={}; control={}; skill={}; fade={}; ", route.AnimatorFollowState,
                               person->AnimatorControlState, route.MotionAnimationIndex, route.LocomotionFadeEndMils) +
-                  std::format("clip={}; markers={}/{}; ", clip->Name, MarkerText(clip->LocomotionMarkerOne),
+                  Base::format("clip={}; markers={}/{}; ", clip->Name, MarkerText(clip->LocomotionMarkerOne),
                               MarkerText(clip->LocomotionMarkerTwo)) +
-                  std::format("before=({},{},{}); ", positionBefore.X, positionBefore.Y, positionBefore.Height) +
-                  std::format("after=({},{},{})", person->Position.X, person->Position.Y, person->Position.Height));
+                  Base::format("before=({},{},{}); ", positionBefore.X, positionBefore.Y, positionBefore.Height) +
+                  Base::format("after=({},{},{})", person->Position.X, person->Position.Y, person->Position.Height));
     if (captureWaypointSnapshot) {
-        const std::string head = std::format("owner={}; next=({},{})@({},{}); ", FrameText(route.OwnerFrame),
+        const std::string head = Base::format("owner={}; next=({},{})@({},{}); ", FrameText(route.OwnerFrame),
                                              next.TileX, next.TileY, targetX, targetY);
         Trace(world, person, anchor->Id, route.Destination, "waypoint-world-after",
               head + RouteWorldSnapshot(world, person, positionBefore, person->Position));
