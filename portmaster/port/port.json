@@ -1,0 +1,24 @@
+{
+  "version": 4,
+  "name": "plumbob.zip",
+  "items": ["Plumbob Engine.sh", "plumbob"],
+  "items_opt": [],
+  "attr": {
+    "title": "Plumbob Engine",
+    "porter": ["kouta5429"],
+    "desc": "An engine for The Sims (2000), in C++. Experimental: no sound, and some features are missing.",
+    "desc_md": null,
+    "inst": "Copy the contents of your The Sims installation into ports/plumbob/gamedata.",
+    "inst_md": null,
+    "genres": ["simulation"],
+    "image": null,
+    "rtr": false,
+    "exp": true,
+    "runtime": [],
+    "store": [],
+    "availability": "full",
+    "reqs": [],
+    "arch": ["aarch64"],
+    "min_glibc": "2.36"
+  }
+}
