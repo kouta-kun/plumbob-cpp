@@ -7,7 +7,8 @@
     python3 ps2/make_iso.py ps2/build/sims_ps2.elf <game> ps2/build/sims_ps2.iso
 
 makes a self-booting disc (needs `xorriso` and Pillow). It holds the game's data, so do
-not share it. It starts in house 5.
+not share it. It starts in the neighbourhood (`EXTRA_CXXFLAGS=-DSIMS_START_HOUSE=5`
+starts in a house, for test scripts).
 
 The player profile the disc starts with is imported from the game as it is built (`sims_index --profile`). A
 workspace folder can be named before the image to take a profile from it instead.

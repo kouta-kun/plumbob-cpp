@@ -99,6 +99,10 @@ extern "C" int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* at
 namespace {
 
 constexpr int ScreenWidth = 640, ScreenHeight = 448;
+// Where the game starts: 0 is the neighbourhood, another number that house (test scripts, EXTRA_CXXFLAGS).
+#ifndef SIMS_START_HOUSE
+#define SIMS_START_HOUSE 0
+#endif
 
 // The sweep (docs/OPTIMIZATIONS.md): everything that can be made again is dropped at once and made again, between
 // frames. It runs when no block of this size is to be had any more, and after a refusal the game can recover from.
@@ -469,14 +473,16 @@ void Run(const SimsSDL::LiveOptions& options, bool disc) {
         if (live->Failed()) throw Base::InvalidOperationException(*live->Failed());
         tickTime += SDL_GetTicks() - beforeTick;
         // What the game has written since the last frame goes to the card.
-        if (ready && ps2::card::Pending()) {
+        const bool up = ready || live->OnNeighborhoodScreen();  // nothing is loading
+        if (up && ps2::card::Pending()) {
             const auto problem = ps2::card::Flush(ps2::ShowSaving);
             if (!problem.empty()) cardMessage = problem;
         }
-        if (ready && !cardMessage.empty() && live->Notify("Memory card", cardMessage)) cardMessage.clear();
+        if (up && !cardMessage.empty() && live->Notify("Memory card", cardMessage)) cardMessage.clear();
 
-        // Until the first lot is up there is nothing to draw, and drawing would only hold up the thread loading it.
-        if (!ready && !live->SceneReady()) {
+        // Until the first lot or the neighbourhood is up there is nothing to draw, and drawing would only hold up the
+        // thread loading it.
+        if (!ready && !live->SceneReady() && !live->NeighborhoodShown()) {
             ps2::BusyEnd();
             ps2::ShowBusy();
             DelayThread(100000);
@@ -575,7 +581,7 @@ int main(int argc, char** argv) {
     options.Game = disc ? "pak:/game" : argc > 1 ? argv[1] : "host:game";
     options.Workspace = disc ? "pak:/work" : argc > 2 ? argv[2] : "host:work";
     options.DataRoot = options.Workspace;
-    options.House = argc > 3 ? std::atoi(argv[3]) : 5;
+    options.House = argc > 3 ? std::atoi(argv[3]) : SIMS_START_HOUSE;
     options.Speed = 1;
     // No thread for the simulation: each frame steps it for a while (30 ms) and reads the world.
     options.InlineBudget = 0.030;

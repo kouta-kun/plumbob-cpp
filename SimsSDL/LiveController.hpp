@@ -100,6 +100,7 @@ public:
     }
     // Whether there is anything for HoverCatalog to hover. It is buy and build mode's code (ps2/overlay.hpp).
     bool ShowsCatalogPanel() const { return ui_.OptionsMode || ui_.BuyMode || ui_.BuildMode; }
+    bool NeighborhoodShown() const { return neighborhood_ != nullptr; }  // with or without something over it
     // For scripts: the map is up and nothing is over it; a dialog waits for an answer.
     bool OnNeighborhoodScreen() const { return neighborhood_ && !localDialog_ && !neighborhoodExport_.valid(); }
     bool DialogUp() const { return localDialog_ || (dialogOverlay_ && !dialogOverlay_->Submitting); }
