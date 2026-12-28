@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "SimsSDL/Core/LotSurroundings.hpp"
 #include "Base/FloatClass.hpp"
 #include "Base/GsImage.hpp"
 #include "SimsSDL/LotRenderer.hpp"
@@ -276,6 +277,15 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
         // A wall paint preview belongs to the view it was made for.
         if (!scene_ || scene.Camera() != scene_->Camera() || scene.SelectedLevel() != scene_->SelectedLevel())
             UpdateWallPaintPreview(std::nullopt);
+        // Making the ground beyond the lot takes seconds on a slow machine, and most edits change none of it.
+        keepSurroundings = keepSurroundings ||
+                           (surroundingsKeepable_ && surroundingsMargin_ > 0 &&
+                            std::all_of(surroundingsTextures_.begin(), surroundingsTextures_.end(),
+                                        [&](const auto& used) {
+                                            return used.first < static_cast<int>(scene.Textures.size()) &&
+                                                   scene.Textures[static_cast<std::size_t>(used.first)].File == used.second;
+                                        }) &&
+                            LotSurroundings::Inputs(scene) == surroundingsInputs_);
         scene_ = std::move(scene);
         buildGridDirty_ = true;
         // What does not move comes first, so that an animation frame only replaces the tail: no second copy of it.
@@ -288,7 +298,10 @@ void LotRenderer::LoadScene(const std::string& path, bool keepSurroundings) {
         // The last scene's buffers go first, so that the new ones can take their places in the heap.
         meshSlices_.clear();
         floorDepth_.reset();
-        terrainBuffer_ = scene_->HasTerrain() ? MakeLotTerrain(false, std::move(terrainBuffer_)) : nullptr;
+        // Surroundings that stay already draw the lot's outermost ring.
+        terrainBuffer_ = scene_->HasTerrain()
+                             ? MakeLotTerrain(keepSurroundings && surroundingsTerrain_, std::move(terrainBuffer_))
+                             : nullptr;
         if (!keepSurroundings) {
             surroundingsTerrain_ = nullptr;
             surroundingsRoads_.clear();

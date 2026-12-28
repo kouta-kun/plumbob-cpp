@@ -1,6 +1,7 @@
 #include "SimsSDL/Core/LotSurroundings.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -196,6 +197,51 @@ float SampleArraySmooth(const std::vector<float>& arr, int minIdx, int maxIdx, i
 }
 
 }  // namespace
+
+std::uint64_t LotSurroundings::Inputs(const LotScene& scene) {
+    std::uint64_t hash = 14695981039346656037ull;  // FNV-1a, a word at a time
+    const auto add = [&](std::uint32_t value) { hash = (hash ^ value) * 1099511628211ull; };
+    const auto real = [&](float value) { add(std::bit_cast<std::uint32_t>(value)); };
+    add(static_cast<std::uint32_t>(scene.LotWidth.value_or(0)));
+    add(static_cast<std::uint32_t>(scene.LotHeight.value_or(0)));
+    add(static_cast<std::uint32_t>(scene.House));
+    real(scene.OriginX.value_or(0));
+    real(scene.OriginY.value_or(0));
+    add(static_cast<std::uint32_t>(scene.Camera()));
+    add(static_cast<std::uint32_t>(scene.CameraOrientation.value_or(0)));
+    add(scene.TerrainHeights ? static_cast<std::uint32_t>(scene.TerrainHeights->size()) + 1 : 0);
+    const std::size_t vertices = scene.HasTerrain() ? scene.TerrainCount() : 0;
+    add(static_cast<std::uint32_t>(vertices));
+    for (std::size_t i = 0; i < vertices; i++) {
+        const auto v = scene.TerrainAt(i);
+        real(v.X);
+        real(v.Y);
+        add(v.R | v.G << 8 | v.B << 16);
+        add(static_cast<std::uint32_t>(v.DR.value_or(0) | v.DG.value_or(0) << 8 | v.DB.value_or(0) << 16) ^
+            static_cast<std::uint32_t>(v.Grass.value_or(127)) << 24);
+    }
+    if (scene.Meshes)
+        for (const auto& mesh : *scene.Meshes) {
+            if (mesh.Level.value_or(1) != 1 || !mesh.Floor || mesh.Floor->Half != 0) continue;
+            const auto pattern = mesh.Floor->Pattern;
+            if (pattern < 9 || (pattern > 12 && pattern < 256)) continue;
+            add(static_cast<std::uint32_t>(mesh.Floor->X));
+            add(static_cast<std::uint32_t>(mesh.Floor->Y));
+            add(pattern);
+        }
+    if (scene.Scenery)
+        for (const auto& group : *scene.Scenery) {
+            add(static_cast<std::uint32_t>(group.size()));
+            for (const auto& sprite : group) {
+                real(sprite.X);
+                real(sprite.Y);
+                add(static_cast<std::uint32_t>(sprite.Texture));
+            }
+        }
+    if (scene.SceneryTypes)
+        for (const auto& type : *scene.SceneryTypes) add(type.Guid);
+    return hash;
+}
 
 LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
     const auto vertexCount = scene.TerrainCount();
@@ -1493,6 +1539,7 @@ LotSurroundings::LotSurroundings(const LotScene& scene, int margin) {
     };
 
     // Carries the lot's median planting of a boulevard on beyond the edge.
+    ReadsSprites = !boulevardMedians.empty();
     if (!boulevardMedians.empty() && !scene.Sprites.empty()) {
         Ordered<int, std::vector<const Sprite*>> spritesByObj;
         for (const auto& sp : scene.Sprites) {

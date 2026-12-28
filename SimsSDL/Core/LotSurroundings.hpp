@@ -19,8 +19,14 @@ struct LotSurroundings {
     int SurfaceMaskWidth = 0, SurfaceMaskHeight = 0, SurfaceMaskMargin = 0;
     std::vector<std::uint8_t> SurfaceMask;
 
+    bool ReadsSprites = false;  // carries on what is planted on the lot: Inputs does not cover that
+
     // Empty when the scene carries no terrain for its whole lot.
     LotSurroundings(const LotScene& scene, int margin);
+
+    // A hash of what the constructor reads of a scene: while it stays the same, so does what it makes, the numbers of
+    // its textures aside. Whatever the constructor comes to read has to go in here.
+    static std::uint64_t Inputs(const LotScene& scene);
 };
 
 }  // namespace SimsSDL

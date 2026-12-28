@@ -201,6 +201,7 @@ runs that pass 9:00 crash. "No pool" is the same build with a pool of one page.
 | PS2: the Sims' textures are put on the disc at half size (`ps2/make_iso.py`) | a quarter of the memory for each (a 256x256 one 17 KB, not 66); Sims are softer | no: a PC has the memory |
 | PS2: the compressor's output buffer is allocated once at its bound | packing a full-screen picture asked for 962 KB (a buffer grown by a few bytes doubled), now about 0.5 MB | no: the other platforms use compress2 |
 | Each neighbourhood animation frame trimmed to the box that is not the key colour, found and copied 75 rows at a time | the neighbourhood screen now loads on stock 32 MB (a full-screen frame was decoded into 1.9 MB, twice); same picture | yes: less memory anywhere |
+| The ground, roads and water beyond the lot are kept over a new scene when nothing they are made from has changed (a hash of those inputs, and the roads' textures being where they were) | a wall stroke's pause goes from about 4.1 s to 1.6-1.8 s: making them again took 2.5 s | yes; where the surroundings have decorations it still makes them again |
 
 ## Pictures on the disc in the GS's own form
 

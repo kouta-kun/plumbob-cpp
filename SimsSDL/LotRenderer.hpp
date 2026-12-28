@@ -265,6 +265,10 @@ private:
     std::vector<std::pair<LotScene::Mesh, MeshSlice>> surroundingsRoads_;
     std::vector<LotScene::Sprite> surroundingsDecorations_;
     int surroundingsMargin_ = 0;
+    // To tell whether a new scene would give the same surroundings: see LoadScene.
+    std::uint64_t surroundingsInputs_ = 0;
+    std::vector<std::pair<int, std::string>> surroundingsTextures_;  // the scene's textures that they draw with
+    bool surroundingsKeepable_ = false;
     std::vector<std::optional<MeshSlice>> meshSlices_;
     std::vector<Base::Vector4> meshBounds_;
     std::optional<FloorDepthSlice> floorDepth_;

@@ -349,6 +349,17 @@ void LotRenderer::UpdateSurroundings(Base::Vector2 canvas, SDL_GPUCommandBuffer*
         command);
     surroundingsDecorations_ = std::move(surroundings.Decorations);
     surroundingsMargin_ = margin;
+    surroundingsInputs_ = LotSurroundings::Inputs(*scene_);
+    // Kept only where nothing but roads draws with the scene's textures.
+    surroundingsKeepable_ = surroundingsDecorations_.empty() && !surroundings.ReadsSprites;
+    surroundingsTextures_.clear();
+    for (const auto& [mesh, slice] : surroundingsRoads_) {
+        for (const int texture : {mesh.Texture, mesh.NearTexture.value_or(mesh.Texture),
+                                  mesh.FarTexture.value_or(mesh.Texture)})
+            if (texture >= 0 && texture < static_cast<int>(scene_->Textures.size()))
+                surroundingsTextures_.emplace_back(texture, scene_->Textures[static_cast<std::size_t>(texture)].File);
+        if (mesh.FloorShadow || mesh.FloorShadowNear || mesh.FloorShadowFar) surroundingsKeepable_ = false;
+    }
 }
 
 std::pair<GPUBufferPtr, GPUTexturePtr> LotRenderer::DepthResetQuad() {
