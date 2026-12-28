@@ -39,7 +39,7 @@ fi
 pm_platform_helper "$GAMEDIR/$BINARY"
 
 SDL_VIDEODRIVER="$GAME_SDL_VIDEODRIVER" "./$BINARY" \
-  --game "$GAMEDIR/gamedata" --workspace "$GAMEDIR/conf" --data-root "$GAMEDIR/conf" \
+  --game "$GAMEDIR/game" --workspace "$GAMEDIR/conf" --data-root "$GAMEDIR/conf" \
   --width "${DISPLAY_WIDTH:-640}" --height "${DISPLAY_HEIGHT:-480}"
 
 pm_finish

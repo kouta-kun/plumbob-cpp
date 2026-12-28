@@ -8,7 +8,7 @@
     "porter": ["kouta5429"],
     "desc": "An engine for The Sims (2000), in C++. Experimental: no sound, and some features are missing.",
     "desc_md": null,
-    "inst": "Copy the contents of your The Sims installation into ports/plumbob/gamedata.",
+    "inst": "Copy the contents of your The Sims installation into ports/plumbob/game.",
     "inst_md": null,
     "genres": ["simulation"],
     "image": null,

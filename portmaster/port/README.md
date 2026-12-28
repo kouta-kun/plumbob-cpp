@@ -4,7 +4,7 @@ Thanks to the Plumbob Engine developers, and to bmdhacks for the SDL3 to SDL2 ba
 
 This is an experimental build of the C++ port: there is no sound, and some features are missing.
 
-Copy the contents of your own The Sims installation into `ports/plumbob/gamedata`.
+Copy the contents of your own The Sims installation into `ports/plumbob/game`.
 
 ## Controls
 
