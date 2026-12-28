@@ -578,7 +578,7 @@ static void StartMemTrace() {
     std::thread([] {
         const auto t0 = std::chrono::steady_clock::now();
         for (;;) {
-            const auto m = mallinfo2();
+            const auto m = Base::MallocInfo();
             long rss = 0;
             if (std::FILE* f = std::fopen("/proc/self/statm", "r")) {
                 long total = 0;

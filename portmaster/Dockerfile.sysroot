@@ -1,0 +1,19 @@
+# The arm64 bullseye tree build-cross.sh compiles against: glibc 2.31, GCC 12's libstdc++ and the libraries linked.
+FROM --platform=linux/arm64 gcc:12-bullseye AS packages
+RUN S=http://snapshot.debian.org/archive D=20260901T000000Z \
+ && printf 'deb %s/%s/%s %s main\n' $S debian $D bullseye $S debian $D bullseye-updates $S debian-security $D bullseye-security > /etc/apt/sources.list \
+ && rm -f /etc/apt/sources.list.d/* \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends zlib1g-dev libfmt-dev libgles-dev
+# Absolute links would point outside the tree once it is copied out.
+RUN find /usr /lib -type l -lname '/*' -exec sh -c 'for l; do ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" "$(readlink "$l")")" "$l"; done' sh {} +
+
+# Only what compiling and linking read.
+FROM scratch
+COPY --from=packages /lib /lib
+COPY --from=packages /usr/include /usr/include
+COPY --from=packages /usr/lib /usr/lib
+COPY --from=packages /usr/local/include /usr/local/include
+COPY --from=packages /usr/local/lib /usr/local/lib
+COPY --from=packages /usr/local/lib64 /usr/local/lib64

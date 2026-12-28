@@ -1,5 +1,7 @@
 #include "SimsSDL/GL1.hpp"
 
+#include "Base/MemMark.hpp"
+
 #include <SDL3/SDL_opengl.h>
 #ifdef SIMS_GLES1
 extern "C" void glClearDepthf(float depth);
@@ -681,7 +683,7 @@ void PrintReport(std::FILE* out, int width, int height) {
                          static_cast<unsigned long long>(s.ProgramDraws[i]),
                          static_cast<unsigned long long>(s.ProgramVertices[i]), screen > 0 ? s.ProgramFill[i] / screen : 0.0);
     {
-        const auto info = mallinfo2();
+        const auto info = Base::MallocInfo();
         std::fprintf(out, "malloc: %.1f MB in use now, %.1f MB held from the OS (incl. driver and server thread)\n",
                      static_cast<double>(info.uordblks + info.hblkhd) / 1048576.0,
                      static_cast<double>(info.arena + info.hblkhd) / 1048576.0);
