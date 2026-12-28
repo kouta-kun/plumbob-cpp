@@ -14,9 +14,11 @@ Plumbob-cpp is an architecturally-matched port of Plumbob Engine with some featu
 
 - Portmaster: .NET is available for aarch64, but most handheld consoles have barely 1GB of RAM and no Vulkan support, so this port disables texture filtering, terrain detail, anti-aliasing, and the renderer is replaced by a GLES1.1 equivalent.
 
+The submodule `plumbob-upstream` always points at the reference version of Plumbob that this repo reimplements, and is necessary for building the desktop platform as it is the source of the shaders.
+
 ## What it is not
 
-Plumbob-cpp is not a replacement for Plumbob Engine. It will always track behind a couple of versions (currently adapts 0.9.9 while upstream is on 0.10.0), will probably always not be save-compatible, and is just generally a more limited version of upstream, as is necessary for lesser consoles. Some optimizations, if possible, will be backported and contributed upstream. It is very possible that the Plumbob-specific extensions (Seasons, Lighting, SmartFreeWill) will never be available here.
+Plumbob-cpp is not a replacement for Plumbob Engine. It will always track behind a couple of versions (currently adapts 0.9.9 while upstream is on 0.10.0), will probably not be save-compatible, and is just generally a more limited version of upstream, as is necessary for lesser consoles. Some optimizations, if possible, will be backported and contributed upstream. It is very possible that the Plumbob-specific extensions (Seasons, Lighting, SmartFreeWill) will never be available here.
 
 Put simply: if you're using a PC made any time in the last 10 years, you are in the wrong place and should be using Plumbob. Optimally some of the platforms currently supported by Plumbob-cpp (mainly Portmaster) should eventually be able to run Plumbob upstream with some optimizations as well.
 
