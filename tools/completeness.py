@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Reports how much of native/ has a C++ counterpart. --list names the files that do not."""
+"""Reports how much of plumbob-upstream/native/ has a C++ file of the same name. --list names the files that do not."""
 import pathlib
 import subprocess
 import sys
 
-root = pathlib.Path(__file__).resolve().parents[2]
-files = subprocess.run(["git", "-C", str(root), "ls-files", "native/*.cs"], check=True, capture_output=True,
+root = pathlib.Path(__file__).resolve().parents[1]
+upstream = root / "plumbob-upstream"
+files = subprocess.run(["git", "-C", str(upstream), "ls-files", "native/*.cs"], check=True, capture_output=True,
                        text=True).stdout.split()
 totals = {}
 missing = []
 for name in files:
     project = name.split("/")[1]
-    stem = root / "cpp" / name.removeprefix("native/").removesuffix(".cs")
-    lines = (root / name).read_bytes().count(b"\n")
+    stem = root / name.removeprefix("native/").removesuffix(".cs")
+    lines = (upstream / name).read_bytes().count(b"\n")
     done = any(stem.with_name(stem.name + suffix).is_file() for suffix in (".cpp", ".hpp"))
     total = totals.setdefault(project, [0, 0, 0, 0])
     total[0] += done

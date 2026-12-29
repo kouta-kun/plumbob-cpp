@@ -1,6 +1,6 @@
 #pragma once
 
-// native/SimsPluginApi/PluginApi.cs. The contract between the engine and a plugin pack.
+// plumbob-upstream/native/SimsPluginApi/PluginApi.cs. The contract between the engine and a plugin pack.
 //
 // Records become structs, interfaces become abstract classes. A C# default interface member becomes a
 // virtual with the same default. `IReadOnlyList<T>` is `std::vector<T>` and `T?` is `std::optional<T>`.

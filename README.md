@@ -18,7 +18,7 @@ The submodule `plumbob-upstream` always points at the reference version of Plumb
 
 ## What it is not
 
-Plumbob-cpp is not a replacement for Plumbob Engine. It will always track behind a couple of versions (currently adapts 0.9.9 while upstream is on 0.10.0), will probably not be save-compatible, and is just generally a more limited version of upstream, as is necessary for lesser consoles. Some optimizations, if possible, will be backported and contributed upstream. It is very possible that the Plumbob-specific extensions (Seasons, Lighting, SmartFreeWill) will never be available here.
+Plumbob-cpp is not a replacement for Plumbob Engine. It will always track behind a couple of versions (currently adapts 0.9.9 while upstream is on 0.10.3), will probably not be save-compatible, and is just generally a more limited version of upstream, as is necessary for lesser consoles. Some optimizations, if possible, will be backported and contributed upstream. It is very possible that the Plumbob-specific extensions (Seasons, Lighting, SmartFreeWill) will never be available here.
 
 Put simply: if you're using a PC made any time in the last 10 years, you are in the wrong place and should be using Plumbob. Optimally some of the platforms currently supported by Plumbob-cpp (mainly Portmaster) should eventually be able to run Plumbob upstream with some optimizations as well.
 

@@ -1,4 +1,4 @@
-# Porting `native/SimsSimulation`
+# Porting `plumbob-upstream/native/SimsSimulation`
 
 Status as of 2026-12-15: about 1.5k of 46.7k lines are ported (the small leaf classes listed below). The
 engine layers beneath it (`SimsEngine`) are complete and verified against the C#.

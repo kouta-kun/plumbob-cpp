@@ -1,6 +1,6 @@
 # C++ port progress
 
-Branch `cpp-port` (local, not pushed). Update this file whenever a task is finished. Last update: 2026-12-16 (server ported; phase 2 gate passes).
+The port is now on `main`. Update this file whenever a task is finished. Last update: 2026-12-16 (server ported; phase 2 gate passes).
 Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PLUGINS.md`. Rules: `PORTING.md`.
 
 ## How to verify
@@ -12,7 +12,7 @@ Detail for the current layer: `docs/SIMULATION_PORT.md`. Plugin design: `docs/PL
   servers and compares every non-audio message and scene file. It builds scratch copies with the wall-clock paused
   ticks off; with them on, not even two C# runs agree.
 - Game folder: `/srv/files/Games/The Sims Legacy Collection` (read-only; run under `bwrap --dev-bind / / --ro-bind`).
-- Rules from the user: work sequentially, no subagents unless asked; commit locally only, never push.
+- Rules from the user: work sequentially, no subagents unless asked; commit locally; push only when asked.
 
 ## Completed
 

@@ -1,6 +1,6 @@
 # Plugins in the C++ port
 
-Status: **interfaces only.** `SimsPluginApi/PluginApi.hpp` mirrors `native/SimsPluginApi/PluginApi.cs`
+Status: **interfaces only.** `SimsPluginApi/PluginApi.hpp` mirrors `plumbob-upstream/native/SimsPluginApi/PluginApi.cs`
 (API version 6). The hosts never load code plugins; a pack that declares one is reported as unsupported
 and the game runs without it.
 
@@ -43,11 +43,11 @@ and the game runs without it.
 5. **Per-platform builds.** Each plugin gets a CMake target producing `<pack>/plugin.<ext>`. Cross builds
    use the game's toolchain file. Byte order is not a concern for the API (no raw structs cross it) but
    `PublishClientState`/`SaveState` blobs are plugin-defined, so plugin authors must pick an explicit order.
-6. **Hosts.** Port `native/SimsSimulation/PluginHost.cs` (server, 1.2k lines) and
-   `native/SimsSDL/Client/ClientPluginHost.cs` with the loader replaced by `dlopen`/`LoadLibrary`.
+6. **Hosts.** Port `plumbob-upstream/native/SimsSimulation/PluginHost.cs` (server, 1.2k lines) and
+   `plumbob-upstream/native/SimsSDL/Client/ClientPluginHost.cs` with the loader replaced by `dlopen`/`LoadLibrary`.
    Everything else in them (panels, menus, autonomy hooks, global-call interception, state save/load) is
    ordinary logic that ports like the rest of the code.
-7. **The four first-party plugins** (`native/Plugins/`: CcBrowser, Lighting, Seasons, SmartFreeWill, about
+7. **The four first-party plugins** (`plumbob-upstream/native/Plugins/`: CcBrowser, Lighting, Seasons, SmartFreeWill, about
    12k lines) are plain C# against this API and port mechanically once the host exists. Lighting needs the
    renderer, so it comes with the SDL client.
 

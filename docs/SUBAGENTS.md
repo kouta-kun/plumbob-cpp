@@ -1,11 +1,11 @@
 # Porting the rest of the client with subagents
 
 Stages 4 to 6 of `CLIENT-PLAN.md`, cut into tasks. Two run at a time, each in its own git worktree and branch; the
-coordinator merges both into `cpp-port` before the next pair starts.
+coordinator merges both into `main` before the next pair starts.
 
 ## Rules for every task
 
-- Read `PORTING.md`, `docs/CLIENT-PLAN.md` and this file. Port the C# in `native/SimsSDL/`; keep file and
+- Read `PORTING.md`, `docs/CLIENT-PLAN.md` and this file. Port the C# in `plumbob-upstream/native/SimsSDL/`; keep file and
   member names; do not redesign. Exact 1:1 behaviour is not required.
 - Left out: HD/vector interface and sharp text (treat `SharpTextEnabled` and the `SharpText` option as off), mods
   screen, pack tool, plugins and plugin panels, updater, hot reload, video recorder, web export, profiler, lots
@@ -16,8 +16,8 @@ coordinator merges both into `cpp-port` before the next pair starts.
 - The game is at `/srv/files/Games/The Sims Legacy Collection`, read-only: run programs that use it under
   `bwrap --dev-bind / / --ro-bind "$G" "$G"`. Run windows under `xvfb-run -a`. Keep temporary files in your own
   directory. Stop only processes you started, by process id.
-- Verify against the C# client: `CSHARP=/home/kouta/plumbob-engine tools/compare-client.sh HOUSE SCRIPT SPEED OUT`
-  (the C# build is in the main tree; do not rebuild it). Compare paused (speed 0) for identical pixels. House 5 has
+- Verify against the C# client: `CSHARP=<main tree> tools/compare-client.sh HOUSE SCRIPT SPEED OUT`
+  (the C# build is in the main tree's `plumbob-upstream/`; do not rebuild it). Compare paused (speed 0) for identical pixels. House 5 has
   a family and two stories, house 7 is the tutorial. The script passes `--no-autocenter` to both; add `--answer-dialogs` for houses with dialogs.
   Look at the pictures, not only the numbers. Script commands the C# client has can be added to `InputScript`.
 - Commit on your branch as files land (another session must be able to resume), with the two trailer lines given in

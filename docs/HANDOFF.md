@@ -1,6 +1,6 @@
 # Client port handoff (2026-12-16)
 
-Start here, then `SUBAGENTS.md` (rules, blocks, dependencies) and `CLIENT-PLAN.md`. Branch `cpp-port`, not pushed.
+Start here, then `SUBAGENTS.md` (rules, blocks, dependencies) and `CLIENT-PLAN.md`. The port is now on `main`.
 
 ## Where it stands
 
@@ -50,7 +50,7 @@ cookbook show as plain dialogs. Pie menu stays open if its object disappears. Ju
 
 ## Running agents
 
-Two at a time, each in `git worktree add <dir> -b port/<name> cpp-port`; merge, build, `ctest` and
+Two at a time, each in `git worktree add <dir> -b port/<name> main`; merge, build, `ctest` and
 `tools/compare-client.sh` after each pair. Tell them to commit every working increment. Pair a UI block with
 a logic block; conflicts so far were trivial. A block cost roughly 120k to 270k subagent tokens and 8 to 18
 minutes. Comparison scripts are not committed: write one per check (commands are in `InputScript`).

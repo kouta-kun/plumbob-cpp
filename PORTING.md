@@ -1,6 +1,6 @@
 # The C++ port
 
-A hand translation of `native/` into C++20 that keeps the C#'s shape, so later C# changes can be carried across.
+A hand translation of `plumbob-upstream/native/` (upstream, a submodule) into C++20 that keeps the C#'s shape, so later C# changes can be carried across.
 The commit it matches is in [`UPSTREAM_COMMIT`](UPSTREAM_COMMIT).
 
 ```sh
@@ -14,7 +14,7 @@ tools/completeness.py [--list]                 # C# files with no C++ counterpar
 
 ## Layout
 
-- `native/X/Y.cs` becomes `X/Y.hpp` and `X/Y.cpp`. A `partial` class has one header and a `.cpp` per C# file,
+- `plumbob-upstream/native/X/Y.cs` becomes `X/Y.hpp` and `X/Y.cpp`. A `partial` class has one header and a `.cpp` per C# file,
   with the same names.
 - Namespaces, type names, method names and member order are the C#'s. A property becomes a method, or a public field
   when it is plain data (records). `required ... init` classes become structs.
@@ -62,10 +62,11 @@ C++ does not. Keep a check wherever the C# can reach that case, especially on da
 
 ## Scope decisions
 
-- Old-hardware support, a different renderer and big-endian hosts come later; the port first matches the C#.
-- Code plugins will be native shared libraries, built in a later session. Until then the plugin interfaces are ported
-  as abstract classes, the host call sites stay, and the loader reports code packs as unsupported. The design goes in
-  `docs/PLUGINS.md` when the interfaces are stubbed.
+- The port matched the C# first. Old-hardware support and a second renderer followed (`docs/PS2.md`,
+  `docs/PORTMASTER.md`); big-endian hosts are still to come.
+- Code plugins will be native shared libraries, not built yet. Until then the plugin interfaces are ported
+  as abstract classes, the host call sites stay, and the loader reports code packs as unsupported. The design is in
+  `docs/PLUGINS.md`.
 
 ## Known baseline failures
 
